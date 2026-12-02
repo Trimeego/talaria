@@ -288,6 +288,27 @@ impl AppState {
         }
     }
 
+    /// Every session this profile knows (listed or open) with what it is doing, for the status socket.
+    /// Titles only: no transcript text.
+    pub fn status_items(&self) -> Vec<(String, String, Activity)> {
+        let mut out: Vec<(String, String, Activity)> = self
+            .sessions
+            .iter()
+            .chain(self.scheduled.iter())
+            .map(|r| (r.session_id.clone(), r.title.clone(), self.activity_of(r)))
+            .collect();
+        for (id, v) in &self.open {
+            if !out.iter().any(|(i, _, _)| i == id) {
+                out.push((
+                    id.clone(),
+                    v.title.clone().unwrap_or_default(),
+                    v.activity(),
+                ));
+            }
+        }
+        out
+    }
+
     /// Whether any session here is waiting on an approval or a question.
     pub fn needs_you(&self) -> bool {
         self.sessions

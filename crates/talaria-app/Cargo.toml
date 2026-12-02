@@ -9,6 +9,7 @@ name = "talaria"
 path = "src/main.rs"
 
 [dependencies]
+talaria-status = { path = "../talaria-status" }
 talaria-core = { path = "../talaria-core" }
 talaria-gateway = { path = "../talaria-gateway" }
 talaria-protocol = { path = "../talaria-protocol" }

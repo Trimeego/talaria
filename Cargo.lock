@@ -5615,6 +5615,7 @@ dependencies = [
  "talaria-core",
  "talaria-gateway",
  "talaria-protocol",
+ "talaria-status",
  "talaria-ui",
  "tokio",
  "tracing",
@@ -5666,6 +5667,19 @@ dependencies = [
  "regress 0.10.5",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "talaria-status"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "talaria-core",
+ "talaria-gateway",
+ "talaria-protocol",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

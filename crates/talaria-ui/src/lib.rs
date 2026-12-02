@@ -182,6 +182,15 @@ impl Model {
         cx.notify();
     }
 
+    /// The state of one profile, on screen or parked.
+    pub fn profile_state(&self, profile: &str) -> Option<&AppState> {
+        if profile == self.state.profile {
+            Some(&self.state)
+        } else {
+            self.parked.get(profile)
+        }
+    }
+
     /// Whether a profile other than the one on screen has something waiting on the user.
     pub fn parked_needs_you(&self, profile: &str) -> bool {
         self.parked.get(profile).is_some_and(|s| s.needs_you())

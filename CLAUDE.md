@@ -17,6 +17,7 @@ Native Rust (gpui) macOS client for Hermes Agent. Requirements: the Talaria TRD 
 
 ## Crate rules
 
+- `talaria-status`: the status socket (`~/Library/Application Support/Talaria/status.sock`, 0600, read-only, no transcript text) and the `talaria status` client. gpui-free. The app binary runs CLI subcommands before starting the window.
 - `talaria-protocol`: generated types and method tables. No I/O. Never hand-edit `src/generated/`.
 - `talaria-gateway` is the only crate that talks to Hermes. `talaria-core` is gpui-free and must compile and test without gpui.
 - UI views read core state and dispatch actions; they never call the gateway.
