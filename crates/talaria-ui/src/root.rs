@@ -236,6 +236,94 @@ impl Root {
             )
     }
 
+    /// Chips for images queued for the next message, and the button that adds one.
+    fn attachment_row(
+        &self,
+        session_id: &str,
+        attachments: &[talaria_core::session::Attachment],
+        error: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let sid = session_id.to_owned();
+        let model = self.model.clone();
+        let mut row = div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .items_center()
+            .text_xs()
+            .child(
+                div()
+                    .id("attach-image")
+                    .cursor_pointer()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .text_color(THEME.muted)
+                    .hover(|d| d.text_color(THEME.text).bg(THEME.panel))
+                    .child("＋ Attach image")
+                    .on_click(cx.listener(move |this, _, _, cx| this.pick_image(&sid, cx))),
+            );
+        for a in attachments {
+            let (m, s, p) = (model.clone(), session_id.to_owned(), a.path.clone());
+            row = row.child(
+                div()
+                    .id(SharedString::from(format!("att-{}", a.path)))
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .bg(THEME.panel)
+                    .text_color(THEME.text)
+                    .child(a.name.clone())
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("att-x-{}", a.path)))
+                            .cursor_pointer()
+                            .text_color(THEME.muted)
+                            .hover(|d| d.text_color(THEME.text))
+                            .child("✕")
+                            .on_click(move |_, _, cx| {
+                                m.read(cx).dispatch(Action::DetachImage {
+                                    session_id: s.clone(),
+                                    path: p.clone(),
+                                })
+                            }),
+                    ),
+            );
+        }
+        if let Some(e) = error {
+            row = row.child(div().text_color(THEME.error).child(e));
+        }
+        row
+    }
+
+    fn pick_image(&mut self, session_id: &str, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Attach".into()),
+        });
+        let sid = session_id.to_owned();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await {
+                for p in paths {
+                    let (sid, path) = (sid.clone(), p.to_string_lossy().into_owned());
+                    let _ = this.update(cx, |t, cx| {
+                        t.model.read(cx).dispatch(Action::AttachImage {
+                            session_id: sid,
+                            path,
+                        })
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
     fn new_in_folder(&mut self, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
@@ -1158,6 +1246,9 @@ impl Root {
             .collect();
         let prompts = self.prompts(&view);
         let toast = self.toast.clone();
+        let attachments = view.attachments.clone();
+        let attach_error = view.attach_error.clone();
+        let attach_session = view.session_id.clone();
         let sid_for_title = view.session_id.clone();
         let title_for_rename = title.clone();
         div()
@@ -1328,10 +1419,16 @@ impl Root {
                 )
             })
             .child(
-                div()
-                    .px_4()
-                    .py_3()
-                    .child(div().max_w(px(780.)).mx_auto().child(self.composer.clone())),
+                div().px_4().py_3().child(
+                    div()
+                        .max_w(px(780.))
+                        .mx_auto()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(self.attachment_row(&attach_session, &attachments, attach_error, cx))
+                        .child(self.composer.clone()),
+                ),
             )
             .when_some(toast, |d, t| d.child(self.toast_view(t, cx)))
             .into_any_element()

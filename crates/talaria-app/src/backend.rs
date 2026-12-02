@@ -16,10 +16,13 @@ use talaria_gateway::{
     supervisor::{ConnState, Msg, Supervisor, SupervisorConfig},
 };
 use talaria_protocol::{
-    methods::{PromptSteerQueued, SessionCreate, SessionInterrupt, SessionList},
+    methods::{
+        ImageAttachBytes, ImageDetach, PromptSteerQueued, SessionCreate, SessionInterrupt,
+        SessionList,
+    },
     types::{
         CanonicalControlParams, CanonicalCreateParams, CanonicalListParams, CanonicalSnapshot,
-        CanonicalSteerQueuedParams,
+        CanonicalSteerQueuedParams, ImageAttachBytesParams, ImageDetachParams,
     },
 };
 use talaria_ui::Action;
@@ -190,6 +193,64 @@ async fn refresh_list(sup: &Supervisor, ui: &UnboundedSender<UiUpdate>) {
     }));
 }
 
+/// Largest image sent in one message; the gateway carries it base64-encoded in one frame.
+const MAX_IMAGE_BYTES: u64 = 15 * 1024 * 1024;
+
+async fn attach_image(
+    sup: &Supervisor,
+    ui: &UnboundedSender<UiUpdate>,
+    session_id: String,
+    path: String,
+) {
+    use base64::Engine;
+    let fail = |msg: String| {
+        let sid = session_id.clone();
+        let _ = ui.send(UiUpdate::new(move |s| {
+            s.session_mut(&sid).attach_error = Some(msg)
+        }));
+    };
+    let name = std::path::Path::new(&path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.clone());
+    match tokio::fs::metadata(&path).await {
+        Ok(m) if m.len() > MAX_IMAGE_BYTES => {
+            return fail(format!("{name} is larger than 15 MB"));
+        }
+        Ok(_) => {}
+        Err(e) => return fail(format!("Could not read {name}: {e}")),
+    }
+    let bytes = match tokio::fs::read(&path).await {
+        Ok(b) => b,
+        Err(e) => return fail(format!("Could not read {name}: {e}")),
+    };
+    let params = ImageAttachBytesParams {
+        content_base64: Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
+        data: None,
+        ext: std::path::Path::new(&path)
+            .extension()
+            .map(|e| e.to_string_lossy().into_owned()),
+        filename: Some(name.clone()),
+        profile: None,
+        session_id: session_id.clone(),
+    };
+    match sup.call::<ImageAttachBytes>(&params).await {
+        Ok(r) if r.attached => {
+            // The gateway's own path is what detach names; fall back to the file name.
+            let key = r.path.unwrap_or_else(|| name.clone());
+            let shown = r.name.unwrap_or(name);
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.session_mut(&session_id).attached(shown, key)
+            }));
+        }
+        Ok(r) => fail(
+            r.message
+                .unwrap_or_else(|| format!("{name} was not attached")),
+        ),
+        Err(e) => fail(format!("Could not attach {name}: {e}")),
+    }
+}
+
 async fn open(sup: &Supervisor, ui: &UnboundedSender<UiUpdate>, id: &str) {
     match sup.open_session(id).await {
         Ok(snap) => apply_snapshot(ui, id, snap),
@@ -332,6 +393,22 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: UnboundedSender<UiUpda
             }));
             if let Ok(Some(intent)) = rx.await {
                 send_intent(sup, &ui, intent).await;
+            }
+        }
+        Action::AttachImage { session_id, path } => attach_image(sup, &ui, session_id, path).await,
+        Action::DetachImage { session_id, path } => {
+            let params = ImageDetachParams {
+                path: path.clone(),
+                profile: None,
+                session_id: session_id.clone(),
+            };
+            match sup.call::<ImageDetach>(&params).await {
+                Ok(_) => {
+                    let _ = ui.send(UiUpdate::new(move |s| {
+                        s.session_mut(&session_id).detached(&path)
+                    }));
+                }
+                Err(e) => tracing::warn!("image.detach failed: {e}"),
             }
         }
         Action::Steer {

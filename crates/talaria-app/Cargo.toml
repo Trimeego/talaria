@@ -17,3 +17,4 @@ gpui = "0.2.2"
 tokio.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+base64 = "0.23.1"

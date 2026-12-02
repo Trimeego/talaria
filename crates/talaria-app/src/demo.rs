@@ -223,6 +223,7 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             v.toggle_expanded(k);
         }
         let i = v.submit("Also keep the existing timeout.", true);
+        v.attached("failing-test.png".into(), "/g/failing-test.png".into());
         v.input_settled(
             &i.input_id,
             talaria_core::session::Settled::Admitted {

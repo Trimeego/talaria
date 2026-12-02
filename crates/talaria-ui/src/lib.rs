@@ -41,6 +41,15 @@ pub enum Action {
         session_id: String,
         input_id: String,
     },
+    /// Queue an image file for the next message in this session.
+    AttachImage {
+        session_id: String,
+        path: String,
+    },
+    DetachImage {
+        session_id: String,
+        path: String,
+    },
     Interrupt {
         session_id: String,
         execution_generation: i64,

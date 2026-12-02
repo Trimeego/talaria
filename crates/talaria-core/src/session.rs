@@ -10,6 +10,13 @@ use talaria_protocol::types::CanonicalSnapshot;
 
 use crate::transcript::{str_field, Delivery, Row, Transcript, TurnEnd};
 
+/// An image queued on the gateway. `path` is the gateway's own name for it, which `image.detach` takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attachment {
+    pub name: String,
+    pub path: String,
+}
+
 /// What an input is waiting on. Only these need tracking: an input the gateway has started is done.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InputStatus {
@@ -58,6 +65,10 @@ pub struct SessionView {
     pub model: Option<String>,
     /// The session's working directory, as the gateway reports it.
     pub cwd: Option<String>,
+    /// Images queued on the gateway for the next message.
+    pub attachments: Vec<Attachment>,
+    /// Why the last attach failed, shown beside the chips until the next attempt.
+    pub attach_error: Option<String>,
     pub status_text: Option<String>,
     pub running: bool,
     pub revision: i64,
@@ -128,6 +139,8 @@ impl SessionView {
             title: None,
             model: None,
             cwd: None,
+            attachments: Vec::new(),
+            attach_error: None,
             status_text: None,
             running: false,
             revision: 0,
@@ -167,7 +180,21 @@ impl SessionView {
         let mut intent = PromptIntent::new(&self.session_id, text);
         intent.queued = queued;
         self.adopt_intent(&intent, InputStatus::Sending, Delivery::Sending);
+        // The gateway sends queued images with the next message, so the chips are spent.
+        self.attachments.clear();
+        self.attach_error = None;
         intent
+    }
+
+    pub fn attached(&mut self, name: String, path: String) {
+        self.attach_error = None;
+        if !self.attachments.iter().any(|a| a.path == path) {
+            self.attachments.push(Attachment { name, path });
+        }
+    }
+
+    pub fn detached(&mut self, path: &str) {
+        self.attachments.retain(|a| a.path != path);
     }
 
     /// Adopts an intent restored after a restart. It is retried, not re-created.
@@ -616,6 +643,20 @@ mod tests {
         assert_eq!(delivery_of(&v, &intent.input_id), Some(Delivery::Persisted));
         assert!(v.inputs.is_empty());
         assert_eq!(v.queued_admission(&intent.input_id), None);
+    }
+
+    #[test]
+    fn attachments_are_listed_once_removed_and_spent_by_the_next_submit() {
+        let mut v = SessionView::new("s1");
+        v.attached("a.png".into(), "/g/a.png".into());
+        v.attached("a.png".into(), "/g/a.png".into());
+        v.attached("b.png".into(), "/g/b.png".into());
+        assert_eq!(v.attachments.len(), 2);
+        v.detached("/g/a.png");
+        assert_eq!(v.attachments.len(), 1);
+        v.attach_error = Some("too big".into());
+        v.submit("look", false);
+        assert!(v.attachments.is_empty() && v.attach_error.is_none());
     }
 
     #[test]
