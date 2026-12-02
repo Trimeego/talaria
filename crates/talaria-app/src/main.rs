@@ -27,6 +27,7 @@ fn main() {
             .status();
         return;
     }
+    init_log();
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -182,4 +183,37 @@ fn main() {
         })
         .detach();
     });
+}
+
+/// Talaria's log: `~/Library/Logs/Talaria/talaria.log`, owner-only, started afresh once it passes
+/// 5 MB. `RUST_LOG` sets the level (default: info). Log lines never carry tickets, prompts or
+/// transcript text; keep it that way.
+fn init_log() {
+    use std::os::unix::fs::OpenOptionsExt;
+    let Some(home) = std::env::var_os("HOME") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(home).join("Library/Logs/Talaria");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let path = dir.join("talaria.log");
+    let big = std::fs::metadata(&path).is_ok_and(|m| m.len() > 5 * 1024 * 1024);
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(!big)
+        .write(true)
+        .truncate(big)
+        .mode(0o600)
+        .open(&path);
+    let Ok(file) = file else {
+        return;
+    };
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_ansi(false)
+        .with_writer(std::sync::Mutex::new(file))
+        .try_init();
 }

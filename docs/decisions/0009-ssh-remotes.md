@@ -5,7 +5,11 @@ Status: accepted (M3). Follows the TRD's "SSH remotes" design; records the choic
 - **System ssh, a control connection Talaria owns.** `ControlMaster=auto`, `ControlPersist=600`, and a short
   `ControlPath` per destination in an owner-only folder (a Unix socket path must stay under 104 bytes, so the
   name is a hash of the alias rather than ssh's `%C`). `~/.ssh/config`, the agent and `known_hosts` apply as
-  in Terminal.
+  in Terminal. The folder is `$TMPDIR/talaria-ssh`: per user and private on macOS, and a fixed short length,
+  where `~/Library/Application Support` has a space (ssh splits an unquoted `-o` value there; found with a real
+  ssh, which the stand-in had hidden) and grows with the user name. The path is also quoted, and one too long
+  for a socket (ssh binds it with a 17-character suffix first) is refused with a plain message, as is ssh
+  rejecting its own options, rather than retried as "unreachable".
 - **`BatchMode=yes`.** A Mac app has no terminal for ssh to ask in, and macOS ships no askpass helper, so a
   password, passphrase or new host key would leave ssh waiting forever. Instead those fail at once with a plain
   remedy: accept the host key once with `ssh <alias>` in Terminal; load the key into the agent (`ssh-add`, or

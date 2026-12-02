@@ -125,7 +125,8 @@ impl SshAttacher {
         let opt = |s: String| ["-o".to_owned(), s];
         [
             opt("ControlMaster=auto".into()),
-            opt(format!("ControlPath={}", self.control_path().display())),
+            // Quoted: the path may hold spaces, and ssh splits an unquoted -o value at them.
+            opt(format!("ControlPath=\"{}\"", self.control_path().display())),
             opt("ControlPersist=600".into()),
             opt("BatchMode=yes".into()),
             opt("ConnectTimeout=15".into()),
@@ -200,6 +201,22 @@ impl SshAttacher {
 }
 
 /// What a failed ssh run means, from ssh's own words on stderr (exit status 255).
+/// A Unix socket path must fit in 104 bytes, and ssh first binds it with a 17-character temporary
+/// suffix; a `"` would break the quoting in the ControlPath option.
+pub fn control_path_problem(path: &std::path::Path) -> Option<String> {
+    let s = path.to_string_lossy();
+    if s.contains('"') {
+        return Some("Talaria's SSH folder has a quote in its path; ssh cannot use it.".into());
+    }
+    if s.len() + 17 > 103 {
+        return Some(format!(
+            "Talaria's SSH control socket path is too long for macOS ({} bytes): {s}",
+            s.len()
+        ));
+    }
+    None
+}
+
 pub fn classify_ssh_failure(name: &str, alias: &str, stderr: &str) -> AttachError {
     let e = stderr.to_ascii_lowercase();
     let refused = |m: String| AttachError::Refused {
@@ -216,6 +233,16 @@ pub fn classify_ssh_failure(name: &str, alias: &str, stderr: &str) -> AttachErro
     if e.contains("permission denied") || e.contains("too many authentication failures") {
         return refused(format!(
             "SSH sign-in to {name} failed. Talaria signs in without prompting: add your key to the SSH agent (`ssh-add`), or set it in ~/.ssh/config, then Retry."
+        ));
+    }
+    // ssh refused its own options or config: retrying will not help.
+    if e.contains("command-line line")
+        || e.contains("bad configuration option")
+        || e.contains("too long for unix domain socket")
+    {
+        let first = stderr.lines().next().unwrap_or("").trim();
+        return refused(format!(
+            "ssh refused Talaria's settings for {name}: {first}"
         ));
     }
     if e.contains("could not resolve hostname") {
@@ -269,6 +296,12 @@ impl Attacher for SshAttacher {
             });
         }
         let dir = &self.control_dir;
+        if let Some(p) = control_path_problem(&self.control_path()) {
+            return Err(AttachError::Refused {
+                message: p,
+                exit_code: None,
+            });
+        }
         std::fs::create_dir_all(dir).map_err(|e| AttachError::Spawn(e.to_string()))?;
         #[cfg(unix)]
         {
@@ -339,6 +372,34 @@ impl Attacher for SshAttacher {
 mod tests {
     use super::*;
 
+    #[test]
+    fn socket_paths_that_ssh_cannot_use_are_refused_up_front() {
+        use std::path::Path;
+        assert!(control_path_problem(Path::new(
+            "/var/folders/ab/T/talaria-ssh/cm-0123456789abcdef"
+        ))
+        .is_none());
+        let long = format!(
+            "/Users/{}/Library/Application Support/Talaria/ssh/cm-0123456789abcdef",
+            "u".repeat(20)
+        );
+        assert!(control_path_problem(Path::new(&long))
+            .unwrap()
+            .contains("too long"));
+        assert!(control_path_problem(Path::new("/tmp/a\"b/cm-x")).is_some());
+    }
+
+    #[test]
+    fn ssh_refusing_its_options_stops_instead_of_retrying() {
+        let e = classify_ssh_failure(
+            "Lab box",
+            "lab",
+            "command-line line 0: keyword controlpath extra arguments at end of line\n",
+        );
+        assert!(matches!(e, AttachError::Refused { .. }), "{e:?}");
+        assert!(e.to_string().contains("ssh refused"));
+    }
+
     fn host() -> SshHost {
         SshHost {
             name: "Lab box".into(),
@@ -365,7 +426,9 @@ mod tests {
         );
         let args = a.base_args();
         assert!(args.contains(&"BatchMode=yes".to_owned()));
-        assert!(args.iter().any(|x| x.starts_with("ControlPath=/tmp/t/cm-")));
+        assert!(args
+            .iter()
+            .any(|x| x.starts_with("ControlPath=\"/tmp/t/cm-")));
     }
 
     #[test]

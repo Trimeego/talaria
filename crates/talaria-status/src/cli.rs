@@ -38,6 +38,15 @@ pub fn run(args: &[String]) -> Option<u8> {
             ))))
         }
         Some(cmd @ ("open" | "send" | "sessions")) => {
+            // `--help` before any `--` is a question, never text to send (`send -- --help` sends it).
+            if args[1..]
+                .iter()
+                .take_while(|a| *a != "--")
+                .any(|a| a == "--help" || a == "-h")
+            {
+                println!("{USAGE}");
+                return Some(0);
+            }
             let req = match parse_control(cmd, &args[1..]) {
                 Ok(r) => r,
                 Err(e) => {
@@ -92,6 +101,9 @@ pub fn parse_control(cmd: &str, rest: &[String]) -> Result<crate::control::Reque
                     "--new" => new = true,
                     "--session" => {
                         session_id = Some(it.next().ok_or("--session needs an id")?.clone())
+                    }
+                    "--" => {
+                        words.extend(it.by_ref().cloned());
                     }
                     _ => words.push(a.clone()),
                 }

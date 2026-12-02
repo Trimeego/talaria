@@ -99,6 +99,12 @@ enum PersistMsg {
 
 static PERSIST: std::sync::OnceLock<UnboundedSender<PersistMsg>> = std::sync::OnceLock::new();
 
+/// SSH control sockets: in the per-user temporary folder (private, and a fixed short length on
+/// macOS), not under Application Support, whose path has a space and grows with the user name.
+fn ssh_control_dir() -> std::path::PathBuf {
+    std::env::temp_dir().join("talaria-ssh")
+}
+
 /// Where Talaria keeps the SSH remotes the user added.
 fn remotes_path() -> std::path::PathBuf {
     state_dir().join("remotes.json")
@@ -204,7 +210,7 @@ impl Hub {
                         hermes_home: None,
                         auto_connect: false,
                     });
-                let mut attacher = SshAttacher::new(host, state_dir().join("ssh"));
+                let mut attacher = SshAttacher::new(host, ssh_control_dir());
                 attacher.profile = named;
                 // For tests: another ssh (scripts/fake_ssh.py stands in for a remote).
                 if let Some(ssh) = std::env::var_os("TALARIA_SSH") {
