@@ -273,6 +273,62 @@ fn methods_source(contract: &Value, types_src: &str) -> Result<String, String> {
     Ok(prettyplease::unparse(&file))
 }
 
+/// `cargo xtask bundle [--debug]`: builds Talaria.app under target/bundle and ad-hoc signs it.
+/// Notarized, Developer ID builds come with M2's release work.
+fn bundle(debug: bool) -> Result<PathBuf, String> {
+    use std::process::Command;
+    let profile = if debug { "debug" } else { "release" };
+    let mut build = Command::new("cargo");
+    build
+        .args(["build", "-p", "talaria-app"])
+        .current_dir(root());
+    if !debug {
+        build.arg("--release");
+    }
+    if !build.status().map_err(|e| e.to_string())?.success() {
+        return Err("cargo build failed".into());
+    }
+    let app = root().join("target/bundle/Talaria.app");
+    let _ = fs::remove_dir_all(&app);
+    let macos = app.join("Contents/MacOS");
+    fs::create_dir_all(&macos).map_err(|e| e.to_string())?;
+    fs::copy(
+        root().join(format!("target/{profile}/talaria")),
+        macos.join("Talaria"),
+    )
+    .map_err(|e| e.to_string())?;
+    let version = env!("CARGO_PKG_VERSION");
+    let plist = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Talaria</string>
+  <key>CFBundleDisplayName</key><string>Talaria</string>
+  <key>CFBundleIdentifier</key><string>dev.trimeego.talaria</string>
+  <key>CFBundleExecutable</key><string>Talaria</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>{version}</string>
+  <key>CFBundleVersion</key><string>{version}</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+</dict>
+</plist>
+"#
+    );
+    fs::write(app.join("Contents/Info.plist"), plist).map_err(|e| e.to_string())?;
+    let signed = Command::new("codesign")
+        .args(["--force", "--deep", "--sign", "-"])
+        .arg(&app)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !signed.success() {
+        return Err("codesign failed".into());
+    }
+    Ok(app)
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
@@ -281,6 +337,16 @@ fn main() -> ExitCode {
             probe(&serde_json::from_slice(&fs::read(&path).unwrap()).unwrap());
             ExitCode::SUCCESS
         }
+        Some("bundle") => match bundle(args.iter().any(|a| a == "--debug")) {
+            Ok(app) => {
+                println!("{}", app.display());
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("bundle failed: {e}");
+                ExitCode::FAILURE
+            }
+        },
         Some("codegen") => {
             let check = args.iter().any(|a| a == "--check");
             let path = root().join("contracts/hermes-v0.23.5/gateway-contract.openrpc.json");
