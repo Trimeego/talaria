@@ -15,6 +15,13 @@ Native Rust (gpui) macOS client for Hermes Agent. Requirements: the Talaria TRD 
 - gpui needs Xcode's Metal compiler. `.cargo/config.toml` sets `DEVELOPER_DIR` to /Applications/Xcode.app, so no `sudo xcode-select` is needed for cargo builds. If shaders fail to compile, run `xcodebuild -downloadComponent MetalToolchain`.
 - Never print or log an attach result's `ticket` or `protocols`: the ticket is also inside `hermes-gateway-ticket.<ticket>`.
 
+## Public repository
+
+https://github.com/Trimeego/talaria is public. Before every push, check the outgoing commits for tickets, keys, tokens,
+real home paths and personal email. Signing material (Developer ID, notarytool profile, Sparkle EdDSA private key)
+lives in the login keychain or GitHub Actions secrets, never in files; the repo holds only the Sparkle public key.
+Live fixtures come from a throwaway `HERMES_HOME`: look at them before committing. Commit as the GitHub noreply address.
+
 ## Crate rules
 
 - Control socket (`talaria_status::control`, `control.sock`, 0600, peer uid checked): one JSON request and reply per connection for `talaria open|send|sessions`; requests are validated before the app sees them, and the app answers on the UI thread (`talaria-app/src/control.rs`). `Action::SendExternal` opens a session only if its view is not `resumed`, since re-resuming rebuilds the transcript. To drive the real app without touching the user's state: `HOME=<tmp> HERMES_HOME=<tmp hermes home> target/debug/talaria`, then the CLI with the same `HOME`.
