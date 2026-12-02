@@ -137,6 +137,11 @@ pub fn set_light(light: bool) -> bool {
     LIGHT_ON.swap(light, Ordering::Relaxed) != light
 }
 
+/// Whether the light palette is current.
+pub fn is_light() -> bool {
+    LIGHT_ON.load(Ordering::Relaxed)
+}
+
 pub const MONO: &str = "Menlo";
 
 #[cfg(test)]

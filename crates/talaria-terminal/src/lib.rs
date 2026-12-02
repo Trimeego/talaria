@@ -8,6 +8,7 @@
 //! attention, the menu bar and the status socket treat both kinds alike.
 
 pub mod client;
+pub mod colors;
 pub mod host;
 pub mod wire;
 

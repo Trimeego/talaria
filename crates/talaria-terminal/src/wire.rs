@@ -82,6 +82,11 @@ pub enum Request {
         id: String,
         size: Size,
     },
+    /// The app's palette is light (or dark): what terminals tell programs that ask, and their default
+    /// colours. Added without a version bump: an older host refuses it, and the app ignores that.
+    Appearance {
+        light: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -100,7 +105,7 @@ impl Request {
                 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
         };
         match self {
-            Request::List | Request::Watch => Ok(()),
+            Request::List | Request::Watch | Request::Appearance { .. } => Ok(()),
             Request::Close { id } | Request::Attach { id, .. } if !id_ok(id) => {
                 Err("bad terminal id".into())
             }

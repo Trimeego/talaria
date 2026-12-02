@@ -763,6 +763,8 @@ fn new_embedded(
     if let Err(e) = talaria_terminal::client::ensure_host(&path, &exe) {
         return fail(e);
     }
+    // A host just started answers "dark" until told; tell it before the program can ask.
+    let _ = talaria_terminal::client::set_appearance(&path, talaria_ui::is_light());
     let (label, run) = if claude {
         ("Claude Code", Some("claude"))
     } else {

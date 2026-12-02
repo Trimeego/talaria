@@ -48,7 +48,13 @@ enum Cmd {
     },
     Close,
     Exited(Option<u32>),
+    /// The app's palette changed: new default colours, and the new answer to a colour scheme query.
+    Appearance(bool),
 }
+
+/// Whether the app's palette is light: what a colour scheme query is answered with. Dark until the app
+/// says otherwise.
+static LIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// What an attached app gets after the snapshot.
 pub(crate) enum Out {
@@ -217,6 +223,13 @@ fn connection(reg: &Arc<Registry>, stream: UnixStream) -> io::Result<()> {
             Ok(id) => reply(&mut w, serde_json::json!({ "ok": true, "id": id })),
             Err(e) => refuse(&mut w, e),
         },
+        Request::Appearance { light } => {
+            LIGHT.store(light, std::sync::atomic::Ordering::Relaxed);
+            for h in reg.terms.lock().unwrap().values() {
+                let _ = h.tx.send(Cmd::Appearance(light));
+            }
+            reply(&mut w, serde_json::json!({ "ok": true }))
+        }
         Request::Close { id } => {
             let tx = reg.terms.lock().unwrap().get(&id).map(|h| h.tx.clone());
             match tx {
@@ -467,7 +480,11 @@ impl effect::OnXtversion for Effects {
 
 impl effect::OnColorScheme for Effects {
     fn on_color_scheme(&mut self, _t: &Terminal<'_>) -> Option<ColorScheme> {
-        Some(ColorScheme::Dark)
+        Some(if LIGHT.load(std::sync::atomic::Ordering::Relaxed) {
+            ColorScheme::Light
+        } else {
+            ColorScheme::Dark
+        })
     }
 }
 
@@ -603,6 +620,7 @@ fn owner(
                 u32::from(size.cell_h),
             )
             .is_ok();
+    crate::colors::apply(&mut term, LIGHT.load(std::sync::atomic::Ordering::Relaxed));
     let effects = Effects {
         writer,
         size,
@@ -692,6 +710,7 @@ fn owner(
                 }
             }
             Cmd::Resize(s) => resize(&mut term, &mut size, s),
+            Cmd::Appearance(light) => crate::colors::apply(&mut term, light),
             Cmd::Attach { size: s, reply } => {
                 // Resize first, so the snapshot is drawn at the size the app will show it.
                 resize(&mut term, &mut size, s);

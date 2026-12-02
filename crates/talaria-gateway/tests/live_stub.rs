@@ -281,9 +281,14 @@ async fn model_options_and_reasoning_and_model_picks_work_on_a_real_gateway() {
         .expect("model.options");
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/live");
     std::fs::create_dir_all(&fixtures).unwrap();
+    // Leave out a provider signed in from this Mac's own credentials (Bedrock reads the AWS profile).
+    let mut public = serde_json::to_value(&opts).unwrap();
+    if let Some(ps) = public["providers"].as_array_mut() {
+        ps.retain(|p| p["slug"] != "bedrock");
+    }
     std::fs::write(
         fixtures.join("model_options.json"),
-        serde_json::to_string_pretty(&opts).unwrap(),
+        serde_json::to_string_pretty(&public).unwrap(),
     )
     .unwrap();
     eprintln!(
@@ -1440,4 +1445,118 @@ async fn worktree_lanes_on_a_real_gateway() {
         let _ = call("projects.delete", json!({ "id": id })).await;
     }
     sup.shutdown();
+}
+
+/// The Providers screen's calls: the full inventory, saving a made-up key for an API-key provider,
+/// and disconnecting it again. Writes `providers_*.json` (models trimmed). The key lands only in the
+/// throwaway home's `.env`.
+#[tokio::test]
+#[ignore = "needs hermes and a prepared temp HERMES_HOME"]
+async fn providers_on_a_real_gateway() {
+    let home = home();
+    let attacher = LocalAttacher {
+        env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
+        timeout: Duration::from_secs(90),
+        ..LocalAttacher::default()
+    };
+    let (sup, mut rx) = Supervisor::spawn(WsConnector { attacher }, SupervisorConfig::default());
+    wait_connected(&mut rx).await;
+    let rpc = sup.rpc().expect("rpc");
+    let t = Duration::from_secs(60);
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/live");
+    let trim = |mut v: Value| {
+        // A provider signed in from this Mac's own credentials (Bedrock reads the AWS profile, not
+        // HERMES_HOME) would put the user's real access in a public fixture.
+        if let Some(ps) = v["providers"].as_array_mut() {
+            ps.retain(|p| p["slug"] != "bedrock");
+        }
+        if let Some(ps) = v["providers"].as_array_mut() {
+            for p in ps {
+                if let Some(ms) = p["models"].as_array_mut() {
+                    ms.truncate(3);
+                }
+            }
+        }
+        if let Some(ms) = v
+            .get_mut("provider")
+            .and_then(|p| p.get_mut("models"))
+            .and_then(Value::as_array_mut)
+        {
+            ms.truncate(3);
+        }
+        v
+    };
+    let all = rpc
+        .call_raw("model.options", json!({ "include_unconfigured": true }), t)
+        .await
+        .expect("model.options");
+    let all = trim(all);
+    std::fs::write(
+        fixtures.join("providers_all.json"),
+        serde_json::to_string_pretty(&all).unwrap(),
+    )
+    .unwrap();
+    for p in all["providers"].as_array().unwrap() {
+        eprintln!(
+            "{:<22} auth={:<10} authed={:<5} user={:<5} current={:<5} key_env={} models={}",
+            p["slug"].as_str().unwrap_or(""),
+            p["auth_type"].as_str().unwrap_or("-"),
+            p["authenticated"],
+            p["is_user_defined"],
+            p["is_current"],
+            p["key_env"].as_str().unwrap_or("-"),
+            p["total_models"]
+        );
+    }
+    let slug = all["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["auth_type"] == "api_key" && p["authenticated"] != true)
+        .and_then(|p| p["slug"].as_str())
+        .expect("an API-key provider not connected")
+        .to_owned();
+    let saved = rpc
+        .call_raw(
+            "model.save_key",
+            json!({ "slug": slug, "api_key": "made-up-test-key" }),
+            t,
+        )
+        .await
+        .expect("model.save_key");
+    let saved = trim(saved);
+    eprintln!(
+        "saved {slug}: authenticated={}",
+        saved["provider"]["authenticated"]
+    );
+    std::fs::write(
+        fixtures.join("providers_save_key.json"),
+        serde_json::to_string_pretty(&saved).unwrap(),
+    )
+    .unwrap();
+    let gone = rpc
+        .call_raw("model.disconnect", json!({ "slug": slug }), t)
+        .await
+        .expect("model.disconnect");
+    eprintln!("disconnect: {gone}");
+    std::fs::write(
+        fixtures.join("providers_disconnect.json"),
+        serde_json::to_string_pretty(&gone).unwrap(),
+    )
+    .unwrap();
+    let again = rpc
+        .call_raw("model.disconnect", json!({ "slug": slug }), t)
+        .await;
+    eprintln!("disconnect again: {:?}", again.err().map(|e| e.to_string()));
+    let bad = rpc
+        .call_raw(
+            "model.save_key",
+            json!({ "slug": "anthropic", "api_key": "x" }),
+            t,
+        )
+        .await;
+    eprintln!(
+        "save_key on anthropic: {:?}",
+        bad.map(|_| "ok").map_err(|e| e.to_string())
+    );
 }

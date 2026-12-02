@@ -51,6 +51,8 @@ pub struct TerminalView {
     id: String,
     pub focus: FocusHandle,
     term: Terminal<'static>,
+    /// The palette (light or not) the terminal's default colours were last set for.
+    colors_light: Option<bool>,
     render: RenderState<'static>,
     rows_it: RowIterator<'static>,
     cells_it: CellIterator<'static>,
@@ -133,6 +135,7 @@ impl TerminalView {
             id,
             focus: cx.focus_handle(),
             term,
+            colors_light: None,
             render: RenderState::new().ok()?,
             rows_it: RowIterator::new().ok()?,
             cells_it: CellIterator::new().ok()?,
@@ -261,6 +264,11 @@ impl TerminalView {
 
     /// Reads the screen into what to paint.
     fn frame(&mut self) -> Frame {
+        let light = crate::theme::is_light();
+        if self.colors_light != Some(light) {
+            talaria_terminal::colors::apply(&mut self.term, light);
+            self.colors_light = Some(light);
+        }
         let mut out = Frame::default();
         let Ok(snap) = self.render.update(&self.term) else {
             return out;

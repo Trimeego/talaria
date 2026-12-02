@@ -9,6 +9,14 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
   screenshots, dark palette, about half the launches): a paragraph above the first tool card is laid out at
   a few pixels wide and overlaps the cards until something redraws. Not reported in the real app yet. Find
   which element measures it narrow (not `Root::col_w`, which ignores widths under 200 px).
+- **Install Hermes Agent automatically** (requested 2026-12-02): when Talaria finds no Hermes on this Mac,
+  offer to install it (the splash's "Hermes is not installed" state becomes an Install button), run Hermes's
+  official installer, show its progress, then connect. Only on the user's click, never silently; show what
+  will run and where it installs first; check the installer's source (official URL over HTTPS, pinned or
+  checksummed if Hermes publishes one); never with sudo. Also: offer an update when Hermes is older than the
+  contract Talaria was built against. Find Hermes's supported install path (`hermes-agent-ref` install docs)
+  before building. (The rule that Claude never installs or repairs Hermes on the user's Mac stands: this is
+  the app doing it at the user's request.)
 - **Providers screen** (requested 2026-12-02), like Hermes Desktop's Settings, Providers, as a management
   screen beside Tools and MCP servers (Settings menu and ⌘K), per profile:
   - *Accounts:* connected sign-ins with their state (Connected), Disconnect; sign-in itself happens in a
@@ -25,6 +33,11 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
   - Secrets: a key typed here goes to the gateway and nowhere else; never logged, never in Talaria's state
     file or drafts, never echoed back (the field shows only that a key is set). Screenshots for the status
     page use a throwaway HERMES_HOME.
+- **Palette choices for the chrome** (requested 2026-12-02; not a priority): a few alternatives in each of
+  light and dark. Keep today's vibrant blue, and add charcoal and midnight black. Builds on
+  `talaria-ui/src/theme.rs` (`DARK`/`LIGHT` become a set of named palettes; `Appearance` picks light or dark,
+  a new setting picks the palette in each); terminal defaults (`talaria_terminal::colors`) follow the
+  chosen palette's text and background.
 
 ## Next up
 

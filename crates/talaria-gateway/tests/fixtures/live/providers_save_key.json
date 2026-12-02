@@ -1,0 +1,17 @@
+{
+  "provider": {
+    "authenticated": true,
+    "is_current": false,
+    "is_user_defined": false,
+    "models": [
+      "accounts/fireworks/models/kimi-k2p6",
+      "accounts/fireworks/models/glm-5p2",
+      "accounts/fireworks/models/kimi-k2p7-code"
+    ],
+    "name": "Fireworks AI",
+    "slug": "fireworks",
+    "source": "built-in",
+    "total_models": 3
+  },
+  "providers": null
+}

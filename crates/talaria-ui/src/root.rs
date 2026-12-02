@@ -128,6 +128,7 @@ pub struct Root {
     confirm_lane_remove: Option<String>,
     demo_lane_done: bool,
     appearance_sub: Option<gpui::Subscription>,
+    host_light: Option<bool>,
     /// A project the user clicked Remove on once; a second click within a few seconds removes it.
     confirm_project_delete: Option<String>,
     /// The project whose New terminal menu (Terminal, Claude Code) is open.
@@ -417,6 +418,7 @@ impl Root {
             confirm_lane_remove: None,
             demo_lane_done: false,
             appearance_sub: None,
+            host_light: None,
             confirm_project_delete: None,
             terminal_menu: None,
             terminal_views: Default::default(),
@@ -801,6 +803,17 @@ impl Root {
         if crate::theme::set_light(light) {
             // Views drawn from a cache this frame catch up on the next one.
             window.refresh();
+        }
+        // Talaria's terminal host answers programs that ask whether the screen is light or dark; it
+        // may still hold the last run's answer, so it hears on the first frame too.
+        if self.host_light != Some(light) {
+            self.host_light = Some(light);
+            std::thread::spawn(move || {
+                let path = talaria_terminal::client::default_socket_path();
+                if talaria_terminal::client::running(&path) {
+                    let _ = talaria_terminal::client::set_appearance(&path, light);
+                }
+            });
         }
     }
 

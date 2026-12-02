@@ -121,3 +121,59 @@ fn a_snapshot_rebuilds_the_screen_modes_and_alternate_screen() {
     };
     assert_eq!(text(&b), text(&a));
 }
+
+/// A program asking for the colour scheme (CSI ?996n) and the background (OSC 11) hears the app's
+/// palette: light once the app says so, dark after it switches back.
+#[test]
+fn programs_asking_hear_the_apps_light_or_dark_palette() {
+    let dir = std::env::temp_dir().join(format!("tc-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let sock = dir.join("t.sock");
+    {
+        let sock = sock.clone();
+        std::thread::spawn(move || talaria_terminal::host::run(&sock, None));
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !client::running(&sock) {
+        assert!(Instant::now() < deadline, "host never answered");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    client::set_appearance(&sock, true).unwrap();
+    let cwd = dir.to_string_lossy().into_owned();
+    let id = client::open(&sock, &cwd, "Terminal", Some("echo READY"), SIZE).unwrap();
+    let mut att = client::attach(&sock, &id, SIZE).unwrap();
+    let mut seen = Vec::new();
+    until(&mut att, &mut seen, "READY");
+    // Raw mode, ask both, print what came back with ESC spelled out.
+    std::fs::write(
+        dir.join("probe.py"),
+        "import os, select, termios, tty\n\
+         o = termios.tcgetattr(0)\n\
+         tty.setraw(0)\n\
+         os.write(1, b'\\x1b[?996n\\x1b]11;?\\x1b\\\\')\n\
+         r = b''\n\
+         while select.select([0], [], [], 0.5)[0]:\n    r += os.read(0, 256)\n\
+         termios.tcsetattr(0, termios.TCSADRAIN, o)\n\
+         print('GOT', r.decode().replace(chr(27), '<E>'), 'END')\n",
+    )
+    .unwrap();
+    let probe = "python3 probe.py\n";
+    att.write(probe.as_bytes());
+    until(&mut att, &mut seen, " END");
+    let got = String::from_utf8_lossy(&seen).into_owned();
+    assert!(got.contains("<E>[?997;2n"), "light scheme: {got}");
+    assert!(
+        got.contains("rgb:fafa/fbfb/fdfd"),
+        "light background: {got}"
+    );
+    client::set_appearance(&sock, false).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let mut seen = Vec::new();
+    att.write(probe.as_bytes());
+    until(&mut att, &mut seen, " END");
+    let got = String::from_utf8_lossy(&seen).into_owned();
+    assert!(got.contains("<E>[?997;1n"), "dark scheme: {got}");
+    assert!(got.contains("rgb:0b0b/1b1b/3a3a"), "dark background: {got}");
+    client::close(&sock, &id).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
