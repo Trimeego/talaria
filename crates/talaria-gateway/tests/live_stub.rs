@@ -1024,3 +1024,103 @@ async fn an_ssh_remote_attaches_through_a_tunnel_and_recovers() {
     probe.disconnect().await;
     assert!(fwd(&control).is_empty(), "disconnect closes the tunnel");
 }
+
+/// What a real gateway sends while one turn uses tools and a second message waits behind it: how
+/// often `message.start` / `message.complete` come per turn, and whether a queued input's start can
+/// be told from the event stream (Talaria marks the oldest queued input started on a fresh turn).
+#[tokio::test]
+#[ignore = "needs hermes, python3 and a prepared temp HERMES_HOME"]
+async fn turn_events_and_a_queued_input_on_a_real_gateway() {
+    let home = home();
+    std::fs::write(
+        home.join("config.yaml"),
+        format!("model:\n  provider: custom\n  default: stub-model\n  base_url: http://127.0.0.1:{PORT}/v1\n  api_key: stub\nagent:\n  max_turns: 30\napprovals:\n  mode: manual\n"),
+    )
+    .unwrap();
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/stub_llm.py");
+    let mut stub = tokio::process::Command::new("python3")
+        .arg(script)
+        .arg(PORT.to_string())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("stub model");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let attacher = LocalAttacher {
+        env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
+        timeout: Duration::from_secs(90),
+        ..LocalAttacher::default()
+    };
+    let (sup, mut rx) = Supervisor::spawn(WsConnector { attacher }, SupervisorConfig::default());
+    wait_connected(&mut rx).await;
+    let params: CanonicalCreateParams = serde_json::from_value(json!({})).unwrap();
+    let sid = sup
+        .call::<SessionCreate>(&params)
+        .await
+        .expect("create")
+        .session_id;
+    sup.open_session(&sid).await.expect("open");
+    let first =
+        talaria_gateway::prompt::submit(&sup, &PromptIntent::new(&sid, "please clean up")).await;
+    eprintln!("first: {first:?}");
+    let mut kinds: Vec<String> = Vec::new();
+    let mut second = None;
+    let mut completes = 0;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(240);
+    while completes < 2 && tokio::time::Instant::now() < deadline {
+        let Ok(Some(msg)) = tokio::time::timeout(Duration::from_secs(60), rx.recv()).await else {
+            break;
+        };
+        let Msg::Event {
+            frame,
+            replayed: false,
+        } = msg
+        else {
+            continue;
+        };
+        if frame.kind.ends_with(".delta") || frame.kind.starts_with("tool.progress") {
+            continue;
+        }
+        kinds.push(frame.kind.clone());
+        match frame.kind.as_str() {
+            "clarify.request" | "approval.request" => {
+                // Queue a second message while the first turn is waiting on us.
+                if second.is_none() {
+                    let s = talaria_gateway::prompt::submit(
+                        &sup,
+                        &PromptIntent::new(&sid, "second message"),
+                    )
+                    .await;
+                    eprintln!("second: {s:?}");
+                    kinds.push("<second submitted>".into());
+                    second = Some(s);
+                }
+                let p = PendingPrompt::from_event(&frame).expect("prompt");
+                if p.kind == PromptKind::Clarify {
+                    respond_clarify(&sup, &p.prompt, "dev").await.unwrap();
+                } else {
+                    respond_approval(&sup, &p.prompt, "deny").await.unwrap();
+                }
+            }
+            "message.complete" => completes += 1,
+            _ => {}
+        }
+    }
+    eprintln!("events: {kinds:?}");
+    let starts = kinds.iter().filter(|k| *k == "message.start").count();
+    let snap = sup.open_session(&sid).await.expect("snapshot");
+    eprintln!("pending after: {}", snap.pending.len());
+    sup.shutdown();
+    let _ = stub.kill().await;
+    let _ = tokio::process::Command::new("hermes")
+        .args(["gateway", "stop"])
+        .env("HERMES_HOME", &home)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
+    assert_eq!(completes, 2, "both turns finished: {kinds:?}");
+    assert_eq!(starts, 2, "one message.start per turn: {kinds:?}");
+    assert!(snap.pending.is_empty());
+}

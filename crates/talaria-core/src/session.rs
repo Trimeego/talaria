@@ -395,7 +395,17 @@ impl SessionView {
             self.reasoning = s(&info, "reasoning_effort").filter(|e| !e.is_empty());
         }
 
-        let queued_ids: Vec<&str> = snap.pending.iter().map(|p| p.input_id.as_str()).collect();
+        // Pending admissions include the one whose turn is running (`started`): its message is in
+        // `messages` already. Only `queued` ones are still waiting.
+        let waiting = |p: &&talaria_protocol::types::CanonicalPendingAdmission| {
+            p.status == talaria_protocol::types::CanonicalPendingAdmissionStatus::Queued
+        };
+        let queued_ids: Vec<&str> = snap
+            .pending
+            .iter()
+            .filter(waiting)
+            .map(|p| p.input_id.as_str())
+            .collect();
         let with_messages =
             snap.messages_omitted != Some(true) && reason != Some(SnapshotReason::Reattached);
         // Queued inputs the gateway no longer lists have started (or were cancelled).
@@ -422,7 +432,7 @@ impl SessionView {
                 );
             }
             // Queued inputs from other clients appear too.
-            for p in &snap.pending {
+            for p in snap.pending.iter().filter(waiting) {
                 if !self.inputs.iter().any(|i| i.input_id == p.input_id) {
                     self.transcript
                         .push_user(&p.text, Delivery::Queued, Some(p.input_id.clone()));
@@ -823,6 +833,40 @@ mod tests {
         });
         v.apply_snapshot(&s, Some(SnapshotReason::Gap));
         assert_eq!(delivery_of(&v, "other-in"), Some(Delivery::Queued));
+    }
+
+    #[test]
+    fn a_pending_admission_whose_turn_has_started_is_not_queued() {
+        // A real gateway lists the running turn's admission as pending with status "started"; its
+        // message is already in the history, so it must not come back as a second, queued copy.
+        let mut v = SessionView::new("s1");
+        let mine = v.submit("mine", false);
+        v.input_settled(
+            &mine.input_id,
+            Settled::Admitted {
+                admission_id: "a1".into(),
+                status: "queued".into(),
+            },
+        );
+        let id = mine.input_id.clone();
+        let s = snap_with(|j| {
+            j["pending"] = json!([
+                { "admission_id": "a1", "ref": { "profile_id": "p", "session_id": "s1" }, "sequence": 3,
+                  "status": "started", "outcome": null, "authority_epoch": 1, "execution_generation": 1,
+                  "input_id": id, "text": "mine" },
+                { "admission_id": "a8", "ref": { "profile_id": "p", "session_id": "s1" }, "sequence": 4,
+                  "status": "started", "outcome": null, "authority_epoch": 1, "execution_generation": 1,
+                  "input_id": "theirs", "text": "running elsewhere" }
+            ]);
+        });
+        v.apply_snapshot(&s, Some(SnapshotReason::Gap));
+        assert!(v.inputs.is_empty(), "nothing left waiting: {:?}", v.inputs);
+        assert_eq!(
+            delivery_of(&v, &mine.input_id),
+            None,
+            "no extra copy of the message"
+        );
+        assert_eq!(delivery_of(&v, "theirs"), None);
     }
 
     #[test]

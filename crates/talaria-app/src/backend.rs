@@ -285,9 +285,21 @@ impl Hub {
                         });
                     }
                     other => {
+                        let started = match &other {
+                            Msg::Event { frame, .. } if frame.kind == "message.start" => {
+                                frame.session_id.clone()
+                            }
+                            _ => None,
+                        };
                         let _ = ui.send(UiUpdate::new(move |s| {
                             let _ = s.apply(other);
                         }));
+                        if let Some(sid) =
+                            started.filter(|s| QUEUED.lock().unwrap().contains_key(s))
+                        {
+                            let (sup, ui) = (sup.clone(), ui.clone());
+                            tokio::spawn(async move { check_queued(&sup, &ui, &sid).await });
+                        }
                     }
                 }
                 if connected {
@@ -646,10 +658,64 @@ fn settled(outcome: SubmitOutcome) -> Settled {
     }
 }
 
+/// Our inputs the gateway admitted as `queued`, by session: (input_id, admission_id). The gateway
+/// admits even an idle session's first message as queued, and `message.start` does not say whose turn
+/// began (another client may share the session), so each new turn asks `prompt.receipt` about these.
+type QueuedBySession = std::collections::HashMap<String, Vec<(String, String)>>;
+static QUEUED: std::sync::LazyLock<std::sync::Mutex<QueuedBySession>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// A turn started in `session`: settles whichever of our queued inputs the gateway says have begun.
+async fn check_queued(sup: &Supervisor, ui: &Ui, session: &str) {
+    let waiting = QUEUED
+        .lock()
+        .unwrap()
+        .get(session)
+        .cloned()
+        .unwrap_or_default();
+    for (input_id, admission_id) in waiting {
+        let Ok(r) = talaria_gateway::prompt::receipt(sup, session, &admission_id).await else {
+            continue; // asked again on the next turn
+        };
+        let status = r.status.to_string();
+        if status == "queued" {
+            continue;
+        }
+        if let Some(v) = QUEUED.lock().unwrap().get_mut(session) {
+            v.retain(|(i, _)| *i != input_id);
+        }
+        let (sid, outcome) = (
+            session.to_owned(),
+            Settled::Admitted {
+                admission_id,
+                status,
+            },
+        );
+        let _ = ui.send(UiUpdate::new(move |s| {
+            s.session_mut(&sid).input_settled(&input_id, outcome)
+        }));
+    }
+    QUEUED.lock().unwrap().retain(|_, v| !v.is_empty());
+}
+
 async fn send_intent(sup: &Supervisor, ui: &Ui, intent: talaria_gateway::prompt::PromptIntent) {
     let id = intent.input_id.clone();
     let session = intent.session_id.clone();
     let outcome = settled(submit_until_settled(sup, &intent, SUBMIT_PATIENCE).await);
+    if let Settled::Admitted {
+        admission_id,
+        status,
+    } = &outcome
+    {
+        if status == "queued" {
+            QUEUED
+                .lock()
+                .unwrap()
+                .entry(session.clone())
+                .or_default()
+                .push((id.clone(), admission_id.clone()));
+        }
+    }
     let _ = ui.send(UiUpdate::new(move |s| {
         s.session_mut(&session).input_settled(&id, outcome)
     }));
