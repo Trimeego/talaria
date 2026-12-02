@@ -455,7 +455,7 @@ pub fn notify(fresh: &[Waiting]) {
 /// It names the terminal and the kind of wait, never the program's message.
 pub fn notify_terminals(fresh: &[TerminalItem]) {
     let on = STATE.with(|s| s.borrow().as_ref().is_some_and(|s| s.notify));
-    if !on || fresh.is_empty() {
+    if !on || fresh.is_empty() || rex_in_front() {
         return;
     }
     let center = UNUserNotificationCenter::currentNotificationCenter();
@@ -487,6 +487,14 @@ pub fn notify_terminals(fresh: &[TerminalItem]) {
         );
         center.addNotificationRequest_withCompletionHandler(&req, None);
     }
+}
+
+/// Whether Rex is the app in front: the user is likely looking at the terminal already.
+fn rex_in_front() -> bool {
+    objc2_app_kit::NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .and_then(|a| a.bundleIdentifier())
+        .is_some_and(|id| id.to_string() == "com.superlogical.rex")
 }
 
 /// How the quick-entry hotkey is shown in menus.

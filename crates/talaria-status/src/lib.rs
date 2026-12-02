@@ -80,8 +80,9 @@ pub struct Record {
     pub kind: Kind,
 }
 
-/// The key Rex terminals are published under ([`Hub::publish`]); not a Hermes profile.
-pub const TERMINALS: &str = "rex";
+/// The key Rex terminals are published under ([`Hub::publish`]). A colon never appears in a Hermes
+/// profile name, so no profile's sessions can collide with it.
+pub const TERMINALS: &str = "rex:terminals";
 
 /// The most urgent state across all sessions: needs_input > error > working > idle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

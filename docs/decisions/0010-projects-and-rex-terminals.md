@@ -26,7 +26,8 @@ project can be navigated into.
   shell stays when Claude Code exits. Terminals show for profiles on this Mac only.
 - **Clicking a terminal brings Rex forward.** With Rex's Remote Control on (Rex Settings, General), Rex goes
   to the terminal's session and tab (`session.select`). Without it, Talaria focuses the pane in its tab and
-  brings Rex to the front showing whatever session it was on. Talaria does not draw terminals yet. Embedding a
+  brings Rex to the front showing whatever session it was on (checked against real Rex: the window stayed on
+  the session it was showing). Notifications about a terminal are skipped while Rex is in front. Talaria does not draw terminals yet. Embedding a
   terminal view inside Talaria (a terminal emulator such as libghostty) is a later milestone.
 - **One status language.** Rex's `program_status` (reported by programs with OSC 7501; Claude Code already
   does) maps onto Talaria's session activity:
@@ -46,7 +47,7 @@ project can be navigated into.
   is listed in the menu bar (Approve, Answer or Sign in, then "Claude Code · Kraft") and notifies once per wait
   while Talaria is not in front; clicking any of these brings Rex forward at it. Working and failed terminals
   are listed in the menu bar too. `talaria status` and the status socket carry every terminal as a record
-  with `kind: "terminal"`, `profile: "rex"`, the block id as `session_id` and the label as `title` (a
+  with `kind: "terminal"`, `profile: "rex:terminals"` (a colon never appears in a profile name), the block id as `session_id` and the label as `title` (a
   session's record is unchanged). None of these ever carries the program's message.
 - **Talking to Rex** goes through the `rex` command line with `--json` in the gpui-free `talaria-rex` crate,
   found through `TALARIA_REX`, the PATH, or Rex's server bundle (an app opened from the Finder has no shell

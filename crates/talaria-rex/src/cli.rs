@@ -144,6 +144,7 @@ impl Rex {
                     Some(k) => {
                         t.cwd = k.cwd.clone();
                         t.records = k.records.clone();
+                        t.live_title = k.live_title.clone();
                     }
                     None => self.read_state(&mut t).await,
                 }
@@ -256,7 +257,6 @@ impl Rex {
                     .and_then(|c| str_of(c, "client_id"))
                     .map(str::to_owned)
             });
-        let mut selected = false;
         if let Some(app) = app {
             let mut args = vec![
                 "-C".to_owned(),
@@ -269,10 +269,10 @@ impl Rex {
                 args.push(format!("window_id={w}"));
             }
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            selected = self.ok(&args).await.is_ok();
+            // Refused unless Rex's Remote Control is on; the focus above still applies.
+            let _ = self.ok(&args).await;
         }
-        // Remote Control brings the app forward itself; without it, ask macOS.
-        if !selected {
+        {
             let status = Command::new("/usr/bin/open")
                 .args(["-b", "com.superlogical.rex"])
                 .stdin(Stdio::null())

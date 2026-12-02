@@ -109,8 +109,12 @@ pub struct Terminal {
     pub window_id: Option<String>,
     /// The Rex session's name (Talaria names a project's session after the project).
     pub session_label: String,
-    /// The tab's name, or the pane's when the tab has none of its own.
+    /// The pane's label, or its tab's: a name the user or Talaria gave it.
     pub title: String,
+    /// The title the shell sets as it runs (`user@host:path`, the running command). It can hold a
+    /// command line, so it never names the terminal outside the window: not in notifications, the
+    /// menu bar or the status socket.
+    pub live_title: Option<String>,
     /// The working folder its shell last reported, as a plain path.
     pub cwd: Option<String>,
     records: BTreeMap<String, Record>,
@@ -124,6 +128,7 @@ impl Terminal {
             window_id: None,
             session_label: String::new(),
             title: String::new(),
+            live_title: None,
             cwd: None,
             records: BTreeMap::new(),
         }
@@ -170,7 +175,8 @@ impl Terminal {
         }
     }
 
-    /// The name to show: the program when one reports itself (claude-code), else the tab's title.
+    /// The name to show anywhere: the program when one reports itself (claude-code), else the pane's
+    /// or tab's label. Never the shell's live title.
     pub fn display_name(&self) -> String {
         self.status()
             .app
@@ -192,7 +198,7 @@ pub enum Event {
     Removed { block: String, ids: Vec<String> },
     /// A terminal's shell reported a new working folder (OSC 7).
     Cwd { block: String, path: String },
-    /// A terminal's title changed.
+    /// The shell set a new title (often the running command: kept apart, see `live_title`).
     Title { block: String, title: String },
     /// Sessions, windows or blocks came or went: list again.
     Structure,
@@ -302,8 +308,8 @@ impl Terminals {
                 _ => false,
             },
             Event::Title { block, title } => match self.get_mut(block) {
-                Some(t) if t.title != *title => {
-                    t.title = title.clone();
+                Some(t) if t.live_title.as_deref() != Some(title.as_str()) => {
+                    t.live_title = Some(title.clone());
                     true
                 }
                 _ => false,
@@ -449,8 +455,20 @@ mod tests {
         assert!(ts.apply(&cd));
         assert!(!ts.apply(&cd));
         assert_eq!(ts.list[0].cwd.as_deref(), Some("/Users/me/kraft"));
-        let titled = Event::parse(&line("b1", "title_changed", json!({ "title": "vim" }))).unwrap();
+        ts.list[0].title = "shell".into();
+        ts.list[0].records.clear();
+        let titled = Event::parse(&line(
+            "b1",
+            "title_changed",
+            json!({ "title": "deploy --token abc" }),
+        ))
+        .unwrap();
         assert!(ts.apply(&titled));
+        assert_eq!(
+            ts.list[0].display_name(),
+            "shell",
+            "a command line in the title never names the terminal"
+        );
         assert_eq!(
             Event::parse(&line("b1", "process_changed", json!({}))),
             None

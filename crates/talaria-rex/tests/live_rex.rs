@@ -54,6 +54,15 @@ async fn a_new_terminal_is_listed_followed_and_gone() {
             talaria_rex::is_under(t.cwd.as_deref().unwrap(), &dir),
             "opened in the folder"
         );
+        // Bringing Rex forward at it: what Rex shows depends on its Remote Control setting, so this
+        // only checks that the calls succeed; TALARIA_LIVE_FOCUS_WAIT keeps it on screen to look.
+        rex.focus(t).await.expect("focus");
+        if let Some(ms) = std::env::var("TALARIA_LIVE_FOCUS_WAIT")
+            .ok()
+            .and_then(|v| v.parse().ok())
+        {
+            tokio::time::sleep(Duration::from_millis(ms)).await;
+        }
         // A second terminal goes into the same session.
         let (sid2, _) = rex
             .new_terminal(Some(&sid), &label, "Claude Code", &dir, None)
