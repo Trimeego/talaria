@@ -21,6 +21,25 @@ pub struct SessionRow {
     pub pinned: bool,
     pub last_active_at: Option<f64>,
     pub message_count: i64,
+    pub source: Option<String>,
+}
+
+/// Sources that are not conversations the user started: scheduled tasks, editor wakes, kanban workers,
+/// one-shot runs, subagents and tool-spawned sessions. Hermes Desktop keeps these out of Recents.
+const BACKGROUND_SOURCES: &[&str] = &["acp", "cron", "kanban", "oneshot", "subagent", "tool"];
+
+impl SessionRow {
+    pub fn is_scheduled(&self) -> bool {
+        self.source.as_deref() == Some("cron")
+    }
+
+    /// Whether the row belongs in the Recents sidebar.
+    pub fn is_recent(&self) -> bool {
+        !self
+            .source
+            .as_deref()
+            .is_some_and(|s| BACKGROUND_SOURCES.contains(&s))
+    }
 }
 
 impl From<&CanonicalSessionListRow> for SessionRow {
@@ -35,6 +54,7 @@ impl From<&CanonicalSessionListRow> for SessionRow {
             pinned: r.pinned.unwrap_or(false),
             last_active_at: r.last_active_at,
             message_count: r.message_count,
+            source: r.source.clone(),
         }
     }
 }
@@ -44,6 +64,8 @@ pub struct AppState {
     pub conn: Option<ConnState>,
     /// Sidebar order: pinned first, then most recently active.
     pub sessions: Vec<SessionRow>,
+    /// Scheduled-task sessions the last refresh returned. Not shown in Recents; for a Scheduled view.
+    pub scheduled: Vec<SessionRow>,
     pub open: HashMap<String, SessionView>,
     pub selected: Option<String>,
     /// Composer drafts by session, kept while the user looks at another one.
@@ -68,7 +90,9 @@ impl AppState {
         if generation != self.list_generation {
             return false;
         }
-        let mut next: Vec<SessionRow> = rows.iter().map(SessionRow::from).collect();
+        let all: Vec<SessionRow> = rows.iter().map(SessionRow::from).collect();
+        self.scheduled = all.iter().filter(|r| r.is_scheduled()).cloned().collect();
+        let mut next: Vec<SessionRow> = all.into_iter().filter(SessionRow::is_recent).collect();
         for r in &mut next {
             if let Some(v) = self.open.get(&r.session_id) {
                 r.running = v.running;
@@ -93,6 +117,7 @@ impl AppState {
                         pinned: false,
                         last_active_at: None,
                         message_count: 0,
+                        source: None,
                     });
                 }
             }
@@ -234,6 +259,35 @@ mod tests {
         );
         let ids: Vec<&str> = a.sessions.iter().map(|r| r.session_id.as_str()).collect();
         assert_eq!(ids, ["c", "b", "a"]);
+    }
+
+    #[test]
+    fn scheduled_and_background_sessions_stay_out_of_recents() {
+        let mut a = AppState::new();
+        let g = a.begin_list_refresh();
+        let with_source = |id: &str, src: &str| {
+            let mut r = row(id, id, 1.0, false);
+            r.source = Some(src.to_owned());
+            r
+        };
+        a.apply_list(
+            g,
+            &[
+                with_source("chat", "tui"),
+                with_source("nightly", "cron"),
+                with_source("editor", "acp"),
+                with_source("worker", "kanban"),
+                with_source("tg", "telegram"),
+            ],
+        );
+        let ids: Vec<&str> = a.sessions.iter().map(|r| r.session_id.as_str()).collect();
+        assert_eq!(
+            ids,
+            ["chat", "tg"],
+            "a messaging session is still shown until it has its own section"
+        );
+        assert_eq!(a.scheduled.len(), 1);
+        assert_eq!(a.scheduled[0].session_id, "nightly");
     }
 
     #[test]
