@@ -8,7 +8,7 @@ The TRD puts terminals behind one backend: Rex when it is installed, an embedded
 not. It asked for a libghostty spike at the start of M4, with `alacritty_terminal` as the fallback if the C API
 was not stable, and said "sessions live as long as Talaria is running; persistence across restarts is out of
 scope". During M4 the user changed that last point: embedded terminals should survive restarts. Rex is optional:
-nothing else in Talaria needs it.
+nothing else in Talaria needs it, and the user later made Talaria's own terminals the default.
 
 ## Spike
 
@@ -61,9 +61,11 @@ nothing else in Talaria needs it.
   menu bar, notifications and the status socket therefore treat Rex's terminals and Talaria's alike. The
   redaction rules of ADR 0010 apply unchanged: a program's message and the shell's title never leave the window.
   `RexView::set` and `set_embedded` each replace only their own kind.
-- **Where terminals open** is a setting kept with the layout (`ViewPrefs.terminals`): Rex when installed (the
-  default), always Rex, or in Talaria. The UI decides, and `Action::NewTerminal { embedded }` carries the
-  decision. A Talaria terminal opens in the main pane in place of a session. End (asks twice) closes it, and so
+- **Where terminals open** is a setting kept with the layout (`ViewPrefs.terminals`): in Talaria (the default,
+  the user's choice) or in Rex. When Rex is installed, a project's terminal menu and ⌘K also offer the other
+  place for one terminal. If Rex is chosen but missing, terminals open in Talaria and the menu says why. The UI
+  decides, and `Action::NewTerminal { embedded }` carries the decision. A new Rex terminal joins the Rex
+  session the project's other Rex terminals are in. A Talaria terminal opens in the main pane in place of a session. End (asks twice) closes it, and so
   does exiting the shell.
 - **Commands** (Claude Code) are typed into the login shell once it has started, as with Rex, so the user's
   PATH and shell setup apply.

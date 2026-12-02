@@ -287,27 +287,32 @@ impl Model {
         self.terminal.as_deref().filter(|_| shown)
     }
 
-    /// Opens a terminal in a project's folder, in Rex or in Talaria as the setting says.
+    /// Opens a terminal in a project's folder: in Rex when `rex` and Rex is on this Mac, otherwise
+    /// in Talaria. `reuse` is the Rex session to open it in.
     pub fn open_terminal(
         &self,
         project: talaria_core::projects::ProjectSummary,
         claude: bool,
         reuse: Option<String>,
+        rex: bool,
     ) {
-        let embedded = !self.view.terminals.uses_rex(self.rex.available);
+        let rex = rex && self.rex.available != Some(false);
         self.dispatch(Action::NewTerminal {
             project,
             claude,
-            reuse: reuse.filter(|_| !embedded),
-            embedded,
+            reuse: reuse.filter(|_| rex),
+            embedded: !rex,
         });
     }
 
-    /// Why no terminal can open, when none can: Rex is chosen but not installed.
-    pub fn terminals_unavailable(&self) -> Option<&'static str> {
-        (self.view.terminals == talaria_core::terminals::TerminalBackend::Rex
-            && self.rex.available == Some(false))
-        .then_some("Terminals are set to open in Rex, which is not installed on this Mac.")
+    /// Whether the setting sends new terminals to Rex (the default is Talaria).
+    pub fn terminals_in_rex(&self) -> bool {
+        self.view.terminals == talaria_core::terminals::TerminalBackend::Rex
+    }
+
+    /// Whether Rex is on this Mac, so a terminal can be opened in it.
+    pub fn rex_installed(&self) -> bool {
+        self.rex.available == Some(true)
     }
 
     /// Sends an action for the profile on screen.

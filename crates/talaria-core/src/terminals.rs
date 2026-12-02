@@ -46,29 +46,19 @@ impl TerminalActivity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TerminalBackend {
-    /// In Rex when it is installed, otherwise in Talaria.
+    /// In Talaria's own terminals. "auto" was an earlier, short-lived default.
     #[default]
-    Auto,
-    Rex,
-    /// In Talaria's own terminals, Rex or not.
+    #[serde(alias = "auto")]
     Embedded,
+    /// In Rex, when it is installed (otherwise in Talaria).
+    Rex,
 }
 
 impl TerminalBackend {
-    /// Whether a new terminal goes to Rex, given whether Rex is on this Mac (None: not looked yet).
-    pub fn uses_rex(self, rex_available: Option<bool>) -> bool {
-        match self {
-            Self::Rex => true,
-            Self::Embedded => false,
-            Self::Auto => rex_available == Some(true),
-        }
-    }
-
     pub fn label(self) -> &'static str {
         match self {
-            Self::Auto => "Terminals: Rex when installed",
-            Self::Rex => "Terminals: always Rex",
-            Self::Embedded => "Terminals: in Talaria",
+            Self::Embedded => "Terminals open in Talaria",
+            Self::Rex => "Terminals open in Rex",
         }
     }
 }
@@ -268,13 +258,21 @@ mod tests {
         assert!(v.terminals.list.is_empty());
 
         use TerminalBackend as B;
-        assert!(B::Auto.uses_rex(Some(true)));
-        assert!(!B::Auto.uses_rex(Some(false)));
-        assert!(!B::Auto.uses_rex(None));
-        assert!(B::Rex.uses_rex(Some(false)));
-        assert!(!B::Embedded.uses_rex(Some(true)));
         let prefs: crate::projects::ViewPrefs = serde_json::from_str("{}").unwrap();
-        assert_eq!(prefs.terminals, B::Auto, "older state files read as Auto");
+        assert_eq!(
+            prefs.terminals,
+            B::Embedded,
+            "older state files open terminals in Talaria"
+        );
+        for (saved, want) in [
+            ("auto", B::Embedded),
+            ("embedded", B::Embedded),
+            ("rex", B::Rex),
+        ] {
+            let json = format!(r#"{{"terminals":"{saved}"}}"#);
+            let prefs: crate::projects::ViewPrefs = serde_json::from_str(&json).unwrap();
+            assert_eq!(prefs.terminals, want, "{saved}");
+        }
     }
 
     fn term(block: &str, session: &str, cwd: &str, state: &str, at: &str) -> Terminal {

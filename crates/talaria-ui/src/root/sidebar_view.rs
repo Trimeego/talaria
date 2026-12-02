@@ -325,7 +325,7 @@ impl Root {
                 list = list.child(div().my_1().h(px(1.)).bg(THEME.border));
                 {
                     use talaria_core::terminals::TerminalBackend as B;
-                    for b in [B::Auto, B::Rex, B::Embedded] {
+                    for b in [B::Embedded, B::Rex] {
                         let model = self.model.clone();
                         let key = format!("tb-{b:?}");
                         list = list.child(
@@ -1216,21 +1216,35 @@ impl Root {
             .bg(THEME.panel)
             .flex()
             .flex_col();
-        if let Some(why) = self.model.read(cx).terminals_unavailable() {
-            return menu.child(muted_line(why)).into_any_element();
+        let (in_rex, installed) = {
+            let m = self.model.read(cx);
+            (m.terminals_in_rex(), m.rex_installed())
+        };
+        if in_rex && self.model.read(cx).rex.available == Some(false) {
+            menu = menu.child(muted_line(
+                "Rex is not installed, so terminals open in Talaria.",
+            ));
         }
-        let reuse = self
-            .terminals_of(&p.id, cx)
-            .first()
-            .map(|t| t.session_id.clone());
-        for (claude, glyph, label) in [
-            (false, "terminal", "Terminal"),
-            (true, "bot", "Claude Code"),
-        ] {
+        let reuse = self.rex_session_of(&p.id, cx);
+        // The setting's choice first; the other place below it, when Rex is on this Mac.
+        let mut choices = vec![
+            (false, "terminal", "Terminal", in_rex),
+            (true, "bot", "Claude Code", in_rex),
+        ];
+        if installed {
+            let (t, c) = if in_rex {
+                ("Terminal in Talaria", "Claude Code in Talaria")
+            } else {
+                ("Terminal in Rex", "Claude Code in Rex")
+            };
+            choices.push((false, "terminal", t, !in_rex));
+            choices.push((true, "bot", c, !in_rex));
+        }
+        for (claude, glyph, label, rex) in choices {
             let (model, project, reuse) = (self.model.clone(), p.clone(), reuse.clone());
             menu = menu.child(
                 div()
-                    .id(SharedString::from(format!("nt-{claude}")))
+                    .id(SharedString::from(format!("nt-{claude}-{rex}")))
                     .cursor_pointer()
                     .px_2()
                     .py(px(5.))
@@ -1246,12 +1260,20 @@ impl Root {
                         this.terminal_menu = None;
                         model
                             .read(cx)
-                            .open_terminal(project.clone(), claude, reuse.clone());
+                            .open_terminal(project.clone(), claude, reuse.clone(), rex);
                         cx.notify();
                     })),
             );
         }
         menu.into_any_element()
+    }
+
+    /// The Rex session a project's terminals are in, so a new Rex terminal joins them.
+    pub(super) fn rex_session_of(&self, project: &str, cx: &mut Context<Self>) -> Option<String> {
+        self.terminals_of(project, cx)
+            .into_iter()
+            .find(|t| !talaria_rex::is_embedded(&t.block_id))
+            .map(|t| t.session_id)
     }
 
     fn rex_error_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

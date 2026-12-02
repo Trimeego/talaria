@@ -29,7 +29,8 @@ enum Entry {
     ToggleSidebar,
     SwapSidebar,
     /// Open a Rex terminal (Claude Code when true) in the entered project.
-    NewTerminal(Box<talaria_core::projects::ProjectSummary>, bool),
+    /// A project, Claude Code or a shell, and in Rex or not.
+    NewTerminal(Box<talaria_core::projects::ProjectSummary>, bool, bool),
 }
 
 #[derive(Debug, Clone)]
@@ -118,15 +119,27 @@ impl Root {
                 .find(|p| &p.id == id && p.path.is_some() && !p.is_home)
         });
         let local = talaria_core::machines::split(&m.state.profile).1.is_none();
-        if let (Some(p), true, None) = (entered, local, m.terminals_unavailable()) {
+        if let (Some(p), true) = (entered, local) {
+            let in_rex = m.terminals_in_rex();
             out.push(cmd(
                 &format!("New terminal in {}", p.name),
-                Entry::NewTerminal(Box::new(p.clone()), false),
+                Entry::NewTerminal(Box::new(p.clone()), false, in_rex),
             ));
             out.push(cmd(
                 &format!("New Claude Code terminal in {}", p.name),
-                Entry::NewTerminal(Box::new(p.clone()), true),
+                Entry::NewTerminal(Box::new(p.clone()), true, in_rex),
             ));
+            if m.rex_installed() {
+                let other = if in_rex { "Talaria" } else { "Rex" };
+                out.push(cmd(
+                    &format!("New {other} terminal in {}", p.name),
+                    Entry::NewTerminal(Box::new(p.clone()), false, !in_rex),
+                ));
+                out.push(cmd(
+                    &format!("New Claude Code terminal in {}, in {other}", p.name),
+                    Entry::NewTerminal(Box::new(p.clone()), true, !in_rex),
+                ));
+            }
         }
         out.push(cmd("Toggle sidebar", Entry::ToggleSidebar));
         out.push(cmd("Move sidebar to the other side", Entry::SwapSidebar));
@@ -210,12 +223,9 @@ impl Root {
                 model.update(cx, |m, cx| m.set_view(cx, |v| v.toggle_sidebar()))
             }
             Entry::SwapSidebar => model.update(cx, |m, cx| m.set_view(cx, |v| v.swap_side())),
-            Entry::NewTerminal(project, claude) => {
-                let reuse = self
-                    .terminals_of(&project.id, cx)
-                    .first()
-                    .map(|t| t.session_id.clone());
-                model.read(cx).open_terminal(*project, claude, reuse);
+            Entry::NewTerminal(project, claude, rex) => {
+                let reuse = self.rex_session_of(&project.id, cx);
+                model.read(cx).open_terminal(*project, claude, reuse, rex);
             }
         }
     }
