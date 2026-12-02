@@ -82,6 +82,35 @@ pub enum Action {
         text: String,
         queued: bool,
     },
+    /// Show a management screen (`None`: the conversation) and load what it lists.
+    ShowPanel(Option<talaria_core::manage::Panel>),
+    /// Fetch the screen on show again.
+    ReloadPanel,
+    /// `pause`, `resume` or `remove` one scheduled task.
+    CronJob {
+        action: String,
+        job_id: String,
+    },
+    CronAdd {
+        name: String,
+        schedule: String,
+        prompt: String,
+    },
+    /// Turn a toolset on or off for the profile.
+    SetToolset {
+        name: String,
+        enabled: bool,
+    },
+    McpTest(String),
+    McpRemove(String),
+    /// Rescan skill folders. A real gateway refuses this without a session (it scopes the rescan).
+    ReloadSkills {
+        session_id: String,
+    },
+    /// Start a new session with `text` in its message box, unsent.
+    NewSessionWithDraft {
+        text: String,
+    },
     /// Start a new session and send `text` in it (the quick-entry panel).
     QuickEntry {
         text: String,

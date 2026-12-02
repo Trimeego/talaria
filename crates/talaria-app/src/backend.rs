@@ -3,6 +3,7 @@
 
 use std::{sync::Arc, time::Duration};
 
+use talaria_core::manage::Panel;
 use talaria_core::{
     app::{parse_profiles, AppState, ProfileInfo, DEFAULT_PROFILE},
     session::Settled,
@@ -170,6 +171,14 @@ impl Hub {
                         // Canonical approvals and clarifies are events; a legacy request carries nothing
                         // this client can show, so it is declined once, explicitly.
                         let _ = req.decline("Talaria does not handle this request");
+                    }
+                    Msg::Event { frame, .. } if frame.kind == "cron.changed" => {
+                        // The cron store moved (a job added elsewhere, or a run finished).
+                        let (sup, ui) = (sup.clone(), ui.clone());
+                        tokio::spawn(async move {
+                            load_panel(&sup, &ui, Panel::Scheduled).await;
+                            refresh_list(&sup, &ui).await;
+                        });
                     }
                     other => {
                         let _ = ui.send(UiUpdate::new(move |s| {
@@ -580,6 +589,103 @@ async fn ui_changed(
     rx.await.unwrap_or(false)
 }
 
+/// A management call: the result, or a plain-words reason (the tool's own `error` included).
+async fn manage_call(
+    sup: &Supervisor,
+    method: &str,
+    params: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let Some(rpc) = sup.rpc() else {
+        return Err("Not connected to Hermes.".into());
+    };
+    match rpc.call_raw(method, params, Duration::from_secs(60)).await {
+        Ok(v) => match v.get("error").and_then(|e| e.as_str()) {
+            Some(e) if v.get("success").and_then(|s| s.as_bool()) != Some(true) => {
+                Err(e.to_owned())
+            }
+            _ => Ok(v),
+        },
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn busy(ui: &Ui, key: &str, on: bool) {
+    let key = key.to_owned();
+    let _ = ui.send(UiUpdate::new(move |s| {
+        if on {
+            s.manage.notes.remove(&key);
+            s.manage.busy.insert(key);
+        } else {
+            s.manage.busy.remove(&key);
+        }
+    }));
+}
+
+fn note(ui: &Ui, key: &str, line: Option<String>) {
+    let Some(line) = line else { return };
+    let key = key.to_owned();
+    let _ = ui.send(UiUpdate::new(move |s| {
+        s.manage.notes.insert(key, line);
+    }));
+}
+
+/// Fetches what a management screen lists. The Inbox is the session list's scheduled runs.
+async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
+    use talaria_core::manage;
+    let _ = ui.send(UiUpdate::new(move |s| match panel {
+        Panel::Scheduled => s.manage.cron.reloading(),
+        Panel::Skills => s.manage.skills.reloading(),
+        Panel::Tools => s.manage.toolsets.reloading(),
+        Panel::Mcp => s.manage.mcp.reloading(),
+        Panel::Inbox => {}
+    }));
+    match panel {
+        Panel::Inbox => refresh_list(sup, ui).await,
+        Panel::Scheduled => {
+            let r = manage_call(
+                sup,
+                "cron.manage",
+                serde_json::json!({ "action": "list", "include_disabled": true }),
+            )
+            .await
+            .and_then(|v| manage::cron_from(&v));
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.manage.cron = r.map_or_else(manage::Load::Failed, manage::Load::Ready)
+            }));
+        }
+        Panel::Skills => {
+            let r = manage_call(
+                sup,
+                "skills.manage",
+                serde_json::json!({ "action": "list" }),
+            )
+            .await
+            .map(|v| manage::skills_from(&v));
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.manage.skills = r.map_or_else(manage::Load::Failed, manage::Load::Ready)
+            }));
+        }
+        Panel::Tools => {
+            let r = manage_call(sup, "tools.list", serde_json::json!({}))
+                .await
+                .and_then(|v| manage::toolsets_from(&v));
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.manage.toolsets = r.map_or_else(manage::Load::Failed, manage::Load::Ready)
+            }));
+        }
+        Panel::Mcp => {
+            let list = manage_call(sup, "mcp.servers.list", serde_json::json!({})).await;
+            let status = manage_call(sup, "mcp.servers.status", serde_json::json!({}))
+                .await
+                .ok();
+            let r = list.and_then(|l| manage::mcp_from(&l, status.as_ref()));
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.manage.mcp = r.map_or_else(manage::Load::Failed, manage::Load::Ready)
+            }));
+        }
+    }
+}
+
 fn notice(ui: &Ui, id: &str, text: String) {
     let id = id.to_owned();
     let _ = ui.send(UiUpdate::new(move |s| {
@@ -689,6 +795,11 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         }
         Action::NewSession { cwd } => {
             create_session(sup, &ui, cwd).await;
+        }
+        Action::NewSessionWithDraft { text } => {
+            if let Some(id) = create_session(sup, &ui, None).await {
+                let _ = ui.send(UiUpdate::new(move |s| s.prefill = Some((id, text))));
+            }
         }
         Action::QuickEntry { text } => {
             if let Some(id) = create_session(sup, &ui, None).await {
@@ -831,6 +942,129 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         }
         Action::SetReasoning { session_id, effort } => {
             edit_only(sup, &ui, &session_id, Mutation::Reasoning(effort)).await
+        }
+        Action::ShowPanel(panel) => {
+            let _ = ui.send(UiUpdate::new(move |s| s.show_panel(panel)));
+            if let Some(p) = panel {
+                load_panel(sup, &ui, p).await;
+            }
+        }
+        Action::ReloadPanel => {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let _ = ui.send(UiUpdate::new(move |s| {
+                let _ = tx.send(s.manage.panel);
+            }));
+            if let Ok(Some(p)) = rx.await {
+                load_panel(sup, &ui, p).await;
+            }
+        }
+        Action::CronJob { action, job_id } => {
+            if !matches!(action.as_str(), "pause" | "resume" | "remove") {
+                return;
+            }
+            let key = format!("cron:{job_id}");
+            busy(&ui, &key, true);
+            let r = manage_call(
+                sup,
+                "cron.manage",
+                serde_json::json!({ "action": action, "name": job_id }),
+            )
+            .await;
+            note(&ui, &key, r.err());
+            busy(&ui, &key, false);
+            load_panel(sup, &ui, Panel::Scheduled).await;
+        }
+        Action::CronAdd {
+            name,
+            schedule,
+            prompt,
+        } => {
+            busy(&ui, "cron:new", true);
+            let r = manage_call(
+                sup,
+                "cron.manage",
+                serde_json::json!({
+                    "action": "add", "name": name, "schedule": schedule, "prompt": prompt,
+                    "deliver": "local"
+                }),
+            )
+            .await;
+            note(&ui, "cron:new", r.err());
+            busy(&ui, "cron:new", false);
+            load_panel(sup, &ui, Panel::Scheduled).await;
+        }
+        Action::SetToolset { name, enabled } => {
+            let key = format!("toolset:{name}");
+            busy(&ui, &key, true);
+            let r = manage_call(
+                sup,
+                "tools.configure",
+                serde_json::json!({
+                    "action": if enabled { "enable" } else { "disable" }, "names": [name]
+                }),
+            )
+            .await
+            .and_then(|v| {
+                let unknown = v.get("unknown").and_then(|u| u.as_array());
+                match unknown {
+                    Some(u) if !u.is_empty() => Err("Hermes does not know this toolset.".into()),
+                    _ => Ok(v),
+                }
+            });
+            note(&ui, &key, r.err());
+            busy(&ui, &key, false);
+            load_panel(sup, &ui, Panel::Tools).await;
+        }
+        Action::McpTest(name) => {
+            let key = format!("mcp:{name}");
+            busy(&ui, &key, true);
+            let line =
+                match manage_call(sup, "mcp.servers.test", serde_json::json!({ "name": name }))
+                    .await
+                {
+                    Ok(v) if v.get("ok").and_then(|o| o.as_bool()) == Some(true) => {
+                        let n = v
+                            .get("tools")
+                            .and_then(|t| t.as_array())
+                            .map_or(0, Vec::len);
+                        format!("Connected: {n} tools.")
+                    }
+                    Ok(v) => format!(
+                        "Could not connect: {}",
+                        v.get("error")
+                            .and_then(|e| e.as_str())
+                            .unwrap_or("no reason given")
+                    ),
+                    Err(e) => e,
+                };
+            note(&ui, &key, Some(line));
+            busy(&ui, &key, false);
+            load_panel(sup, &ui, Panel::Mcp).await;
+        }
+        Action::McpRemove(name) => {
+            let key = format!("mcp:{name}");
+            busy(&ui, &key, true);
+            let r = manage_call(
+                sup,
+                "mcp.servers.remove",
+                serde_json::json!({ "name": name }),
+            )
+            .await;
+            note(&ui, &key, r.err());
+            busy(&ui, &key, false);
+            load_panel(sup, &ui, Panel::Mcp).await;
+        }
+        Action::ReloadSkills { session_id } => {
+            busy(&ui, "skills", true);
+            let r = manage_call(
+                sup,
+                "skills.reload",
+                serde_json::json!({ "session_id": session_id }),
+            )
+            .await;
+            note(&ui, "skills", r.err());
+            busy(&ui, "skills", false);
+            load_panel(sup, &ui, Panel::Skills).await;
         }
         Action::Search { query } => {
             let q = query.trim().to_owned();

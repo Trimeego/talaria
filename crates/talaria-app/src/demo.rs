@@ -95,7 +95,24 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
                 )
             ]))
             .expect("archived rows");
+        let mut rows = rows.clone();
+        let mut run = |id: &str, title: &str, preview: &str, at: f64| {
+            let mut r = row(id, title, preview, at, false, false);
+            r["source"] = json!("cron");
+            rows.push(serde_json::from_value(r).expect("cron row"));
+        };
+        run(
+            "run1",
+            "Morning summary",
+            "3 unread threads need a reply; the vendor invoice is due Friday.",
+            9.5,
+        );
+        run("run2", "Morning summary", "Nothing urgent overnight.", 3.0);
+        s.inbox_seen = Some(5.0);
         s.apply_lists(g, &rows, &[], &old);
+        if std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "manage") {
+            demo_manage(s);
+        }
         s.show_archived = std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "archived");
         // `TALARIA_DEMO=slash`: "/mo" typed in the open session, with the gateway's real-shaped answer.
         if std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "slash") {
@@ -320,4 +337,52 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             },
         );
     }));
+}
+
+/// `TALARIA_DEMO=manage`: the management screens filled from real-shaped gateway answers.
+fn demo_manage(s: &mut talaria_core::app::AppState) {
+    use talaria_core::manage::{self, Load, Panel};
+    let fixture = |name: &str| -> Value {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../talaria-gateway/tests/fixtures/live")
+            .join(name);
+        std::fs::read(p)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or(Value::Null)
+    };
+    let mut jobs = manage::cron_from(&fixture("cron_list.json")).unwrap_or_default();
+    if let Ok(mut failed) = manage::cron_from(&json!({ "jobs": [{
+        "job_id": "nightly", "name": "Nightly dependency audit", "schedule": "0 2 * * *",
+        "prompt_preview": "Check the repos for outdated or vulnerable dependencies", "skills": [],
+        "enabled": true, "last_run_at": "2026-12-02T02:00:04-05:00", "last_status": "error",
+        "last_error": "provider timeout after 120 s", "next_run_at": "2026-12-03T02:00:00-05:00"
+    }]})) {
+        jobs.append(&mut failed);
+    }
+    s.manage.cron = Load::Ready(jobs);
+    s.manage.skills = Load::Ready(manage::skills_from(&fixture("skills_list.json")));
+    s.manage.toolsets =
+        manage::toolsets_from(&fixture("tools_list.json")).map_or_else(Load::Failed, Load::Ready);
+    s.manage.mcp = manage::mcp_from(
+        &json!({ "servers": [
+            { "name": "github", "transport": "http", "url": "https://api.githubcopilot.com/mcp/",
+              "args": [], "env": ["GITHUB_TOKEN"], "enabled": true, "source": "config" },
+            { "name": "filesystem", "transport": "stdio", "command": "npx",
+              "args": ["-y", "@modelcontextprotocol/server-filesystem"], "env": [], "enabled": true,
+              "source": "config" }
+        ]}),
+        Some(&json!({ "checked_at": 1, "servers": [
+            { "name": "github", "transport": "http", "tools": 41, "connected": true, "disabled": false,
+              "status": "connected", "source": "config", "needs_auth": false },
+            { "name": "filesystem", "transport": "stdio", "tools": 0, "connected": false,
+              "disabled": false, "status": "failed", "source": "config", "needs_auth": false }
+        ]})),
+    )
+    .map_or_else(Load::Failed, Load::Ready);
+    s.manage.notes.insert(
+        "mcp:filesystem".into(),
+        "Could not connect: npx not found on PATH".into(),
+    );
+    s.show_panel(Some(Panel::Scheduled));
 }

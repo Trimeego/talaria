@@ -1,0 +1,69 @@
+{
+  "skills": {
+    "apple": [
+      "apple-notes",
+      "apple-reminders",
+      "findmy",
+      "imessage"
+    ],
+    "autonomous-ai-agents": [
+      "claude-code",
+      "codex",
+      "computer-use",
+      "hermes-agent"
+    ],
+    "creative": [
+      "architecture-diagram",
+      "ascii-video",
+      "baoyu-infographic",
+      "claude-design",
+      "humanizer",
+      "manim-video",
+      "p5js",
+      "popular-web-designs",
+      "songwriting-and-ai-music"
+    ],
+    "email": [
+      "email-inbox-triage",
+      "himalaya"
+    ],
+    "media": [
+      "youtube-content"
+    ],
+    "note-taking": [
+      "obsidian"
+    ],
+    "productivity": [
+      "document-to-action-items",
+      "google-workspace",
+      "maps",
+      "meeting-action-items",
+      "microsoft-office",
+      "pdf",
+      "product-price-monitor",
+      "teams-meeting-pipeline",
+      "weekly-review-planning"
+    ],
+    "research": [
+      "arxiv",
+      "competitor-news-monitor",
+      "grounded-citations"
+    ],
+    "social-media": [
+      "xurl"
+    ],
+    "software-development": [
+      "codebase-inspection",
+      "dogfood",
+      "github",
+      "requesting-code-review",
+      "simplify-code",
+      "spike",
+      "systematic-debugging",
+      "test-driven-development"
+    ],
+    "web": [
+      "blocked-page-recovery"
+    ]
+  }
+}

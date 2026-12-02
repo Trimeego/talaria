@@ -1,0 +1,188 @@
+{
+  "with_null_profile": {
+    "rpc_error": "rpc error 4001: invalid_params"
+  },
+  "with_session": {
+    "output": "Reloading skills...\nAdded skills:\n  - apple-notes\n  - apple-reminders\n  - architecture-diagram\n  - arxiv\n  - ascii-video\n  - baoyu-infographic\n  - blocked-page-recovery\n  - claude-code\n  - claude-design\n  - codebase-inspection\n  - codex\n  - competitor-news-monitor\n  - computer-use\n  - document-to-action-items\n  - dogfood\n  - email-inbox-triage\n  - findmy\n  - github\n  - google-workspace\n  - grounded-citations\n  - hermes-agent\n  - himalaya\n  - humanizer\n  - imessage\n  - manim-video\n  - maps\n  - meeting-action-items\n  - microsoft-office\n  - obsidian\n  - p5js\n  - pdf\n  - popular-web-designs\n  - product-price-monitor\n  - requesting-code-review\n  - simplify-code\n  - songwriting-and-ai-music\n  - spike\n  - systematic-debugging\n  - teams-meeting-pipeline\n  - test-driven-development\n  - weekly-review-planning\n  - xurl\n  - youtube-content\n43 skill(s) available",
+    "result": {
+      "added": [
+        {
+          "description": "Manage Apple Notes via memo CLI: create, search, edit.",
+          "name": "apple-notes"
+        },
+        {
+          "description": "Apple Reminders via remindctl: add, list, complete.",
+          "name": "apple-reminders"
+        },
+        {
+          "description": "Dark-themed SVG architecture/cloud/infra diagrams as HTML.",
+          "name": "architecture-diagram"
+        },
+        {
+          "description": "Search arXiv papers by keyword, author, category, or ID.",
+          "name": "arxiv"
+        },
+        {
+          "description": "ASCII video: convert video/audio to colored ASCII MP4/GIF.",
+          "name": "ascii-video"
+        },
+        {
+          "description": "Infographics: 21 layouts x 21 styles (信息图, 可视化).",
+          "name": "baoyu-infographic"
+        },
+        {
+          "description": "Use when a fetch fails: 403/429, paywall, WAF, bot wall.",
+          "name": "blocked-page-recovery"
+        },
+        {
+          "description": "Delegate coding to Claude Code CLI (features, PRs).",
+          "name": "claude-code"
+        },
+        {
+          "description": "Design one-off HTML artifacts (landing, deck, prototype).",
+          "name": "claude-design"
+        },
+        {
+          "description": "Inspect codebases w/ pygount: LOC, languages, ratios.",
+          "name": "codebase-inspection"
+        },
+        {
+          "description": "Delegate coding to OpenAI Codex CLI (features, PRs).",
+          "name": "codex"
+        },
+        {
+          "description": "Watch named companies for material news; cited digests.",
+          "name": "competitor-news-monitor"
+        },
+        {
+          "description": "Drive the desktop background-first; escalate on signal.",
+          "name": "computer-use"
+        },
+        {
+          "description": "Extract cited obligations, deadlines, tasks from documents.",
+          "name": "document-to-action-items"
+        },
+        {
+          "description": "Exploratory QA of web apps: find bugs, evidence, reports.",
+          "name": "dogfood"
+        },
+        {
+          "description": "Triage an inbox: prioritize threads, draft replies safely.",
+          "name": "email-inbox-triage"
+        },
+        {
+          "description": "Track Apple devices/AirTags via FindMy.app on macOS.",
+          "name": "findmy"
+        },
+        {
+          "description": "GitHub via gh CLI: PRs, issues, reviews, repos, auth.",
+          "name": "github"
+        },
+        {
+          "description": "Gmail, Calendar, Drive, Docs, Sheets via gws CLI or Python.",
+          "name": "google-workspace"
+        },
+        {
+          "description": "Ground answers and documents in cited, verifiable sources.",
+          "name": "grounded-citations"
+        },
+        {
+          "description": "Use, configure, theme, extend, and orchestrate Hermes Agent.",
+          "name": "hermes-agent"
+        },
+        {
+          "description": "Himalaya CLI: IMAP/SMTP email from terminal.",
+          "name": "himalaya"
+        },
+        {
+          "description": "Humanize text: strip AI-isms and add real voice.",
+          "name": "humanizer"
+        },
+        {
+          "description": "Send and receive iMessages/SMS via the imsg CLI on macOS.",
+          "name": "imessage"
+        },
+        {
+          "description": "Manim CE animations: 3Blue1Brown math/algo videos.",
+          "name": "manim-video"
+        },
+        {
+          "description": "Geocode, POIs, routes, timezones via OpenStreetMap/OSRM.",
+          "name": "maps"
+        },
+        {
+          "description": "Turn meeting notes into cited decisions, owners, tickets.",
+          "name": "meeting-action-items"
+        },
+        {
+          "description": "Create, read, and edit Word, PowerPoint, and Excel files.",
+          "name": "microsoft-office"
+        },
+        {
+          "description": "Read, search, create, and edit notes in the Obsidian vault.",
+          "name": "obsidian"
+        },
+        {
+          "description": "p5.js sketches: gen art, shaders, interactive, 3D.",
+          "name": "p5js"
+        },
+        {
+          "description": "PDF files: create, read, merge, fill, OCR, edit text.",
+          "name": "pdf"
+        },
+        {
+          "description": "54 real design systems (Stripe, Linear, Vercel) as HTML/CSS.",
+          "name": "popular-web-designs"
+        },
+        {
+          "description": "Watch product, flight, or listing prices; alert on target.",
+          "name": "product-price-monitor"
+        },
+        {
+          "description": "Pre-commit review: security scan, quality gates, auto-fix.",
+          "name": "requesting-code-review"
+        },
+        {
+          "description": "Parallel 4-agent cleanup of recent code changes.",
+          "name": "simplify-code"
+        },
+        {
+          "description": "Songwriting craft and Suno AI music prompts.",
+          "name": "songwriting-and-ai-music"
+        },
+        {
+          "description": "Throwaway experiments to validate an idea before build.",
+          "name": "spike"
+        },
+        {
+          "description": "4-phase root cause debugging: understand bugs before fixing.",
+          "name": "systematic-debugging"
+        },
+        {
+          "description": "Teams meeting summaries, job replay, Graph subscriptions.",
+          "name": "teams-meeting-pipeline"
+        },
+        {
+          "description": "TDD: enforce RED-GREEN-REFACTOR, tests before code.",
+          "name": "test-driven-development"
+        },
+        {
+          "description": "Weekly reset: commitments, stalled work, next-week plan.",
+          "name": "weekly-review-planning"
+        },
+        {
+          "description": "X/Twitter via xurl CLI: raw post search, posting, DM, media.",
+          "name": "xurl"
+        },
+        {
+          "description": "YouTube transcripts to summaries, threads, blogs.",
+          "name": "youtube-content"
+        }
+      ],
+      "commands": 43,
+      "removed": [],
+      "total": 43,
+      "unchanged": []
+    }
+  }
+}

@@ -1,0 +1,115 @@
+{
+  "scope": "live",
+  "sessions": [
+    {
+      "id": "local-1bbceb6155a9b95aba8cdadd302f0ea1e7a7db81b67b3209dfb9e03272196dc3",
+      "message_count": 0,
+      "model": "stub-model",
+      "running": false,
+      "session_id": "local-1bbceb6155a9b95aba8cdadd302f0ea1e7a7db81b67b3209dfb9e03272196dc3",
+      "source": "cli",
+      "started_at": 1796215037.796776,
+      "title": ""
+    },
+    {
+      "id": "local-5b77fb1c1977ef0c28bc62ab13630d3957cdd169ad4eecd2dcac4f302cf34874",
+      "message_count": 1,
+      "model": "stub-model",
+      "running": false,
+      "session_id": "local-5b77fb1c1977ef0c28bc62ab13630d3957cdd169ad4eecd2dcac4f302cf34874",
+      "source": "cli",
+      "started_at": 1796202422.434659,
+      "title": "A branch"
+    },
+    {
+      "id": "local-e51f7a55c9ea8f93c88f9c308ef74b6bbe1082b23be1283dfec7a0165c742033",
+      "message_count": 0,
+      "model": "stub-model",
+      "running": false,
+      "session_id": "local-e51f7a55c9ea8f93c88f9c308ef74b6bbe1082b23be1283dfec7a0165c742033",
+      "source": "local",
+      "started_at": 1796202417.247493,
+      "title": "please clean up #4"
+    },
+    {
+      "id": "local-623f49724dfdc4fc6bbf6d5db46bc0e6f1fb5c474db3b23f87665110ecb65259",
+      "message_count": 0,
+      "model": "stub-model",
+      "running": false,
+      "session_id": "local-623f49724dfdc4fc6bbf6d5db46bc0e6f1fb5c474db3b23f87665110ecb65259",
+      "source": "cli",
+      "started_at": 1796198161.264365,
+      "title": ""
+    },
+    {
+      "id": "local-e986ae1908cd742984cac8090f39c9e71141b243236dc4ba3a7d55e8348da6e4",
+      "message_count": 0,
+      "model": "stub-model",
+      "running": false,
+      "session_id": "local-e986ae1908cd742984cac8090f39c9e71141b243236dc4ba3a7d55e8348da6e4",
+      "source": "cli",
+      "started_at": 1796197288.195637,
+      "title": ""
+    },
+    {
+      "id": "local-cf83d024c7418d2d8825c77dcf22f30eaaa60c9e456fc8d4b42b9aaea71f5c49",
+      "message_count": 0,
+      "model": "stub-model",
+      "running": false,
+      "session_id": "local-cf83d024c7418d2d8825c77dcf22f30eaaa60c9e456fc8d4b42b9aaea71f5c49",
+      "source": "cli",
+      "started_at": 1796197259.699312,
+      "title": ""
+    },
+    {
+      "id": "local-b0ae0ea29411c86035b77011ab5688bc4689b68d4803da9f06f689fdbecb0ca1",
+      "message_count": 6,
+      "model": "stub-model",
+      "running": false,
+      "session_id": "local-b0ae0ea29411c86035b77011ab5688bc4689b68d4803da9f06f689fdbecb0ca1",
+      "source": "local",
+      "started_at": 1796196404.2183,
+      "title": "go"
+    },
+    {
+      "id": "local-1cfaded80d2d4eda379d57844b3a87ce6516dc769fcb7d40e496780fc40aa83b",
+      "message_count": 0,
+      "model": "stub-model",
+      "running": false,
+      "session_id": "local-1cfaded80d2d4eda379d57844b3a87ce6516dc769fcb7d40e496780fc40aa83b",
+      "source": "cli",
+      "started_at": 1796187216.960103,
+      "title": ""
+    },
+    {
+      "id": "local-1b6acf683d6a7815fb28e91f4dd378ac0aa10b9e48736e6b4e0d672bbf582d0e",
+      "message_count": 6,
+      "model": "stub-model",
+      "running": false,
+      "session_id": "local-1b6acf683d6a7815fb28e91f4dd378ac0aa10b9e48736e6b4e0d672bbf582d0e",
+      "source": "local",
+      "started_at": 1796186485.15709,
+      "title": "please clean up #3"
+    },
+    {
+      "id": "local-8a9df45a9563ab79e61ff253208ddbe7dd4efe8dab59e8fe8c38d1fb494a4b3a",
+      "message_count": 4,
+      "model": "stub-model",
+      "running": false,
+      "session_id": "local-8a9df45a9563ab79e61ff253208ddbe7dd4efe8dab59e8fe8c38d1fb494a4b3a",
+      "source": "local",
+      "started_at": 1796186468.054479,
+      "title": "please clean up #2"
+    },
+    {
+      "id": "local-9c47351529eedeebf76b83e1adc89c1d823033ae3193f84c1dad7f97061d6aa0",
+      "message_count": 4,
+      "model": "stub-model",
+      "running": false,
+      "session_id": "local-9c47351529eedeebf76b83e1adc89c1d823033ae3193f84c1dad7f97061d6aa0",
+      "source": "local",
+      "started_at": 1796186450.965922,
+      "title": "please clean up"
+    }
+  ]
+}

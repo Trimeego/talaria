@@ -1,0 +1,28 @@
+{
+  "job": {
+    "base_url": null,
+    "deliver": "local",
+    "enabled": true,
+    "job_id": "856a734bc800",
+    "last_delivery_error": null,
+    "last_delivery_unverified": null,
+    "last_error": null,
+    "last_fire_error": null,
+    "last_run_at": null,
+    "last_status": null,
+    "model": null,
+    "name": "talaria probe",
+    "next_run_at": "2026-12-02T09:37:17.781878-05:00",
+    "paused_at": null,
+    "paused_reason": null,
+    "pinned": false,
+    "prompt_preview": "say hi",
+    "provider": null,
+    "repeat": "forever",
+    "schedule": "every 120m",
+    "skill": null,
+    "skills": [],
+    "state": "scheduled"
+  },
+  "success": true
+}

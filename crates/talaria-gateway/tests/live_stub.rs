@@ -582,3 +582,166 @@ async fn export_branch_and_rewind_work_on_a_real_gateway() {
         .status()
         .await;
 }
+
+#[tokio::test]
+#[ignore = "needs hermes and a prepared HERMES_HOME (TALARIA_TEST_HERMES_HOME)"]
+async fn manage_screens_methods_on_a_real_gateway() {
+    let home = home();
+    std::fs::write(
+        home.join("config.yaml"),
+        format!("model:\n  provider: custom\n  default: stub-model\n  base_url: http://127.0.0.1:{PORT}/v1\n  api_key: stub\n"),
+    )
+    .unwrap();
+    let attacher = LocalAttacher {
+        env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
+        timeout: Duration::from_secs(90),
+        ..LocalAttacher::default()
+    };
+    let (sup, mut rx) = Supervisor::spawn(WsConnector { attacher }, SupervisorConfig::default());
+    wait_connected(&mut rx).await;
+    let rpc = sup.rpc().expect("connected");
+    let t = Duration::from_secs(60);
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/live");
+    let save = |name: &str, v: &Value| {
+        std::fs::write(
+            fixtures.join(name),
+            serde_json::to_string_pretty(v).unwrap(),
+        )
+        .unwrap();
+    };
+    let call = |m: &'static str, p: Value| {
+        let rpc = rpc.clone();
+        async move {
+            let r = rpc.call_raw(m, p, t).await;
+            match r {
+                Ok(v) => v,
+                Err(e) => json!({ "rpc_error": e.to_string() }),
+            }
+        }
+    };
+
+    let v = call("skills.manage", json!({ "action": "list" })).await;
+    eprintln!(
+        "skills.list keys: {:?}",
+        v.as_object().map(|o| o.keys().collect::<Vec<_>>())
+    );
+    save("skills_list.json", &v);
+    let first = v["skills"].as_object().and_then(|o| {
+        o.values()
+            .find_map(|a| a.as_array()?.first()?.as_str().map(str::to_owned))
+    });
+    if let Some(name) = first {
+        let v = call(
+            "skills.manage",
+            json!({ "action": "inspect", "query": name }),
+        )
+        .await;
+        save("skills_inspect.json", &v);
+    }
+    save(
+        "toolsets_list.json",
+        &call("toolsets.list", json!({})).await,
+    );
+    let tl = call("tools.list", json!({})).await;
+    save("tools_list.json", &tl);
+    save(
+        "mcp_servers_list.json",
+        &call("mcp.servers.list", json!({})).await,
+    );
+    save(
+        "mcp_servers_status.json",
+        &call("mcp.servers.status", json!({})).await,
+    );
+    save("mcp_catalog.json", &call("mcp.catalog", json!({})).await);
+
+    // A toolset off and back on (config-scoped, no session).
+    let ts = tl["toolsets"]
+        .as_array()
+        .and_then(|a| a.iter().find(|t| t["enabled"] == true))
+        .and_then(|t| t["name"].as_str())
+        .unwrap_or("web")
+        .to_owned();
+    save(
+        "tools_configure_disable.json",
+        &call(
+            "tools.configure",
+            json!({ "action": "disable", "names": [ts] }),
+        )
+        .await,
+    );
+    save(
+        "tools_configure_enable.json",
+        &call(
+            "tools.configure",
+            json!({ "action": "enable", "names": [ts] }),
+        )
+        .await,
+    );
+
+    // Cron: add, list, pause, resume, remove.
+    let add = call(
+        "cron.manage",
+        json!({ "action": "add", "name": "talaria probe", "schedule": "every 2h", "prompt": "say hi", "deliver": "local" }),
+    )
+    .await;
+    save("cron_add.json", &add);
+    let id = add["job_id"]
+        .as_str()
+        .or_else(|| add["job"]["job_id"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    save(
+        "cron_list.json",
+        &call(
+            "cron.manage",
+            json!({ "action": "list", "include_disabled": true }),
+        )
+        .await,
+    );
+    save(
+        "cron_pause.json",
+        &call("cron.manage", json!({ "action": "pause", "name": id })).await,
+    );
+    save(
+        "cron_resume.json",
+        &call("cron.manage", json!({ "action": "resume", "name": id })).await,
+    );
+    save(
+        "cron_remove.json",
+        &call("cron.manage", json!({ "action": "remove", "name": id })).await,
+    );
+    let params: CanonicalCreateParams = serde_json::from_value(json!({})).unwrap();
+    let sid = sup
+        .call::<SessionCreate>(&params)
+        .await
+        .expect("create")
+        .session_id;
+    save(
+        "skills_reload.json",
+        &json!({
+            "with_session": call("skills.reload", json!({ "session_id": sid })).await,
+            "with_null_profile": call("skills.reload", json!({ "session_id": null, "profile": null })).await,
+        }),
+    );
+    save(
+        "mcp_test_missing.json",
+        &call("mcp.servers.test", json!({ "name": "no-such-server" })).await,
+    );
+    save(
+        "cron_add_bad_schedule.json",
+        &call(
+            "cron.manage",
+            json!({ "action": "add", "name": "bad", "schedule": "whenever you like", "prompt": "x" }),
+        )
+        .await,
+    );
+    save(
+        "sessions_hidden.json",
+        &call(
+            "session.list",
+            json!({ "limit": 20, "include_hidden": true }),
+        )
+        .await,
+    );
+    sup.shutdown();
+}

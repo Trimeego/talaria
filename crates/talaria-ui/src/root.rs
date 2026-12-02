@@ -26,6 +26,8 @@ struct Toast {
     undo: Option<Action>,
 }
 
+mod manage_view;
+
 pub struct Root {
     model: Entity<Model>,
     composer: Entity<Composer>,
@@ -51,6 +53,12 @@ pub struct Root {
     slash_seq: u64,
     slash_sel: usize,
     slash_dismissed: Option<String>,
+    /// The new-scheduled-task form on the Scheduled tasks screen.
+    cron_name: Entity<Composer>,
+    cron_schedule: Entity<Composer>,
+    cron_prompt: Entity<Composer>,
+    /// A management row ("cron:<id>", "mcp:<name>") whose Remove awaits a second click.
+    confirm_remove: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -78,6 +86,9 @@ impl Root {
             cx.new(|cx| Composer::new(cx, "Message Hermes. Enter sends; Shift+Enter adds a line."));
         let rename_box = cx.new(|cx| Composer::new(cx, "Session name"));
         let search_box = cx.new(|cx| Composer::new(cx, "Search sessions"));
+        let cron_name = cx.new(|cx| Composer::new(cx, "Morning summary"));
+        let cron_schedule = cx.new(|cx| Composer::new(cx, "weekdays at 9am"));
+        let cron_prompt = cx.new(|cx| Composer::new(cx, "Summarize my unread email"));
         let mut subs = vec![cx.observe(&model, |this, model, cx| {
             // Switching sessions: keep what was typed for the old one, show the new one's draft.
             let selected = model.read(cx).state.selected.clone();
@@ -204,6 +215,13 @@ impl Root {
                 }
             }),
         );
+        for field in [&cron_name, &cron_schedule, &cron_prompt] {
+            subs.push(cx.subscribe(field, |this, _, ev: &ComposerEvent, cx| {
+                if matches!(ev, ComposerEvent::Submit(_)) {
+                    this.add_cron(cx);
+                }
+            }));
+        }
         Self {
             model,
             composer,
@@ -220,6 +238,10 @@ impl Root {
             slash_seq: 0,
             slash_sel: 0,
             slash_dismissed: None,
+            cron_name,
+            cron_schedule,
+            cron_prompt,
+            confirm_remove: None,
             // `TALARIA_DEMO=picker` opens it on the demo session, for looking at it.
             picker_for: std::env::var("TALARIA_DEMO")
                 .is_ok_and(|v| v == "picker")
@@ -736,6 +758,7 @@ impl Root {
     }
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let nav = self.manage_nav(cx);
         let state = &self.model.read(cx).state;
         let selected = state.selected.clone();
         let (conn_label, conn_color) = match &state.conn {
@@ -1018,6 +1041,7 @@ impl Root {
                 )
             })
             .child(list)
+            .child(nav)
             .child(
                 div()
                     .id("toggle-archived")
@@ -1725,7 +1749,10 @@ impl Root {
         col.into_any_element()
     }
 
-    fn main_pane(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn main_pane(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if let Some(panel) = self.model.read(cx).state.manage.panel {
+            return self.manage_view(panel, cx);
+        }
         let model = self.model.clone();
         let state = &model.read(cx).state;
         let failed = match &state.conn {

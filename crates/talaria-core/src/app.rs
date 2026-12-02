@@ -211,6 +211,8 @@ pub struct AppState {
     pub drafts: HashMap<String, String>,
     /// When the Inbox was last looked at (a session `last_active_at`); runs after it are new.
     pub inbox_seen: Option<f64>,
+    /// The management screens (scheduled tasks, Inbox, skills, tools, MCP) for this profile.
+    pub manage: crate::manage::Manage,
     list_generation: u64,
 }
 
@@ -241,6 +243,7 @@ impl AppState {
             selected: None,
             drafts: HashMap::new(),
             inbox_seen: None,
+            manage: Default::default(),
             list_generation: 0,
         }
     }
@@ -285,6 +288,10 @@ impl AppState {
             .map(SessionRow::from)
             .collect();
         self.scheduled = all.iter().filter(|r| r.is_scheduled()).cloned().collect();
+        // The first time runs are listed, they count as seen: only later runs are new.
+        if self.inbox_seen.is_none() {
+            self.inbox_seen = crate::manage::newest(&self.scheduled);
+        }
         let mut next: Vec<SessionRow> = all.into_iter().filter(SessionRow::is_recent).collect();
         for r in &mut next {
             if let Some(v) = self.open.get(&r.session_id) {
@@ -505,6 +512,34 @@ impl AppState {
     pub fn select(&mut self, session_id: &str) {
         self.session_mut(session_id);
         self.selected = Some(session_id.to_owned());
+        self.show_panel(None); // picking a conversation leaves any management screen
+    }
+
+    /// Shows a management screen, or the conversation for `None`. Opening the Inbox marks every run
+    /// as seen, but runs that were new keep their marker until the Inbox is left.
+    pub fn show_panel(&mut self, panel: Option<crate::manage::Panel>) {
+        use crate::manage::Panel;
+        let was = self.manage.panel;
+        if was == Some(Panel::Inbox) && panel != Some(Panel::Inbox) {
+            self.manage.inbox_prev = None;
+        }
+        if panel == Some(Panel::Inbox) && was != Some(Panel::Inbox) {
+            self.manage.inbox_prev = self.inbox_seen;
+        }
+        if panel == Some(Panel::Inbox) {
+            if let Some(n) = crate::manage::newest(&self.scheduled) {
+                self.inbox_seen = Some(self.inbox_seen.map_or(n, |s| s.max(n)));
+            }
+        }
+        self.manage.panel = panel;
+    }
+
+    /// Scheduled-task runs not yet looked at.
+    pub fn inbox_new(&self) -> usize {
+        crate::manage::inbox(&self.scheduled, self.inbox_seen)
+            .iter()
+            .filter(|(_, n)| *n)
+            .count()
     }
 
     pub fn selected_view(&self) -> Option<&SessionView> {
@@ -900,5 +935,35 @@ mod tests {
         });
         assert!(a.sessions[0].running);
         assert!(a.open["a"].running);
+    }
+
+    #[test]
+    fn opening_the_inbox_marks_runs_seen_but_keeps_markers_for_the_visit() {
+        use crate::manage::Panel;
+        let mut a = AppState::new();
+        let cron = |id: &str, at: f64| -> CanonicalSessionListRow {
+            serde_json::from_value(json!({
+                "session_id": id, "id": id, "title": id, "source": "cron", "started_at": 1.0,
+                "message_count": 2, "running": false, "last_active_at": at
+            }))
+            .unwrap()
+        };
+        let g = a.begin_list_refresh();
+        a.apply_list(g, &[cron("r1", 10.0)]);
+        assert_eq!(a.inbox_new(), 0, "the first listing counts as seen");
+        let g = a.begin_list_refresh();
+        a.apply_list(g, &[cron("r1", 10.0), cron("r2", 20.0)]);
+        assert_eq!(a.inbox_new(), 1);
+        a.show_panel(Some(Panel::Inbox));
+        assert_eq!(a.inbox_new(), 0);
+        assert_eq!(
+            a.manage.inbox_prev,
+            Some(10.0),
+            "r2 still shows as new while the Inbox is open"
+        );
+        a.select("r2");
+        assert_eq!(a.manage.panel, None);
+        assert_eq!(a.manage.inbox_prev, None);
+        assert_eq!(a.persisted().profiles[&a.profile].inbox_seen, Some(20.0));
     }
 }

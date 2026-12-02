@@ -1,0 +1,9 @@
+{
+  "message": "Cron job 'talaria probe' removed.",
+  "removed_job": {
+    "id": "856a734bc800",
+    "name": "talaria probe",
+    "schedule": "every 120m"
+  },
+  "success": true
+}
