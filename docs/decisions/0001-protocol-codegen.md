@@ -40,7 +40,13 @@ The contract has 265 legacy methods, 54 canonical methods (`x-canonical-methods`
   prefixed `Srq` and events `Ev`. Codegen fails on a name collision or a type typify did not emit.
 - `plugin.{id}.{name}` is not generated; it is dispatched dynamically with open params.
 
+## Resolved against a live v0.23.5 gateway (2026-12-01)
+
+- `client.capabilities` (legacy-only in the contract) works on the canonical socket and is part of the handshake.
+- Rename, archive, pin, mark-unread and delete are `session.mutate` operations (`rename`, `archive`, `sidebar`,
+  `delete`), so the legacy `session.title`, `session.archive`, `session.delete` and `session.close` are not used.
+- Typed `session.list` and `session.resume` parse real responses (`examples/live_probe.rs`, read-only).
+
 ## Open items
 
-- Confirm against a live v0.23.5 gateway which legacy-only methods the canonical socket accepts.
-- Capture real frames as fixtures and add round-trip tests (ticket redacted).
+- Integration job against a real gateway with a stub provider in CI (temp `HERMES_HOME`).
