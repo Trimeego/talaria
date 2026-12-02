@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use talaria_gateway::supervisor::{ConnState, Msg};
 use talaria_protocol::types::CanonicalSessionListRow;
 
-use crate::session::SessionView;
+use crate::session::{Activity, SessionView};
 
 /// One row of the sidebar.
 #[derive(Debug, Clone, PartialEq)]
@@ -57,6 +57,15 @@ impl From<&CanonicalSessionListRow> for SessionRow {
             source: r.source.clone(),
         }
     }
+}
+
+/// Sidebar groups. A session appears in the first that fits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Section {
+    /// Waiting on an approval or a question: the one thing that needs the user.
+    NeedsYou,
+    Pinned,
+    Recents,
 }
 
 #[derive(Debug, Default)]
@@ -161,6 +170,42 @@ impl AppState {
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
         }
+    }
+
+    /// What a session is doing. Only sessions opened in this window can be known to be waiting for
+    /// input or to have failed; the list says only whether one is running.
+    pub fn activity_of(&self, row: &SessionRow) -> Activity {
+        match self.open.get(&row.session_id) {
+            Some(v) => v.activity(),
+            None if row.running => Activity::Working,
+            None => Activity::Idle,
+        }
+    }
+
+    /// The sidebar, grouped: sessions that need the user first, then pinned, then the rest.
+    pub fn sidebar_sections(&self) -> Vec<(Section, Vec<(SessionRow, Activity)>)> {
+        let mut needs = Vec::new();
+        let mut pinned = Vec::new();
+        let mut recents = Vec::new();
+        for r in &self.sessions {
+            let a = self.activity_of(r);
+            let item = (r.clone(), a);
+            if a == Activity::NeedsInput {
+                needs.push(item);
+            } else if r.pinned {
+                pinned.push(item);
+            } else {
+                recents.push(item);
+            }
+        }
+        [
+            (Section::NeedsYou, needs),
+            (Section::Pinned, pinned),
+            (Section::Recents, recents),
+        ]
+        .into_iter()
+        .filter(|(_, v)| !v.is_empty())
+        .collect()
     }
 
     pub fn session_mut(&mut self, session_id: &str) -> &mut SessionView {
@@ -288,6 +333,74 @@ mod tests {
         );
         assert_eq!(a.scheduled.len(), 1);
         assert_eq!(a.scheduled[0].session_id, "nightly");
+    }
+
+    #[test]
+    fn the_sidebar_groups_by_what_needs_the_user() {
+        let mut a = AppState::new();
+        let g = a.begin_list_refresh();
+        a.apply_list(
+            g,
+            &[
+                row("idle", "Idle", 1.0, false),
+                row("pin", "Pin", 2.0, true),
+                row("ask", "Ask", 3.0, false),
+            ],
+        );
+        // "ask" is open and waiting on an approval.
+        let req = talaria_gateway::rpc::EventFrame {
+            kind: "approval.request".into(),
+            payload: json!({ "prompt_id": "p", "command": "ls", "choices": ["once", "deny"] }),
+            session_id: Some("ask".into()),
+            seq: None,
+            replay_epoch: None,
+            authority_epoch: None,
+            execution_generation: Some(1),
+            admission_id: None,
+        };
+        a.apply(Msg::Event {
+            frame: req,
+            replayed: false,
+        });
+        let sections = a.sidebar_sections();
+        let kinds: Vec<Section> = sections.iter().map(|(k, _)| *k).collect();
+        assert_eq!(
+            kinds,
+            [Section::NeedsYou, Section::Pinned, Section::Recents]
+        );
+        assert_eq!(sections[0].1[0].0.session_id, "ask");
+        assert_eq!(sections[0].1[0].1, Activity::NeedsInput);
+    }
+
+    #[test]
+    fn a_failed_open_session_and_a_running_listed_one_show_their_state() {
+        let mut a = AppState::new();
+        let g = a.begin_list_refresh();
+        let mut running = row("run", "Run", 2.0, false);
+        running.running = true;
+        a.apply_list(g, &[row("bad", "Bad", 1.0, false), running]);
+        let bad = a.session_mut("bad");
+        bad.apply_event(&talaria_gateway::rpc::EventFrame {
+            kind: "message.complete".into(),
+            payload: json!({ "status": "error", "error": "boom" }),
+            session_id: Some("bad".into()),
+            seq: None,
+            replay_epoch: None,
+            authority_epoch: None,
+            execution_generation: None,
+            admission_id: None,
+        });
+        let by_id = |a: &AppState, id: &str| {
+            let r = a
+                .sessions
+                .iter()
+                .find(|r| r.session_id == id)
+                .unwrap()
+                .clone();
+            a.activity_of(&r)
+        };
+        assert_eq!(by_id(&a, "bad"), Activity::Error);
+        assert_eq!(by_id(&a, "run"), Activity::Working);
     }
 
     #[test]

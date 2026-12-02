@@ -7,11 +7,15 @@ pub struct Theme {
     pub border: Rgba,
     pub text: Rgba,
     pub muted: Rgba,
+    /// Reserved: this session or card needs the user. Nothing else uses it.
     pub accent: Rgba,
     pub code_bg: Rgba,
     pub user_bg: Rgba,
     pub error: Rgba,
     pub ok: Rgba,
+    /// Something is happening and needs nothing from the user.
+    pub working: Rgba,
+    pub link: Rgba,
     pub focus: Rgba,
     pub selection: Rgba,
 }
@@ -81,6 +85,18 @@ pub const THEME: Theme = Theme {
         r: 0.35,
         g: 0.78,
         b: 0.52,
+        a: 1.0,
+    },
+    working: Rgba {
+        r: 0.36,
+        g: 0.78,
+        b: 1.0,
+        a: 1.0,
+    },
+    link: Rgba {
+        r: 0.55,
+        g: 0.72,
+        b: 1.0,
         a: 1.0,
     },
     focus: Rgba {

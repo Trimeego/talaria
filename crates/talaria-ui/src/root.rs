@@ -5,7 +5,7 @@ use gpui::{
     ScrollHandle, SharedString, Styled, Subscription, Window, WindowBounds, WindowOptions,
 };
 use talaria_core::{
-    app::SessionRow,
+    app::{Section, SessionRow},
     markdown::{self, Block},
     session::{Activity, SessionView},
     transcript::{Delivery, Row, ToolState},
@@ -147,6 +147,16 @@ impl Root {
         let i3 = id.clone();
         div()
             .id(SharedString::from(format!("acts-{id}")))
+            // Floats over the row's right edge: hidden actions take no layout space.
+            .absolute()
+            .top_1()
+            .right_2()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(THEME.panel)
+            .border_1()
+            .border_color(THEME.border)
             .flex()
             .gap_2()
             .when(!confirming, |d| {
@@ -193,6 +203,20 @@ impl Root {
                         });
                     } else {
                         this.confirm_delete = Some(i3.clone());
+                        // The second click is only good for a few seconds.
+                        let expiring = i3.clone();
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_secs(4))
+                                .await;
+                            let _ = this.update(cx, |t, cx| {
+                                if t.confirm_delete.as_deref() == Some(expiring.as_str()) {
+                                    t.confirm_delete = None;
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .detach();
                     }
                     cx.notify();
                 })),
@@ -202,21 +226,97 @@ impl Root {
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let state = &self.model.read(cx).state;
         let selected = state.selected.clone();
-        let conn = match &state.conn {
-            None | Some(ConnState::Connecting { .. }) => ("Connecting…".to_owned(), THEME.muted),
-            Some(ConnState::Connected { .. }) => ("Connected".to_owned(), THEME.ok),
-            Some(ConnState::Reconnecting { .. }) => ("Reconnecting…".to_owned(), THEME.accent),
-            Some(ConnState::Failed { .. }) => ("Not connected".to_owned(), THEME.error),
+        let (conn_label, conn_color) = match &state.conn {
+            None | Some(ConnState::Connecting { .. }) => ("Connecting…", THEME.muted),
+            Some(ConnState::Connected { .. }) => ("Connected", THEME.ok),
+            Some(ConnState::Reconnecting { .. }) => ("Reconnecting…", THEME.working),
+            Some(ConnState::Failed { .. }) => ("Not connected", THEME.error),
         };
-        let sessions: Vec<SessionRow> = state.sessions.clone();
-        let rows: Vec<(SessionRow, gpui::Stateful<gpui::Div>)> = sessions
-            .into_iter()
-            .map(|r| {
-                let a = self.row_actions(&r, cx);
-                (r, a)
-            })
-            .collect();
+        let sections = state.sidebar_sections();
         let model = self.model.clone();
+        let mut list = div().id("session-list").flex_1().overflow_y_scroll();
+        for (section, rows) in sections {
+            let (title, color) = match section {
+                Section::NeedsYou => ("Needs you", THEME.accent),
+                Section::Pinned => ("Pinned", THEME.muted),
+                Section::Recents => ("Recents", THEME.muted),
+            };
+            list = list.child(
+                div()
+                    .px_3()
+                    .pt_3()
+                    .pb_1()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(color)
+                    .child(title.to_uppercase()),
+            );
+            for (r, activity) in rows {
+                let actions = self.row_actions(&r, cx);
+                let is_sel = selected.as_deref() == Some(r.session_id.as_str());
+                let id = r.session_id.clone();
+                let model = model.clone();
+                let title = if r.title.is_empty() {
+                    "Untitled".to_owned()
+                } else {
+                    r.title.clone()
+                };
+                let loud = matches!(activity, Activity::NeedsInput | Activity::Error);
+                list = list.child(
+                    div()
+                        .id(SharedString::from(format!("s-{}", r.session_id)))
+                        .group("session-row")
+                        .relative()
+                        .cursor_pointer()
+                        .px_3()
+                        .py_2()
+                        .flex()
+                        .gap_2()
+                        .items_start()
+                        .when(is_sel, |d| d.bg(THEME.panel))
+                        .hover(|d| d.bg(THEME.panel))
+                        .child(status_dot(&r.session_id, activity))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_color(THEME.text)
+                                        .when(loud, |d| d.font_weight(FontWeight::SEMIBOLD))
+                                        .child(title),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .truncate()
+                                        .text_color(match activity {
+                                            Activity::NeedsInput => THEME.accent,
+                                            Activity::Error => THEME.error,
+                                            Activity::Working => THEME.working,
+                                            Activity::Idle => THEME.muted,
+                                        })
+                                        .child(match activity {
+                                            Activity::NeedsInput => {
+                                                "Waiting for your answer".to_owned()
+                                            }
+                                            Activity::Error => "Last turn failed".to_owned(),
+                                            Activity::Working => "Working…".to_owned(),
+                                            Activity::Idle => r.preview.clone().unwrap_or_default(),
+                                        }),
+                                ),
+                        )
+                        .child(actions)
+                        .on_click(move |_, _, cx| {
+                            model.read(cx).dispatch(Action::Select(id.clone()))
+                        }),
+                );
+            }
+        }
         div()
             .w(px(280.))
             .h_full()
@@ -235,7 +335,7 @@ impl Root {
                     .child(
                         div()
                             .font_weight(FontWeight::BOLD)
-                            .text_color(THEME.accent)
+                            .text_color(THEME.text)
                             .child("Talaria"),
                     )
                     .child(
@@ -253,63 +353,20 @@ impl Root {
                             }),
                     ),
             )
-            .child(
-                div()
-                    .id("session-list")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .children(rows.into_iter().map(|(r, actions)| {
-                        let is_sel = selected.as_deref() == Some(r.session_id.as_str());
-                        let id = r.session_id.clone();
-                        let model = model.clone();
-                        let title = if r.title.is_empty() {
-                            "Untitled".to_owned()
-                        } else {
-                            r.title.clone()
-                        };
-                        div()
-                            .id(SharedString::from(format!("s-{}", r.session_id)))
-                            .group("session-row")
-                            .cursor_pointer()
-                            .px_3()
-                            .py_2()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .when(is_sel, |d| d.bg(THEME.panel))
-                            .hover(|d| d.bg(THEME.panel))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .items_center()
-                                    .text_color(THEME.text)
-                                    .when(r.pinned, |d| {
-                                        d.child(div().text_color(THEME.accent).child("●"))
-                                    })
-                                    .child(div().flex_1().truncate().child(title))
-                                    .when(r.running, |d| {
-                                        d.child(div().text_color(THEME.accent).child("…"))
-                                    }),
-                            )
-                            .when_some(r.preview.clone(), |d, p| {
-                                d.child(div().text_xs().text_color(THEME.muted).truncate().child(p))
-                            })
-                            .child(actions)
-                            .on_click(move |_, _, cx| {
-                                model.read(cx).dispatch(Action::Select(id.clone()))
-                            })
-                    })),
-            )
+            .child(list)
             .child(
                 div()
                     .px_3()
                     .py_2()
                     .border_t_1()
                     .border_color(THEME.border)
-                    .text_xs()
-                    .text_color(conn.1)
-                    .child(conn.0),
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .text_sm()
+                    .text_color(conn_color)
+                    .child(div().size_2().rounded_full().bg(conn_color))
+                    .child(conn_label),
             )
     }
 
@@ -395,7 +452,7 @@ impl Root {
                 let status: Option<(String, gpui::Rgba)> = match delivery {
                     Delivery::Sending => Some(("Sending…".into(), THEME.muted)),
                     Delivery::Retrying => {
-                        Some(("Reconnecting, will send again…".into(), THEME.accent))
+                        Some(("Reconnecting, will send again…".into(), THEME.working))
                     }
                     Delivery::Queued => {
                         Some(("Queued behind the running turn".into(), THEME.muted))
@@ -437,7 +494,8 @@ impl Root {
                                             div()
                                                 .id("retry-input")
                                                 .cursor_pointer()
-                                                .text_color(THEME.accent)
+                                                .underline()
+                                                .text_color(THEME.text)
                                                 .child("Retry")
                                                 .on_click(move |_, _, cx| {
                                                     m1.read(cx).dispatch(Action::RetryInput {
@@ -514,7 +572,7 @@ impl Root {
                         .child(
                             div()
                                 .text_color(if *state == ToolState::Running {
-                                    THEME.accent
+                                    THEME.working
                                 } else {
                                     THEME.ok
                                 })
@@ -721,7 +779,7 @@ impl Root {
             .unwrap_or_else(|| "Untitled".into());
         let activity = match view.activity() {
             Activity::Idle => ("", THEME.muted),
-            Activity::Working => ("Working…", THEME.accent),
+            Activity::Working => ("Working…", THEME.working),
             Activity::NeedsInput => ("Needs your input", THEME.accent),
             Activity::Error => ("Last turn failed", THEME.error),
         };
@@ -829,7 +887,7 @@ fn spans_text(spans: &[markdown::Span]) -> gpui::StyledText {
             h.background_color = Some(THEME.code_bg.into());
         }
         if s.style.link {
-            h.color = Some(THEME.accent.into());
+            h.color = Some(THEME.link.into());
             h.underline = Some(UnderlineStyle {
                 thickness: px(1.),
                 ..Default::default()
@@ -898,4 +956,23 @@ fn copy_button(
             cx.stop_propagation();
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
         })
+}
+
+/// A fixed-size status marker so titles stay aligned. Orange is reserved for "needs you".
+fn status_dot(id: &str, activity: Activity) -> gpui::AnyElement {
+    use gpui::{Animation, AnimationExt};
+    let dot = div().mt(px(5.)).size(px(8.)).rounded_full();
+    match activity {
+        Activity::NeedsInput => dot.bg(THEME.accent).into_any_element(),
+        Activity::Error => dot.bg(THEME.error).into_any_element(),
+        Activity::Working => dot
+            .bg(THEME.working)
+            .with_animation(
+                SharedString::from(format!("pulse-{id}")),
+                Animation::new(std::time::Duration::from_millis(1200)).repeat(),
+                |d, t| d.opacity(0.35 + 0.65 * (1.0 - (2.0 * t - 1.0).abs())),
+            )
+            .into_any_element(),
+        Activity::Idle => dot.into_any_element(),
+    }
 }
