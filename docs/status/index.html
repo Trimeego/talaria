@@ -59,6 +59,8 @@ ul{margin:6px 0;padding-left:20px}li{margin:3px 0}code{background:#0a0f1e;paddin
 <h2>Observations and suggestions</h2>
 <div class="grid">
 <div class="card"><b>Observations</b><ul>
+<li><b>Bug found and fixed:</b> saved drafts were only given back at launch to profiles that also had an unsent message, so usually they were lost on restart; a profile not used in a run could also lose its unsent messages. Drafts are now kept per profile and restored when the profile is first used.</li>
+<li>The TRD names <code>inbox.*</code> methods, but Hermes v0.23.5 has none. The Inbox is built from scheduled-task runs in the session list; if a later Hermes adds <code>inbox.*</code>, the screen can switch to it.</li>
 <li>Colour meaning holds: orange only for "needs you", blue for working, red for failure, green for connected.</li>
 <li>Archived listing is a "hidden" listing, not a flag: a session can be hidden for reasons other than archiving. Label may need softening if other causes appear.</li>
 <li>Stored sessions list a message count of 0 and resume with 0 messages in the probe; the transcript only fills after the session is opened. Count in the row is not trustworthy.</li>
