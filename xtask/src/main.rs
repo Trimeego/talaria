@@ -318,6 +318,8 @@ fn bundle(debug: bool) -> Result<PathBuf, String> {
   <key>CFBundleVersion</key><string>{version}</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>SUFeedURL</key><string>https://github.com/Trimeego/talaria/releases/latest/download/appcast.xml</string>
+  <key>SUPublicEDKey</key><string>Q4nExRfhl4eKUEAbmXL2vqMviRPi0Sb8n/kHhsePehE=</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict>
 </plist>

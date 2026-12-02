@@ -13,3 +13,4 @@ AuthKey_*
 .env.*
 *sparkle_private*
 *ed25519*
+.secrets/
