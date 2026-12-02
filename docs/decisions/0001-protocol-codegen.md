@@ -28,6 +28,8 @@ The contract has 265 legacy methods, 54 canonical methods (`x-canonical-methods`
    from titles, so unrelated enums collided (`FreeTierClaimNudgeParams.kind` failed to deserialize its default).
 4. `additionalProperties: false` is dropped from struct schemas. Structs we send can only carry declared
    fields; structs we receive must accept fields added by newer Hermes, which the TRD's compatibility rule allows.
+5. A `default: false` bool is annotated `skip_serializing_if = Not::not` after generation, so default-false flags
+   (`queued`, `omit_messages`, `voice_turn`) are omitted from requests. The schema default is false, so this is equivalent.
 
 ## Consequences
 

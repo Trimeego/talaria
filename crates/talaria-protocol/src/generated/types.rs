@@ -847,7 +847,7 @@ pub struct BillingAutoReloadCard {
 ///`BillingAutoReloadParams`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct BillingAutoReloadParams {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub enabled: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub profile: ::std::option::Option<::std::string::String>,
@@ -1096,7 +1096,7 @@ impl ::std::convert::From<f64> for BillingChargeStatusResultRetryAfter {
 ///`BillingKeepGoingOnCreditsParams`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 pub struct BillingKeepGoingOnCreditsParams {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub enabled: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub profile: ::std::option::Option<::std::string::String>,
@@ -1248,7 +1248,7 @@ pub struct BillingStateResult {
     pub cli_billing_enabled: ::std::option::Option<bool>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub error: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub free_tier_account: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub free_tier_model: ::std::option::Option<::std::string::String>,
@@ -2125,13 +2125,13 @@ impl ::std::convert::From<CanonicalVoiceStopped> for CanonicalCorrectionResult {
 ///`CanonicalCreateParams`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct CanonicalCreateParams {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub accept_hooks: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub api_key: ::std::option::Option<::std::string::String>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub base_url: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub checkpoints: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub client: ::std::option::Option<CanonicalClientIdentity>,
@@ -2149,17 +2149,17 @@ pub struct CanonicalCreateParams {
     >,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub follow_profile_config: ::std::option::Option<bool>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub hidden: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub ignore_rules: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub ignore_user_config: bool,
     #[serde(default = "defaults::canonical_create_params_max_turns")]
     pub max_turns: CanonicalCreateParamsMaxTurns,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub model: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub pass_session_id: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub profile: ::std::option::Option<::std::string::String>,
@@ -2173,7 +2173,7 @@ pub struct CanonicalCreateParams {
     pub row_cwd: ::std::option::Option<::std::string::String>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub run_budget: ::std::option::Option<f64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub safe_mode: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub service_tier: ::std::option::Option<::std::string::String>,
@@ -2185,9 +2185,9 @@ pub struct CanonicalCreateParams {
     pub title: ::std::option::Option<::std::string::String>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub toolsets: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub verbose: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub yolo: bool,
 }
 impl ::std::default::Default for CanonicalCreateParams {
@@ -2386,11 +2386,11 @@ pub struct CanonicalGroupsPeerRevokeParams {
 pub struct CanonicalListParams {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub cursor: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub include_hidden: bool,
     #[serde(default = "defaults::default_u64::<i64, 200>")]
     pub limit: i64,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub picker: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub profile: ::std::option::Option<::std::string::String>,
@@ -2777,9 +2777,9 @@ pub struct CanonicalProfileRow {
     pub description: ::std::string::String,
     #[serde(default)]
     pub display_name: ::std::string::String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub has_avatar: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub is_default: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub last_session: ::std::option::Option<ProfileCanonicalSession>,
@@ -2918,9 +2918,9 @@ pub struct CanonicalResumeParams {
     pub api_key: ::std::option::Option<::std::string::String>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub cols: ::std::option::Option<i64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub defer_history: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub display_projection: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub editor: ::std::option::Option<
@@ -2928,7 +2928,7 @@ pub struct CanonicalResumeParams {
     >,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub latest: ::std::option::Option<CanonicalResumeParamsLatest>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub omit_messages: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub profile: ::std::option::Option<::std::string::String>,
@@ -3627,21 +3627,21 @@ pub struct CanonicalSubmitParams {
     pub api_text: ::std::option::Option<::std::string::String>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub attachments: ::std::option::Option<::std::vec::Vec<CanonicalAttachment>>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub clarify_batch: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub display_kind: ::std::option::Option<CanonicalSubmitParamsDisplayKind>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub finite: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub input_id: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub interrupted: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub model_override: ::std::option::Option<CanonicalModelOverride>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub profile: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub queued: bool,
     pub session_id: ::std::string::String,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
@@ -3653,11 +3653,11 @@ pub struct CanonicalSubmitParams {
     pub title_preview: ::std::option::Option<::std::string::String>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub turn_author: ::std::option::Option<CanonicalTurnAuthor>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub unattended: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub voice_context: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub voice_turn: bool,
 }
 ///`CanonicalSubmitParamsDisplayKind`
@@ -3734,7 +3734,7 @@ impl ::std::convert::From<CanonicalVoiceStopped> for CanonicalSubmitResult {
 pub struct CanonicalTurnAuthor {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub id: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub is_bot: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub name: ::std::option::Option<::std::string::String>,
@@ -4071,7 +4071,7 @@ impl ::std::convert::TryFrom<::std::string::String> for ClarifyLockStatus {
 pub struct ClarifyQuestion {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub choices: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub multi_select: bool,
     pub qid: ::std::string::String,
     pub question: ::std::string::String,
@@ -4192,7 +4192,7 @@ pub struct CliExecResult {
 ///`ClientActivityParams`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct ClientActivityParams {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub away: bool,
     pub basis: ClientActivityParamsBasis,
     #[serde(default = "defaults::default_bool::<true>")]
@@ -4319,19 +4319,19 @@ impl<'de> ::serde::Deserialize<'de> for ClientActivityParamsSessionsItem {
 pub struct ClientCapabilitiesParams {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub client: ::std::option::Option<CanonicalClientIdentity>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub desktop_local: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub server_requests: bool,
 }
 ///`ClientCapabilitiesResult`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct ClientCapabilitiesResult {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub canonical_clarify_batch: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub client_activity: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub declines_not_shown: bool,
     pub server_requests: ::std::vec::Vec<::std::string::String>,
 }
@@ -4513,13 +4513,13 @@ pub struct CompletionItemsResult {
 ///``agent.manual_compression_feedback.summarize_manual_compression``.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 pub struct CompressionSummary {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub aborted: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub fallback_used: ::std::option::Option<bool>,
     #[serde(default)]
     pub headline: ::std::string::String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub noop: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub note: ::std::option::Option<::std::string::String>,
@@ -4579,7 +4579,7 @@ pub struct ConfigGetResult {
 pub struct ConfigProviderRef {
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub aliases: ::std::vec::Vec<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub authenticated: bool,
     pub id: ::std::string::String,
     pub label: ::std::string::String,
@@ -4596,7 +4596,7 @@ pub struct ConfigSection {
 the error). ``scope`` applies to ``yolo`` / ``reasoning``; ``confirm_expensive_model`` to ``model``.*/
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct ConfigSetParams {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub confirm_expensive_model: bool,
     pub key: ::std::string::String,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
@@ -5471,7 +5471,7 @@ pub struct ConnectorAccountRow {
     pub connection_id: ::std::string::String,
     pub connector: ::std::string::String,
     pub created_at: ::std::string::String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub disabled: bool,
     pub label: ::std::string::String,
     pub status: ConnectorAccountStatus,
@@ -7188,7 +7188,7 @@ pub struct ConnectorToolRow {
 pub struct ConnectorToolsParams {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub profile: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub refresh: bool,
     pub slug: ::std::string::String,
 }
@@ -7278,7 +7278,7 @@ pub struct ConnectorsConnectParams {
     pub owner: ConnectorsConnectParamsOwner,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub profile: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub reconnect: bool,
 }
 ///`ConnectorsConnectParamsAlias`
@@ -9659,7 +9659,7 @@ pub struct ImageGenerateResult {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct ImageRenderParams {
     pub cols: i64,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub graphics: bool,
     pub path: ::std::string::String,
     pub rows: i64,
@@ -9832,7 +9832,7 @@ pub struct InflightTurn {
     pub recoverable: ::std::option::Option<bool>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub status: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub streaming: bool,
     #[serde(default)]
     pub user: ::std::string::String,
@@ -10737,7 +10737,7 @@ pub struct McpServerRuntimeRow {
     pub connected: bool,
     pub disabled: bool,
     pub name: ::std::string::String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub needs_auth: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub plugin: ::std::option::Option<::std::string::String>,
@@ -11097,11 +11097,11 @@ pub struct MoaReferencePayload {
 pub struct ModelCapabilities {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub can_disable_reasoning: ::std::option::Option<bool>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub daybreak: bool,
     pub fast: bool,
     pub reasoning: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub ultrafast: bool,
 }
 ///`ModelDisconnectParams`
@@ -11182,13 +11182,13 @@ pub struct ModelOptionProvider {
 ///`ModelOptionsParams`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 pub struct ModelOptionsParams {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub explicit_only: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub include_unconfigured: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub profile: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub refresh: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub session_id: ::std::option::Option<::std::string::String>,
@@ -11517,7 +11517,7 @@ pub struct OnboardingRunStateResult {
 so the first chat after onboarding gets the plain intro instead of the profile offer.*/
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct OnboardingSetRunParams {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub mark_profile_offered: bool,
     pub run: bool,
 }
@@ -11543,15 +11543,15 @@ run on a first install claims the welcome trial before its chat exists; a failed
 no trial or provider to run on is error 5080 and opens no chat.*/
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct OnboardingStartParams {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub assume_fresh: bool,
     #[serde(default = "defaults::onboarding_start_params_facts_source")]
     pub facts_source: OnboardingFactsSource,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub fresh_launch: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub locale: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub rerun: bool,
 }
 impl ::std::default::Default for OnboardingStartParams {
@@ -11579,7 +11579,7 @@ pub struct OnboardingStartResult {
 machine as one that never used Hermes. Packaged builds never send it.*/
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 pub struct OnboardingStateParams {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub assume_fresh: bool,
 }
 /**One unanswered server→client request (``server_requests.Request.snapshot``); the reconnecting
@@ -11809,7 +11809,7 @@ pub struct PetCancelResult {
 pub struct PetCellsParams {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub cols: ::std::option::Option<i64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub graphics: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub profile: ::std::option::Option<::std::string::String>,
@@ -11991,7 +11991,7 @@ pub struct PetGalleryEntry {
     pub curated: ::std::option::Option<bool>,
     #[serde(rename = "displayName")]
     pub display_name: ::std::string::String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub generated: bool,
     pub installed: bool,
     pub slug: ::std::string::String,
@@ -13781,11 +13781,11 @@ auth.json of its own and reads the default root's.*/
 pub struct ProfileMirrored {
     #[serde(default = "defaults::profile_mirrored_auth")]
     pub auth: ProfileMirroredAuth,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub env: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub model_inherited: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub voice: bool,
 }
 impl ::std::default::Default for ProfileMirrored {
@@ -13940,9 +13940,9 @@ pub struct ProfileRow {
     pub description: ::std::string::String,
     #[serde(default)]
     pub display_name: ::std::string::String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub has_avatar: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub is_default: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub last_session: ::std::option::Option<ProfileSessionPreview>,
@@ -14482,7 +14482,7 @@ impl ::std::convert::From<bool> for ProfilesCreateParamsSyncImports {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct ProfilesCreateResult {
     pub mirrored: ProfileMirrored,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub model_set: bool,
     pub name: ::std::string::String,
     #[serde(default = "defaults::default_bool::<true>")]
@@ -14490,7 +14490,7 @@ pub struct ProfilesCreateResult {
     pub path: ::std::string::String,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub receipt: ::std::option::Option<ProfileCreateReceipt>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub soul_written: bool,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub warnings: ::std::vec::Vec<::std::string::String>,
@@ -14510,7 +14510,7 @@ pub struct ProfilesDescribeResult {
     pub soul: ::std::string::String,
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub toolsets: ::std::vec::Vec<ToolsetEntry>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub toolsets_pinned: bool,
 }
 ///`ProfilesGetAssetParams`
@@ -14673,7 +14673,7 @@ pub struct ProjectFactsResult {
 pub struct ProjectFolder {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub added_at: ::std::option::Option<i64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub is_primary: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub label: ::std::option::Option<::std::string::String>,
@@ -14697,7 +14697,7 @@ pub struct ProjectIdParams {
 ///``hermes_cli/projects_db.py::Project.to_dict`` — one stored project with its folders.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct ProjectInfo {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub archived: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub board_slug: ::std::option::Option<::std::string::String>,
@@ -14823,7 +14823,7 @@ pub struct ProjectTreeSession {
     pub id: ::std::string::String,
     #[serde(default)]
     pub input_tokens: i64,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub is_active: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub last_active: ::std::option::Option<f64>,
@@ -14866,7 +14866,7 @@ pub struct ProjectTreeSession {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct ProjectsAddFolderParams {
     pub id: ::std::string::String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub is_primary: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub label: ::std::option::Option<::std::string::String>,
@@ -14880,7 +14880,7 @@ pub struct ProjectsArchiveParams {
     pub id: ::std::string::String,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub profile: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub restore: bool,
 }
 ///``use`` also activates the new project.
@@ -14911,7 +14911,7 @@ pub struct ProjectsCreateParams {
 pub struct ProjectsDiscoverReposParams {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub profile: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub scan: bool,
 }
 ///`ProjectsDiscoverReposResult`
@@ -15057,9 +15057,9 @@ pub struct PromptCacheWindow {
     pub refreshed_at: ::std::option::Option<f64>,
     #[serde(deserialize_with = "::std::option::Option::deserialize")]
     pub tier: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub tier_pending: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub warming_off: bool,
 }
 ///`PromptCancelParams`
@@ -15782,9 +15782,9 @@ pub struct ReloadEnvResult {
 ``always`` persists the opt-out; ``rev`` is the config revision the caller wants loaded (coalescing).*/
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 pub struct ReloadMcpParams {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub always: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub confirm: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub rev: ::std::option::Option<::std::string::String>,
@@ -16143,14 +16143,14 @@ pub struct RollbackSessionDiffResult {
     pub diff: ::std::string::String,
     #[serde(default)]
     pub diff_lines: i64,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub empty: bool,
     pub enabled: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub error: ::std::option::Option<::std::string::String>,
     #[serde(default)]
     pub stat: ::std::string::String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub success: bool,
 }
 /**``gateway/hosted_rooms.py::_room_from_row`` plus the branch-only keys ``create`` (legacy
@@ -16170,7 +16170,7 @@ pub struct Room {
     pub disbanded_at: ::std::option::Option<f64>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub event: ::std::option::Option<RoomEvent>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub idempotent: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub latest_seq: ::std::option::Option<i64>,
@@ -16340,7 +16340,7 @@ pub struct RoomEvent {
     pub authority_epoch: ::std::option::Option<i64>,
     pub created_at: f64,
     pub event_id: ::std::string::String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub idempotent: bool,
     pub kind: ::std::string::String,
     pub payload: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
@@ -16556,7 +16556,7 @@ pub struct SessionAccountUsageParams {
 pub struct SessionActivateParams {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub cols: ::std::option::Option<i64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub omit_messages: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub profile: ::std::option::Option<::std::string::String>,
@@ -17047,7 +17047,7 @@ pub struct SessionCreateDescriptor {
 ///`SessionCreateParams`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 pub struct SessionCreateParams {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub close_on_disconnect: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub cols: ::std::option::Option<i64>,
@@ -17057,9 +17057,9 @@ pub struct SessionCreateParams {
     pub cwd_explicit: ::std::option::Option<bool>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub fast: ::std::option::Option<bool>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub follow_profile_config: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub hidden: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub idempotency_key: ::std::option::Option<::std::string::String>,
@@ -17075,7 +17075,7 @@ pub struct SessionCreateParams {
     pub provider: ::std::option::Option<::std::string::String>,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub reasoning_effort: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub room_plumbing: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub service_tier: ::std::option::Option<::std::string::String>,
@@ -17114,7 +17114,7 @@ pub struct SessionCwdSetResult {
     pub cwd: ::std::string::String,
     #[serde(default = "defaults::session_cwd_set_result_desktop_contract")]
     pub desktop_contract: SessionCwdSetResultDesktopContract,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub fast: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub lazy: ::std::option::Option<bool>,
@@ -17136,7 +17136,7 @@ pub struct SessionCwdSetResult {
     pub reasoning_effort_wire: ::std::string::String,
     #[serde(default)]
     pub release_date: ::std::string::String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub running: bool,
     #[serde(default)]
     pub service_tier: ::std::string::String,
@@ -17168,7 +17168,7 @@ pub struct SessionCwdSetResult {
     pub usage: ::std::option::Option<Usage>,
     #[serde(default)]
     pub version: ::std::string::String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub yolo: bool,
 }
 impl ::std::default::Default for SessionCwdSetResult {
@@ -17298,7 +17298,7 @@ pub struct SessionExportParams {
     pub format: ::std::string::String,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub profile: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub redact: bool,
     pub session_id: ::std::string::String,
 }
@@ -17321,7 +17321,7 @@ pub struct SessionForeignIdParams {
 ///`SessionForeignImportResult`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct SessionForeignImportResult {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub already_imported: bool,
     pub session_id: ::std::string::String,
 }
@@ -17359,7 +17359,7 @@ pub struct SessionForeignPreviewResult {
     pub messages: ::std::vec::Vec<ForeignTurn>,
     #[serde(default)]
     pub total: i64,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub truncated: bool,
 }
 ///`SessionHistoryParams`
@@ -17398,7 +17398,7 @@ pub struct SessionInterruptResult {
 ///`SessionListParams`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 pub struct SessionListParams {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub include_hidden: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub limit: ::std::option::Option<i64>,
@@ -17451,7 +17451,7 @@ pub struct SessionLiveInfo {
     pub cwd: ::std::string::String,
     #[serde(default = "defaults::session_live_info_desktop_contract")]
     pub desktop_contract: SessionLiveInfoDesktopContract,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub fast: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub lazy: ::std::option::Option<bool>,
@@ -17473,7 +17473,7 @@ pub struct SessionLiveInfo {
     pub reasoning_effort_wire: ::std::string::String,
     #[serde(default)]
     pub release_date: ::std::string::String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub running: bool,
     #[serde(default)]
     pub service_tier: ::std::string::String,
@@ -17505,7 +17505,7 @@ pub struct SessionLiveInfo {
     pub usage: ::std::option::Option<Usage>,
     #[serde(default)]
     pub version: ::std::string::String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub yolo: bool,
 }
 impl ::std::default::Default for SessionLiveInfo {
@@ -17755,19 +17755,19 @@ pub struct SessionReclaimedPayload {
 ///``session_id`` is the STORED id (or an exact title); the reply's ``session_id`` is the runtime id.
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct SessionResumeParams {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub close_on_disconnect: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub cols: ::std::option::Option<i64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub defer_history: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub eager_build: bool,
     #[serde(default = "defaults::default_bool::<true>")]
     pub inline_images: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub lazy: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub omit_messages: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub profile: ::std::option::Option<::std::string::String>,
@@ -18212,7 +18212,7 @@ pub struct SetupBeatResult {
     pub answer: SetupBeatResultAnswer,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub said: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub wrote_instead: bool,
 }
 impl ::std::default::Default for SetupBeatResult {
@@ -18440,7 +18440,7 @@ once more with the reason.*/
 pub struct SharedMetricsConsentResult {
     pub decided: bool,
     pub enabled: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub reask: bool,
     pub send: bool,
 }
@@ -18728,11 +18728,11 @@ pub struct SharedMetricsDesktopOnboardingParams {
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct SharedMetricsSetParams {
     pub enabled: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub first_run: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub profile: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub send: bool,
 }
 /**``command`` is the raw typed name (no leading ``/``, no args); the backend canonicalizes it
@@ -19176,7 +19176,7 @@ pub struct SpawnTreeEntry {
 ///`SpawnTreeListParams`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 pub struct SpawnTreeListParams {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub cross_session: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub limit: ::std::option::Option<i64>,
@@ -19309,7 +19309,7 @@ impl ::std::convert::TryFrom<::std::string::String> for SteerStatus {
 pub struct StoredTranscriptParams {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub cursor: ::std::option::Option<::std::string::String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub inline_images: bool,
     #[serde(default = "defaults::default_u64::<i64, 100>")]
     pub limit: i64,
@@ -19718,12 +19718,12 @@ pub struct SubagentSteerResult {
 ///``available`` is false while the child has no live transcript yet (or it was cleaned up).
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct SubagentTailResult {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub available: bool,
     pub subagent_id: ::std::string::String,
     #[serde(default)]
     pub text: ::std::string::String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub truncated: bool,
 }
 ///`SubscriptionChangeEffect`
@@ -19792,7 +19792,7 @@ impl ::std::convert::TryFrom<::std::string::String> for SubscriptionChangeEffect
 ///Either a target tier (downgrade / same-price change) or ``cancel`` (period-end cancellation).
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
 pub struct SubscriptionChangeParams {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "::std::ops::Not::not")]
     pub cancel: bool,
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub profile: ::std::option::Option<::std::string::String>,

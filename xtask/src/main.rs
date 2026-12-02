@@ -136,6 +136,31 @@ fn probe(contract: &Value) {
     }
 }
 
+/// typify marks a `default: false` bool `#[serde(default)]` but still serializes it. The schema default is
+/// false, so omitting it is equivalent and keeps requests minimal (the gateway refuses unknown keys, and
+/// a flag it never needed to see is a flag it cannot misread).
+fn skip_default_false(src: &str) -> String {
+    let lines: Vec<&str> = src.lines().collect();
+    let mut out = Vec::with_capacity(lines.len());
+    let mut i = 0;
+    while i < lines.len() {
+        let is_flag = lines[i].trim() == "#[serde(default)]"
+            && lines.get(i + 1).is_some_and(|n| {
+                n.trim_start().starts_with("pub ") && n.trim_end().ends_with(": bool,")
+            });
+        if is_flag {
+            let indent = &lines[i][..lines[i].len() - lines[i].trim_start().len()];
+            out.push(format!(
+                "{indent}#[serde(default, skip_serializing_if = \"::std::ops::Not::not\")]"
+            ));
+        } else {
+            out.push(lines[i].to_string());
+        }
+        i += 1;
+    }
+    out.join("\n") + "\n"
+}
+
 fn types_source(contract: &Value) -> Result<String, String> {
     let mut defs = contract["components"]["schemas"].clone();
     rewrite_refs(&mut defs);
@@ -151,7 +176,7 @@ fn types_source(contract: &Value) -> Result<String, String> {
         .map_err(|e| format!("typify: {e}"))?;
     let file: syn::File = syn::parse2(ts.to_stream().map_err(|e| format!("stream: {e}"))?)
         .map_err(|e| format!("parse: {e}"))?;
-    Ok(prettyplease::unparse(&file))
+    Ok(skip_default_false(&prettyplease::unparse(&file)))
 }
 
 fn pascal(name: &str) -> String {

@@ -52,3 +52,16 @@ fn outgoing_params_omit_unset_optionals() {
     let v = serde_json::to_value(&p).unwrap();
     assert!(v.get("profile").is_none(), "{v}");
 }
+
+#[test]
+fn default_false_flags_are_not_sent() {
+    // `queued`, `finite`, `voice_turn` and friends default to false on the gateway; omitting them
+    // keeps requests minimal.
+    let p: talaria_protocol::types::CanonicalSubmitParams =
+        serde_json::from_value(json!({ "session_id": "s", "text": "t", "input_id": "i" })).unwrap();
+    let v = serde_json::to_value(&p).unwrap();
+    assert_eq!(
+        v,
+        json!({ "session_id": "s", "text": "t", "input_id": "i" })
+    );
+}

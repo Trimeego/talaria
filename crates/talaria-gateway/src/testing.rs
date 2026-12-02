@@ -6,7 +6,17 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
-use crate::transport::{duplex, Transport};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex},
+};
+
+use crate::{
+    attach::AttachMode,
+    connector::Connector,
+    error::GatewayError,
+    transport::{duplex, Transport},
+};
 
 const HANDSHAKE_FIXTURE: &str = include_str!("../tests/fixtures/handshake.v0.23.5.json");
 const STEP: Duration = Duration::from_secs(5);
@@ -101,4 +111,100 @@ impl FakeGateway {
         }
         self.reply(&id, result);
     }
+}
+
+/// Hands out scripted gateways in order, one per connect, and records the attach mode each time.
+#[derive(Clone, Default)]
+pub struct ScriptedConnector {
+    inner: Arc<Mutex<Script>>,
+}
+
+#[derive(Default)]
+struct Script {
+    queue: VecDeque<Result<Transport, GatewayError>>,
+    modes: Vec<AttachMode>,
+}
+
+impl ScriptedConnector {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Queues the next connection and returns its server side.
+    pub fn push_gateway(&self) -> FakeGateway {
+        let (client, gw) = connect();
+        self.inner.lock().unwrap().queue.push_back(Ok(client));
+        gw
+    }
+
+    pub fn push_error(&self, e: GatewayError) {
+        self.inner.lock().unwrap().queue.push_back(Err(e));
+    }
+
+    /// The attach modes requested so far, oldest first.
+    pub fn modes(&self) -> Vec<AttachMode> {
+        self.inner.lock().unwrap().modes.clone()
+    }
+}
+
+impl Connector for ScriptedConnector {
+    async fn connect(&self, mode: AttachMode) -> Result<Transport, GatewayError> {
+        let mut s = self.inner.lock().unwrap();
+        s.modes.push(mode);
+        s.queue
+            .pop_front()
+            .unwrap_or_else(|| Err(GatewayError::Transport("no scripted gateway queued".into())))
+    }
+}
+
+/// A `CanonicalSnapshot` result the typed client accepts.
+pub fn snapshot(
+    session_id: &str,
+    last_sequence: i64,
+    replay_epoch: &str,
+    with_messages: bool,
+) -> Value {
+    let messages = if with_messages {
+        json!([{ "role": "user", "text": "hello" }])
+    } else {
+        json!([])
+    };
+    json!({
+        "session_id": session_id, "stored_session_id": session_id, "messages": messages,
+        "messages_omitted": !with_messages, "message_count": if with_messages { 1 } else { 0 },
+        "running": false, "authority_epoch": 1, "replay_epoch": replay_epoch,
+        "last_sequence": last_sequence, "subscription_id": "sub-1", "revision": 1,
+        "execution_generation": 1, "pending": [], "prompts": [],
+        "info": { "desktop_protocol": "hermes-gateway-v1" },
+    })
+}
+
+/// A `session.events.since` result.
+pub fn replay(
+    events: Vec<Value>,
+    latest_seq: i64,
+    replay_epoch: &str,
+    truncated: bool,
+    snapshot_required: bool,
+) -> Value {
+    json!({
+        "events": events, "count": 0, "epoch": "proc", "latest_seq": latest_seq,
+        "last_sequence": latest_seq, "replay_epoch": replay_epoch,
+        "truncated": truncated, "snapshot_required": snapshot_required,
+    })
+}
+
+/// One replayed event as `CanonicalReplayEvent` sends it.
+pub fn replay_event(kind: &str, session_id: &str, seq: i64, epoch: &str, payload: Value) -> Value {
+    json!({ "type": kind, "session_id": session_id, "payload": payload, "replay_epoch": epoch, "seq": seq })
+}
+
+/// An `AdmissionStatus` as `prompt.submit` answers it.
+pub fn admission(session_id: &str, admission_id: &str, status: &str) -> Value {
+    json!({
+        "admission_id": admission_id,
+        "ref": { "profile_id": "p", "session_id": session_id },
+        "sequence": 1, "status": status, "outcome": null,
+        "authority_epoch": 1, "execution_generation": 1,
+    })
 }

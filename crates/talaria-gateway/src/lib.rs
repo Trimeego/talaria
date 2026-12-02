@@ -2,8 +2,12 @@
 
 pub mod attach;
 pub mod connection;
+pub mod connector;
+pub mod cursor;
 pub mod error;
+pub mod prompt;
 pub mod rpc;
+pub mod supervisor;
 pub mod transport;
 
 #[cfg(any(test, feature = "testing"))]

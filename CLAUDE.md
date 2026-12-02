@@ -24,7 +24,8 @@ Native Rust (gpui) macOS client for Hermes Agent. Requirements: the Talaria TRD 
 ## Correctness rules
 
 - Answer every server request exactly once, by `srq-<n>` id. Approval/clarify answers name the exact `prompt_id` and generation. Drop a request's UI on `request.cancel`.
-- `prompt.submit` carries a client `request_id`. After an uncertain ACK call `prompt.receipt` before resubmitting. Never send a turn twice.
+- One `input_id` per user intent, generated once. After an uncertain ACK resend the identical `prompt.submit` (same `input_id`): the gateway dedupes by it (ADR 0003). Use `prompt.receipt` only when an `admission_id` is known.
+- Canonical approvals and clarifies are events (`approval.request`, `clarify.request`), answered by `approval.respond` / `clarify.respond` with a `PromptRef` (session, prompt_id, generation).
 - Reconnect: `attach --recover`, re-dial, `session.resume`, `session.events.since`; re-render open prompts from replay.
 - Merge refreshes over local state; reject out-of-order responses with generation counters.
 - Keep durable session id, runtime id and lineage root distinct.
