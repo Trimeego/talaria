@@ -898,8 +898,10 @@ impl Root {
             .children(blocks.iter().enumerate().map(|(n, b)| {
                 let id = format!("{prefix}-{n}");
                 match b {
-                    Block::Paragraph(spans) => div().child(spans_text(spans)),
+                    Block::Paragraph(spans) => div().flex().flex_col().child(spans_text(spans)),
                     Block::Heading { level, spans } => div()
+                        .flex()
+                        .flex_col()
                         .font_weight(FontWeight::BOLD)
                         .text_size(px(match level {
                             1 => 22.,
@@ -937,6 +939,8 @@ impl Root {
                         )
                     }
                     Block::Quote(inner) => div()
+                        .flex()
+                        .flex_col()
                         .pl_3()
                         .border_l_2()
                         .border_color(THEME.border)
@@ -953,7 +957,14 @@ impl Root {
                                     .flex()
                                     .gap_2()
                                     .child(div().text_color(THEME.muted).child(marker))
-                                    .child(div().flex_1().child(Self::blocks(item, &id)))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .child(Self::blocks(item, &id)),
+                                    )
                             }),
                         )
                     }
@@ -1145,6 +1156,8 @@ impl Root {
                 .id(SharedString::from(format!("msg-{}", key.0)))
                 .group("msg")
                 .relative()
+                .flex()
+                .flex_col()
                 .text_color(THEME.text)
                 .child(Self::blocks(&markdown::parse(text), &format!("a{}", key.0)))
                 // A reply still streaming has nothing final to copy yet.
@@ -1179,7 +1192,9 @@ impl Root {
                         )
                         .when(*open, |d| d.text_color(THEME.working)),
                     )
-                    .when(shown, |d| d.child(div().child(text.clone())))
+                    .when(shown, |d| {
+                        d.child(div().flex().flex_col().child(text.clone()))
+                    })
                     .into_any_element()
             }
             Row::Tool {
@@ -1286,6 +1301,8 @@ impl Root {
                     .into_any_element()
             }
             Row::Notice { text, .. } => div()
+                .flex()
+                .flex_col()
                 .text_sm()
                 .text_color(THEME.muted)
                 .child(text.clone())
@@ -1321,6 +1338,8 @@ impl Root {
                 .border_1()
                 .border_color(THEME.error)
                 .text_color(THEME.error)
+                .flex()
+                .flex_col()
                 .child(message.clone())
                 .into_any_element(),
         }
@@ -2092,6 +2111,13 @@ impl Root {
     }
 }
 
+/// Whether the transcript should keep following new output: only when the reader is at (or within
+/// 48 px of) the end, or there is nothing to scroll. gpui's offset runs from 0 at the top to `-max`
+/// at the bottom, so `max + offset_y` is the distance from the end.
+fn follows_end(max: f32, offset_y: f32) -> bool {
+    max <= 0. || max + offset_y < 48.
+}
+
 /// Code with syntax colours when the fence names a language we have a grammar for, else plain.
 fn code_text(text: &str, lang: Option<&str>) -> gpui::StyledText {
     use talaria_core::highlight::{highlight, Class};
@@ -2185,7 +2211,15 @@ impl gpui::Render for Root {
             self.stick = true;
         } else {
             let max = self.scroll.max_offset().height;
-            self.stick = max <= px(0.) || (self.scroll.offset().y + max) > px(-48.);
+            self.stick = follows_end(f32::from(max), f32::from(self.scroll.offset().y));
+        }
+        // TALARIA_DEMO_TOP=<pixels> holds the transcript that far from its top, for screenshots.
+        if let Some(top) = std::env::var("TALARIA_DEMO_TOP")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+        {
+            self.stick = false;
+            self.scroll.set_offset(gpui::point(px(0.), px(-top)));
         }
         if self.stick {
             self.scroll.scroll_to_bottom();
@@ -2412,5 +2446,17 @@ fn tidy_path(p: &str) -> String {
             format!("~{}", &p[home.len()..])
         }
         _ => p.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod follow_tests {
+    #[test]
+    fn the_transcript_follows_only_a_reader_at_the_end() {
+        assert!(super::follows_end(0., 0.), "nothing to scroll");
+        assert!(super::follows_end(2000., -2000.), "at the end");
+        assert!(super::follows_end(2000., -1970.), "just above the end");
+        assert!(!super::follows_end(2000., 0.), "scrolled to the top");
+        assert!(!super::follows_end(2000., -1000.), "halfway up");
     }
 }
