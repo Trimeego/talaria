@@ -2,6 +2,7 @@
 
 mod actions;
 mod composer;
+mod icons;
 mod quick;
 mod root;
 mod theme;
@@ -14,6 +15,7 @@ use talaria_gateway::prompt::PromptRef;
 use tokio::sync::mpsc::UnboundedSender;
 
 pub use actions::init;
+pub use icons::Assets;
 pub use quick::open_quick_entry;
 pub use root::{open_main_window, Root};
 
@@ -155,7 +157,12 @@ pub enum Action {
     /// Forget an SSH remote: its connections close and its profiles leave the sidebar.
     RemoveRemote(String),
     /// Fold or unfold the sidebar's Manage group; remembered across launches.
-    SetManageOpen(bool),
+    /// The window layout or the sidebar's grouping changed (remembered across launches).
+    SetView(talaria_core::projects::ViewPrefs),
+    /// Re-read this profile's projects.
+    LoadProjects,
+    /// Navigate the sidebar into a project (None: back to all projects) and load its listing.
+    EnterProject(Option<String>),
     Interrupt {
         session_id: String,
         execution_generation: i64,
@@ -210,8 +217,8 @@ pub struct Model {
     /// The SSH remotes the user added, and the hosts `~/.ssh/config` names (suggestions).
     pub machines: Vec<talaria_core::machines::SshHost>,
     pub ssh_suggestions: Vec<String>,
-    /// The sidebar's Manage group is unfolded.
-    pub manage_open: bool,
+    /// The window layout and the sidebar's grouping.
+    pub view: talaria_core::projects::ViewPrefs,
     actions: UnboundedSender<Dispatch>,
 }
 
@@ -226,7 +233,7 @@ impl Model {
             profiles: Vec::new(),
             machines: Vec::new(),
             ssh_suggestions: Vec::new(),
-            manage_open: false,
+            view: Default::default(),
             actions,
         }
     }
@@ -245,6 +252,21 @@ impl Model {
     }
 
     /// Mutates the on-screen profile's state and redraws.
+    /// Changes the layout or the sidebar's grouping, and remembers it.
+    pub fn set_view(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut talaria_core::projects::ViewPrefs),
+    ) {
+        f(&mut self.view);
+        cx.notify();
+        let (view, profile) = (self.view, self.state.profile.clone());
+        self.dispatch_to(&profile, Action::SetView(view));
+        if view.focus == talaria_core::projects::Focus::Projects && self.state.projects.is_none() {
+            self.dispatch_to(&profile, Action::LoadProjects);
+        }
+    }
+
     pub fn update_state(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut AppState)) {
         f(&mut self.state);
         cx.emit(Changed);

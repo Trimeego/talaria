@@ -1,0 +1,428 @@
+//! Projects (ADR 0010): Hermes's own per-profile projects, as `projects.tree` and
+//! `projects.project_sessions` report them, and the sidebar's view preferences.
+//!
+//! Parsing is lenient (a field missing or of another type is skipped, not an error): the tree carries
+//! many fields Talaria does not use, and a newer gateway may add more.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// The `id` of the "Home" node: sessions that belong to no project.
+pub const NO_PROJECT: &str = "__no_project__";
+
+/// A session as a project lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectSession {
+    pub id: String,
+    pub title: String,
+    pub preview: Option<String>,
+    pub last_active: f64,
+}
+
+/// One project in the overview.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectSummary {
+    pub id: String,
+    pub name: String,
+    /// A codicon name, as Hermes Desktop stores it (`rocket`, `beaker`, …).
+    pub icon: Option<String>,
+    /// A CSS colour, as Hermes Desktop stores it (`hsl(…)` or `#rrggbb`).
+    pub color: Option<String>,
+    pub path: Option<String>,
+    /// A group Hermes made for a repo or folder that is not a project.
+    pub is_auto: bool,
+    /// The "Home" group: sessions that belong to no project.
+    pub is_home: bool,
+    pub session_count: u64,
+    pub last_active: f64,
+    /// The few most recent sessions, newest first.
+    pub preview: Vec<ProjectSession>,
+}
+
+/// A branch or worktree of a repo, with its sessions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lane {
+    pub id: String,
+    pub label: String,
+    pub path: Option<String>,
+    pub is_main: bool,
+    pub is_git: bool,
+    pub sessions: Vec<ProjectSession>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Repo {
+    pub id: String,
+    pub label: String,
+    pub path: Option<String>,
+    pub lanes: Vec<Lane>,
+}
+
+/// A project the user navigated into, fully listed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProjectDetail {
+    pub summary: ProjectSummary,
+    pub repos: Vec<Repo>,
+}
+
+impl ProjectDetail {
+    /// Every session of the project, in lane order.
+    pub fn session_ids(&self) -> impl Iterator<Item = &str> {
+        self.repos
+            .iter()
+            .flat_map(|r| &r.lanes)
+            .flat_map(|l| &l.sessions)
+            .map(|s| s.id.as_str())
+    }
+}
+
+fn s(v: &Value, k: &str) -> Option<String> {
+    v.get(k)
+        .and_then(Value::as_str)
+        .filter(|x| !x.is_empty())
+        .map(str::to_owned)
+}
+
+fn f(v: &Value, k: &str) -> f64 {
+    v.get(k).and_then(Value::as_f64).unwrap_or(0.0)
+}
+
+fn b(v: &Value, k: &str) -> bool {
+    v.get(k).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn arr<'a>(v: &'a Value, k: &str) -> impl Iterator<Item = &'a Value> {
+    v.get(k).and_then(Value::as_array).into_iter().flatten()
+}
+
+fn session(v: &Value) -> Option<ProjectSession> {
+    if b(v, "archived") {
+        return None;
+    }
+    Some(ProjectSession {
+        id: s(v, "id")?,
+        title: s(v, "title").unwrap_or_default(),
+        preview: s(v, "preview"),
+        last_active: f(v, "last_active").max(f(v, "started_at")),
+    })
+}
+
+fn summary(v: &Value) -> Option<ProjectSummary> {
+    let id = s(v, "id")?;
+    let is_home = b(v, "isNoProject") || id == NO_PROJECT;
+    let mut preview: Vec<ProjectSession> = arr(v, "previewSessions").filter_map(session).collect();
+    preview.sort_by(|a, b| b.last_active.total_cmp(&a.last_active));
+    Some(ProjectSummary {
+        name: s(v, "label")
+            .or_else(|| s(v, "name"))
+            .unwrap_or_else(|| id.clone()),
+        id,
+        icon: s(v, "icon"),
+        color: s(v, "color"),
+        path: s(v, "path"),
+        is_auto: b(v, "isAuto"),
+        is_home,
+        session_count: v.get("sessionCount").and_then(Value::as_u64).unwrap_or(0),
+        last_active: f(v, "lastActive"),
+        preview,
+    })
+}
+
+/// The overview from a `projects.tree` result: what Hermes Desktop shows (an automatic group only
+/// when it has sessions), real projects first by name, then automatic groups by recent activity,
+/// then Home. Also returns the profile's active project.
+pub fn parse_tree(v: &Value) -> (Vec<ProjectSummary>, Option<String>) {
+    let mut all: Vec<ProjectSummary> = arr(v, "projects")
+        .filter_map(summary)
+        .filter(|p| p.is_home || !p.is_auto || p.session_count > 0)
+        .collect();
+    all.sort_by(|a, b| {
+        let rank = |p: &ProjectSummary| (p.is_home, p.is_auto);
+        rank(a).cmp(&rank(b)).then_with(|| {
+            if a.is_auto {
+                b.last_active.total_cmp(&a.last_active)
+            } else {
+                a.name.to_lowercase().cmp(&b.name.to_lowercase())
+            }
+        })
+    });
+    (all, s(v, "active_id"))
+}
+
+/// A project from a `projects.project_sessions` result (`{"project": …}`), or None when the gateway
+/// no longer knows it.
+pub fn parse_detail(v: &Value) -> Option<ProjectDetail> {
+    let p = v.get("project").filter(|p| !p.is_null())?;
+    let summary = summary(p)?;
+    let repos = arr(p, "repos")
+        .filter_map(|r| {
+            Some(Repo {
+                id: s(r, "id")?,
+                label: s(r, "label").unwrap_or_default(),
+                path: s(r, "path"),
+                lanes: arr(r, "groups")
+                    .filter_map(|g| {
+                        let mut sessions: Vec<ProjectSession> =
+                            arr(g, "sessions").filter_map(session).collect();
+                        sessions.sort_by(|a, b| b.last_active.total_cmp(&a.last_active));
+                        Some(Lane {
+                            id: s(g, "id")?,
+                            label: s(g, "label").unwrap_or_default(),
+                            path: s(g, "path"),
+                            is_main: b(g, "isMain"),
+                            is_git: b(g, "isGit"),
+                            sessions,
+                        })
+                    })
+                    .collect(),
+            })
+        })
+        .collect();
+    Some(ProjectDetail { summary, repos })
+}
+
+/// An sRGB colour, each channel 0–1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rgb {
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+}
+
+/// Parses the colours Hermes Desktop stores: `#rgb`, `#rrggbb` and `hsl(H S% L%)` (commas allowed).
+pub fn parse_color(c: &str) -> Option<Rgb> {
+    let c = c.trim();
+    if let Some(hex) = c.strip_prefix('#') {
+        let hex: String = match hex.len() {
+            3 => hex.chars().flat_map(|ch| [ch, ch]).collect(),
+            6 => hex.to_owned(),
+            _ => return None,
+        };
+        let n = u32::from_str_radix(&hex, 16).ok()?;
+        let ch = |shift: u32| ((n >> shift) & 0xff) as f32 / 255.0;
+        return Some(Rgb {
+            r: ch(16),
+            g: ch(8),
+            b: ch(0),
+        });
+    }
+    let inner = c.strip_prefix("hsl(")?.strip_suffix(')')?;
+    let parts: Vec<f32> = inner
+        .split(|ch: char| ch == ',' || ch.is_whitespace() || ch == '/')
+        .filter(|p| !p.is_empty())
+        .take(3)
+        .map(|p| {
+            p.trim_end_matches("deg")
+                .trim_end_matches('%')
+                .parse::<f32>()
+        })
+        .collect::<Result<_, _>>()
+        .ok()?;
+    let [h, sat, l] = parts[..] else { return None };
+    let (h, sat, l) = (h.rem_euclid(360.0) / 360.0, sat / 100.0, l / 100.0);
+    let q = if l < 0.5 {
+        l * (1.0 + sat)
+    } else {
+        l + sat - l * sat
+    };
+    let p = 2.0 * l - q;
+    let hue = |mut t: f32| {
+        t = t.rem_euclid(1.0);
+        if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        }
+    };
+    Some(Rgb {
+        r: hue(h + 1.0 / 3.0),
+        g: hue(h),
+        b: hue(h - 1.0 / 3.0),
+    })
+}
+
+/// What the sidebar's middle block lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Focus {
+    #[default]
+    Recent,
+    Projects,
+    Archived,
+}
+
+/// Where the session sidebar sits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SidebarPlace {
+    #[default]
+    Left,
+    Right,
+    Hidden,
+}
+
+/// The window's layout and the sidebar's grouping, remembered across launches (not per profile).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ViewPrefs {
+    #[serde(default)]
+    pub focus: Focus,
+    #[serde(default)]
+    pub sidebar: SidebarPlace,
+    /// Where the sidebar goes back to when shown again (Left or Right).
+    #[serde(default)]
+    pub sidebar_side: SidebarPlace,
+}
+
+impl ViewPrefs {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// ⌘B: hide the sidebar, or bring it back on the side it was on.
+    pub fn toggle_sidebar(&mut self) {
+        self.sidebar = match self.sidebar {
+            SidebarPlace::Hidden => match self.sidebar_side {
+                SidebarPlace::Right => SidebarPlace::Right,
+                _ => SidebarPlace::Left,
+            },
+            side => {
+                self.sidebar_side = side;
+                SidebarPlace::Hidden
+            }
+        };
+    }
+
+    /// ⌘\: move the sidebar to the other side (showing it if hidden).
+    pub fn swap_side(&mut self) {
+        let now = match self.sidebar {
+            SidebarPlace::Hidden => self.sidebar_side,
+            s => s,
+        };
+        self.sidebar = if now == SidebarPlace::Right {
+            SidebarPlace::Left
+        } else {
+            SidebarPlace::Right
+        };
+        self.sidebar_side = self.sidebar;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn node(id: &str, label: &str, auto: bool, count: u64) -> Value {
+        json!({ "id": id, "label": label, "isAuto": auto, "isNoProject": id == NO_PROJECT,
+                "icon": null, "color": null, "path": null, "sessionCount": count,
+                "lastActive": count as f64, "repos": [], "previewSessions": [], "sessionIds": [] })
+    }
+
+    #[test]
+    fn the_overview_shows_projects_then_busy_folders_then_home() {
+        let mut kraft = node("p_1", "kraft", false, 0);
+        kraft["icon"] = json!("rocket");
+        kraft["previewSessions"] = json!([
+            { "id": "a", "title": "older", "last_active": 1.0, "archived": false },
+            { "id": "b", "title": "newer", "last_active": 5.0 },
+            { "id": "c", "title": "gone", "last_active": 9.0, "archived": true }
+        ]);
+        let tree = json!({ "active_id": "p_1", "projects": [
+            node(NO_PROJECT, "Home", false, 6),
+            node("/w/quiet", "quiet", true, 0),
+            node("/w/busy", "busy", true, 4),
+            node("/w/busier", "busier", true, 9),
+            node("p_2", "Atlas", false, 2),
+            kraft,
+        ]});
+        let (list, active) = parse_tree(&tree);
+        let names: Vec<&str> = list.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Atlas", "kraft", "busier", "busy", "Home"]);
+        assert_eq!(active.as_deref(), Some("p_1"));
+        let kraft = &list[1];
+        assert_eq!(kraft.icon.as_deref(), Some("rocket"));
+        let titles: Vec<&str> = kraft.preview.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            ["newer", "older"],
+            "newest first, archived left out"
+        );
+        assert!(list[4].is_home);
+    }
+
+    #[test]
+    fn a_projects_lanes_list_their_sessions() {
+        // The shape a real gateway returned (paths made up).
+        let v = json!({ "project": {
+            "color": "#3b82f6", "icon": "beaker", "id": "p_9", "isAuto": false, "isNoProject": false,
+            "label": "Demo", "lastActive": 10.0, "path": "/w/demo", "previewSessions": [],
+            "repos": [{ "id": "/w/demo", "label": "demo", "path": "/w/demo", "sessionCount": 1,
+                "groups": [
+                    { "id": "/w/demo::branch::main", "isGit": true, "isKanban": false, "isMain": true,
+                      "label": "main", "path": "/w/demo",
+                      "sessions": [{ "id": "s1", "title": "hello project", "preview": "hello project",
+                                     "last_active": 10.0, "message_count": 2 }] },
+                    { "id": "/w/demo-wt::branch::feat", "isGit": true, "isMain": false, "label": "feat",
+                      "path": "/w/demo-wt", "sessions": [] }
+                ] }],
+            "sessionCount": 1, "sessionIds": ["s1"] } });
+        let d = parse_detail(&v).expect("a project");
+        assert_eq!(d.summary.name, "Demo");
+        assert_eq!(d.repos.len(), 1);
+        let lanes = &d.repos[0].lanes;
+        assert_eq!((lanes[0].label.as_str(), lanes[0].is_main), ("main", true));
+        assert_eq!(lanes[0].sessions[0].title, "hello project");
+        assert_eq!(d.session_ids().collect::<Vec<_>>(), ["s1"]);
+        assert!(parse_detail(&json!({ "project": null })).is_none());
+    }
+
+    #[test]
+    fn hermes_colours_parse() {
+        let close = |a: Rgb, b: (f32, f32, f32)| {
+            (a.r - b.0).abs() < 0.01 && (a.g - b.1).abs() < 0.01 && (a.b - b.2).abs() < 0.01
+        };
+        assert!(close(
+            parse_color("#3b82f6").unwrap(),
+            (0.231, 0.510, 0.965)
+        ));
+        assert!(close(parse_color("#fff").unwrap(), (1.0, 1.0, 1.0)));
+        assert!(close(
+            parse_color("hsl(0 100% 50%)").unwrap(),
+            (1.0, 0.0, 0.0)
+        ));
+        assert!(close(
+            parse_color("hsl(120, 100%, 25%)").unwrap(),
+            (0.0, 0.5, 0.0)
+        ));
+        assert!(parse_color("teal").is_none());
+        assert!(parse_color("#12345").is_none());
+    }
+
+    #[test]
+    fn the_sidebar_hides_and_comes_back_on_its_side() {
+        let mut v = ViewPrefs::default();
+        v.swap_side();
+        assert_eq!(v.sidebar, SidebarPlace::Right);
+        v.toggle_sidebar();
+        assert_eq!(v.sidebar, SidebarPlace::Hidden);
+        v.toggle_sidebar();
+        assert_eq!(v.sidebar, SidebarPlace::Right, "back where it was");
+        v.toggle_sidebar();
+        v.swap_side();
+        assert_eq!(
+            v.sidebar,
+            SidebarPlace::Left,
+            "swapping a hidden sidebar shows it"
+        );
+        let saved = serde_json::to_string(&ViewPrefs::default()).unwrap();
+        assert_eq!(
+            serde_json::from_str::<ViewPrefs>("{}").unwrap(),
+            ViewPrefs::default()
+        );
+        assert!(saved.contains("recent"));
+    }
+}

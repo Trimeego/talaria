@@ -15,6 +15,8 @@ actions!(
         CommandPalette,
         InstallCli,
         SwitchProfile,
+        ToggleSidebar,
+        SwapSidebar,
         CloseWindow,
         Minimize,
         Zoom,
@@ -106,6 +108,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-f", FindSessions, None),
         KeyBinding::new("cmd-k", CommandPalette, None),
         KeyBinding::new("cmd-shift-p", SwitchProfile, None),
+        KeyBinding::new("cmd-b", ToggleSidebar, None),
+        KeyBinding::new("cmd-\\", SwapSidebar, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("cmd-m", Minimize, None),
     ]);
@@ -155,6 +159,13 @@ pub fn init(cx: &mut App) {
                 MenuItem::os_action("Copy", Copy, OsAction::Copy),
                 MenuItem::os_action("Paste", Paste, OsAction::Paste),
                 MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+            ],
+        },
+        Menu {
+            name: "View".into(),
+            items: vec![
+                MenuItem::action("Toggle Sidebar", ToggleSidebar),
+                MenuItem::action("Move Sidebar to the Other Side", SwapSidebar),
             ],
         },
         Menu {

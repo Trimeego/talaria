@@ -37,7 +37,62 @@ fn row(id: &str, title: &str, preview: &str, active: f64, pinned: bool, running:
     })
 }
 
+/// Projects as a real gateway's `projects.tree` and `projects.project_sessions` shape them (made-up
+/// names and paths). `TALARIA_DEMO=project` also navigates into Kraft.
+fn demo_projects(s: &mut talaria_core::app::AppState) {
+    let sess = |id: &str, title: &str, at: f64| json!({ "id": id, "title": title, "last_active": at, "archived": false, "message_count": 4 });
+    let node = |id: &str,
+                label: &str,
+                icon: Value,
+                color: Value,
+                auto: bool,
+                count: u64,
+                preview: Value| {
+        json!({ "id": id, "label": label, "icon": icon, "color": color, "isAuto": auto,
+                "isNoProject": id == talaria_core::projects::NO_PROJECT, "path": null,
+                "sessionCount": count, "lastActive": 9.0, "repos": [], "previewSessions": preview })
+    };
+    s.set_projects(&json!({ "active_id": "p_kraft", "projects": [
+        node("p_kraft", "Kraft", json!("rocket"), json!("hsl(210 70% 60%)"), false, 5,
+             json!([sess("ask", "Add retry to the uploader", 9.0), sess("bad", "Fix flaky CI test", 8.0),
+                    sess("k3", "Design the sync protocol", 4.0)])),
+        node("p_atlas", "Atlas", json!("globe"), json!("hsl(150 55% 50%)"), false, 1,
+             json!([sess("work", "Summarize the Q3 report", 7.0)])),
+        node("/Users/demo/notes", "notes", Value::Null, Value::Null, true, 2,
+             json!([sess("plan", "Plan the kitchen remodel", 6.0)])),
+        node(talaria_core::projects::NO_PROJECT, "Home", Value::Null, Value::Null, false, 3, json!([])),
+    ]}));
+    if std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "project") {
+        s.enter_project(Some("p_kraft".into()));
+        let lane = |id: &str, label: &str, main: bool, sessions: Value| json!({ "id": id, "label": label, "isMain": main, "isGit": true, "path": null, "sessions": sessions });
+        s.set_project_detail("p_kraft", &json!({ "project": {
+            "id": "p_kraft", "label": "Kraft", "icon": "rocket", "color": "hsl(210 70% 60%)",
+            "isAuto": false, "isNoProject": false, "sessionCount": 5, "lastActive": 9.0, "previewSessions": [],
+            "repos": [
+                { "id": "/w/kraft", "label": "kraft", "path": "/w/kraft", "groups": [
+                    lane("m", "main", true, json!([sess("ask", "Add retry to the uploader", 9.0),
+                                                   sess("bad", "Fix flaky CI test", 8.0)])),
+                    lane("f", "feat/sync", false, json!([sess("k3", "Design the sync protocol", 4.0)])) ] },
+                { "id": "/w/kraft-web", "label": "kraft-web", "path": "/w/kraft-web", "groups": [
+                    lane("w", "main", true, json!([sess("k4", "Landing page copy", 3.0),
+                                                   sess("k5", "Fix the signup form", 2.0)])) ] }
+            ] } }));
+    }
+}
+
 pub fn run(ui: UnboundedSender<UiUpdate>) {
+    let mode = std::env::var("TALARIA_DEMO").unwrap_or_default();
+    let focus = match mode.as_str() {
+        "archived" => Some(talaria_core::projects::Focus::Archived),
+        "projects" | "project" => Some(talaria_core::projects::Focus::Projects),
+        _ => None,
+    };
+    if let Some(focus) = focus {
+        let _ = ui.send(UiUpdate::View(talaria_core::projects::ViewPrefs {
+            focus,
+            ..Default::default()
+        }));
+    }
     let frames: Vec<Value> = serde_json::from_str(HANDSHAKE).expect("handshake fixture");
     let runtime: RuntimeDescribeResult =
         serde_json::from_value(frames[4]["frame"]["result"].clone())
@@ -113,7 +168,7 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
         if std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "manage") {
             demo_manage(s);
         }
-        s.show_archived = std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "archived");
+        demo_projects(s);
         // `TALARIA_DEMO=confirm`: a model pick Hermes wants confirmed, worded as its guard words it.
         if std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "confirm") {
             s.session_mut("ask").model_confirm = Some(talaria_core::session::ModelConfirm {

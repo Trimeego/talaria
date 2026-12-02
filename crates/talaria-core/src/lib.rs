@@ -10,6 +10,7 @@ pub mod machines;
 pub mod manage;
 pub mod markdown;
 pub mod palette;
+pub mod projects;
 pub mod session;
 pub mod store;
 pub mod transcript;

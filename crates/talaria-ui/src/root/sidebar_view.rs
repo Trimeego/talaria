@@ -1,0 +1,1002 @@
+//! The window chrome (ADR 0010), kept minimal: a title bar with the sidebar toggle and New session on
+//! the left and two menus (Layout, Settings) on the right; a sidebar of search, what needs the user,
+//! what is pinned, one focus block (Recent, Projects or Archived) and the profile rail.
+
+use gpui::{
+    div, prelude::*, px, AnyElement, AnyView, Context, FontWeight, Render, Rgba, SharedString,
+    Styled, Window,
+};
+use talaria_core::{
+    app::{Section, SessionRow},
+    manage::Panel,
+    projects::{Focus as SideFocus, ProjectSession, ProjectSummary, SidebarPlace},
+    session::Activity,
+};
+use talaria_gateway::supervisor::ConnState;
+
+use super::{status_dot, Root};
+use crate::{
+    icons::{icon, project_icon},
+    theme::THEME,
+    Action,
+};
+
+/// One session line's content.
+struct Line<'a> {
+    id: &'a str,
+    title: &'a str,
+    preview: Option<&'a str>,
+    activity: Activity,
+    /// Extra left indent, for sessions nested under a project or lane.
+    indent: f32,
+    /// The session's list row, for its hover actions (pin, rename, archive…).
+    row: Option<&'a SessionRow>,
+}
+
+impl<'a> Line<'a> {
+    fn row(r: &'a SessionRow, activity: Activity) -> Self {
+        Self {
+            id: &r.session_id,
+            title: &r.title,
+            preview: r.preview.as_deref(),
+            activity,
+            indent: 0.,
+            row: Some(r),
+        }
+    }
+}
+
+/// A machine in the profile rail: its name, health colour, and (key, name) of each profile.
+type RailGroup = (String, Option<Rgba>, Vec<(String, String)>);
+
+/// Which title-bar menu is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TitleMenu {
+    Layout,
+    Settings,
+}
+
+/// A one-line tooltip.
+struct Tip(SharedString);
+
+impl Render for Tip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(THEME.panel)
+            .border_1()
+            .border_color(THEME.border)
+            .text_xs()
+            .text_color(THEME.text)
+            .child(self.0.clone())
+    }
+}
+
+fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut gpui::App) -> AnyView + 'static {
+    let text = text.into();
+    move |_, cx| cx.new(|_| Tip(text.clone())).into()
+}
+
+/// A small square icon button.
+fn icon_button(id: impl Into<SharedString>, name: &str, active: bool) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id.into())
+        .cursor_pointer()
+        .size(px(24.))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .rounded_md()
+        .when(active, |d| d.bg(THEME.panel))
+        .hover(|d| d.bg(THEME.panel))
+        .child(icon(
+            name,
+            15.,
+            if active { THEME.text } else { THEME.muted },
+        ))
+}
+
+/// A project's colour, or the muted text colour when it has none.
+fn tint(color: Option<&str>) -> Rgba {
+    color
+        .and_then(talaria_core::projects::parse_color)
+        .map_or(THEME.muted, |c| Rgba {
+            r: c.r,
+            g: c.g,
+            b: c.b,
+            a: 1.0,
+        })
+}
+
+/// A profile's square colour: a stable hue from its name.
+fn profile_hue(name: &str) -> Rgba {
+    let h = name
+        .bytes()
+        .fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32));
+    let c = talaria_core::projects::parse_color(&format!("hsl({} 45% 42%)", h % 360))
+        .expect("a valid hsl");
+    Rgba {
+        r: c.r,
+        g: c.g,
+        b: c.b,
+        a: 1.0,
+    }
+}
+
+fn section_label(text: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(THEME.muted)
+        .child(text.into())
+}
+
+impl Root {
+    /// The title bar: the window's own buttons sit over its left end.
+    pub(super) fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let m = self.model.read(cx);
+        let hidden = m.view.sidebar == SidebarPlace::Hidden;
+        let new_runs = m.state.inbox_new();
+        let menu = self.title_menu;
+        let (toggle, new) = (self.model.clone(), self.model.clone());
+        div()
+            .h(px(38.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_1()
+            .pl(px(80.))
+            .pr_2()
+            .bg(THEME.sidebar)
+            .border_b_1()
+            .border_color(THEME.border)
+            .child(
+                icon_button("tb-sidebar", "panel-left", false)
+                    .tooltip(tip(if hidden {
+                        "Show sidebar  ⌘B"
+                    } else {
+                        "Hide sidebar  ⌘B"
+                    }))
+                    .on_click(move |_, _, cx| {
+                        toggle.update(cx, |m, cx| m.set_view(cx, |v| v.toggle_sidebar()))
+                    }),
+            )
+            .child(
+                icon_button("tb-new", "plus", false)
+                    .tooltip(tip("New session  ⌘N"))
+                    .on_click(move |_, _, cx| {
+                        new.read(cx).dispatch(Action::NewSession { cwd: None })
+                    }),
+            )
+            // The empty middle is where the window is dragged; a double click zooms it.
+            .child(
+                div()
+                    .id("tb-drag")
+                    .flex_1()
+                    .h_full()
+                    .on_click(|ev, window, _| {
+                        if ev.click_count() == 2 {
+                            window.titlebar_double_click();
+                        }
+                    }),
+            )
+            .child(
+                icon_button(
+                    "tb-layout",
+                    "layout-dashboard",
+                    menu == Some(TitleMenu::Layout),
+                )
+                .tooltip(tip("Layout"))
+                .on_click(
+                    cx.listener(|this, _, _, cx| this.toggle_title_menu(TitleMenu::Layout, cx)),
+                ),
+            )
+            .child(
+                div()
+                    .relative()
+                    .child(
+                        icon_button("tb-settings", "settings", menu == Some(TitleMenu::Settings))
+                            .tooltip(tip("Settings and management"))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_title_menu(TitleMenu::Settings, cx)
+                            })),
+                    )
+                    // New Inbox runs: a dot, since the Inbox lives in this menu.
+                    .when(new_runs > 0, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(2.))
+                                .right(px(2.))
+                                .size(px(6.))
+                                .rounded_full()
+                                .bg(THEME.text),
+                        )
+                    }),
+            )
+    }
+
+    fn toggle_title_menu(&mut self, which: TitleMenu, cx: &mut Context<Self>) {
+        self.title_menu = if self.title_menu == Some(which) {
+            None
+        } else {
+            Some(which)
+        };
+        cx.notify();
+    }
+
+    /// The open title-bar menu, over everything; a click outside closes it.
+    pub(super) fn title_menu_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let which = self.title_menu?;
+        let m = self.model.read(cx);
+        let view = m.view;
+        let new_runs = m.state.inbox_new();
+        // `checked`: None for a plain item, Some for one of a choice (with its check column).
+        let item = |id: &str, label: String, checked: Option<bool>| {
+            div()
+                .id(SharedString::from(format!("tm-{id}")))
+                .cursor_pointer()
+                .px_3()
+                .py(px(5.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_sm()
+                .text_color(THEME.text)
+                .hover(|d| d.bg(THEME.panel))
+                .when_some(checked, |d, on| {
+                    d.child(div().w(px(12.)).text_xs().child(if on { "✓" } else { "" }))
+                })
+                .child(div().flex_1().child(label))
+        };
+        let close = cx.listener(|this, _, _, cx| {
+            this.title_menu = None;
+            cx.notify();
+        });
+        let mut list = div()
+            .absolute()
+            .top(px(40.))
+            .w(px(250.))
+            .py_1()
+            .rounded_md()
+            .bg(THEME.sidebar)
+            .border_1()
+            .border_color(THEME.border)
+            .shadow_lg()
+            .flex()
+            .flex_col();
+        match which {
+            TitleMenu::Layout => {
+                list = list.right(px(40.));
+                let place = |p: SidebarPlace, label: &str, key: &str| {
+                    let model = self.model.clone();
+                    item(key, label.to_owned(), Some(view.sidebar == p)).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            model.update(cx, |m, cx| {
+                                m.set_view(cx, |v| {
+                                    v.sidebar = p;
+                                    if p != SidebarPlace::Hidden {
+                                        v.sidebar_side = p;
+                                    }
+                                })
+                            });
+                            this.title_menu = None;
+                        },
+                    ))
+                };
+                list = list
+                    .child(place(SidebarPlace::Left, "Sidebar on the left", "left"))
+                    .child(place(
+                        SidebarPlace::Right,
+                        "Sidebar on the right  ⌘\\",
+                        "right",
+                    ))
+                    .child(place(SidebarPlace::Hidden, "No sidebar  ⌘B", "hidden"))
+                    .child(
+                        div()
+                            .px_3()
+                            .pt_2()
+                            .pb_1()
+                            .text_xs()
+                            .text_color(THEME.muted)
+                            .child("Session and terminal layouts come with embedded terminals."),
+                    );
+            }
+            TitleMenu::Settings => {
+                list = list.right(px(8.));
+                for p in Panel::NAV {
+                    let model = self.model.clone();
+                    let label = if p == Panel::Inbox && new_runs > 0 {
+                        format!("{}  ·  {new_runs} new", p.label())
+                    } else {
+                        p.label().to_owned()
+                    };
+                    list = list.child(item(p.label(), label, None).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            model.read(cx).dispatch(Action::ShowPanel(Some(p)));
+                            this.title_menu = None;
+                            cx.notify();
+                        },
+                    )));
+                }
+                list = list
+                    .child(div().my_1().h(px(1.)).bg(THEME.border))
+                    .child(
+                        item("palette", "Command palette  ⌘K".into(), None).on_click(cx.listener(
+                            |this, _, window, cx| {
+                                this.title_menu = None;
+                                window
+                                    .dispatch_action(Box::new(crate::actions::CommandPalette), cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        item("cli", "Install the talaria command".into(), None).on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.title_menu = None;
+                                window.dispatch_action(Box::new(crate::actions::InstallCli), cx);
+                            }),
+                        ),
+                    );
+            }
+        }
+        Some(
+            div()
+                .absolute()
+                .size_full()
+                .child(
+                    div()
+                        .id("tm-backdrop")
+                        .absolute()
+                        .size_full()
+                        .on_click(close),
+                )
+                .child(list)
+                .into_any_element(),
+        )
+    }
+
+    /// One session line: status dot, title, and (when it says something) a second line.
+    fn session_line(&self, line: Line<'_>, cx: &mut Context<Self>) -> AnyElement {
+        let Line {
+            id,
+            title,
+            preview,
+            activity,
+            indent,
+            row,
+        } = line;
+        let selected = self.model.read(cx).state.selected.as_deref() == Some(id);
+        let actions = row.map(|r| self.row_actions(r, cx));
+        let model = self.model.clone();
+        let sid = id.to_owned();
+        let title = if title.is_empty() {
+            "Untitled".to_owned()
+        } else {
+            title.to_owned()
+        };
+        let loud = matches!(activity, Activity::NeedsInput | Activity::Error);
+        let subtitle = match activity {
+            Activity::NeedsInput => "Waiting for your answer".to_owned(),
+            Activity::Error => "Last turn failed".to_owned(),
+            Activity::Working => "Working…".to_owned(),
+            // A preview that only repeats the title (a first message used as the title) says nothing.
+            Activity::Idle => preview
+                .filter(|p| p.trim() != title.trim())
+                .unwrap_or_default()
+                .to_owned(),
+        };
+        div()
+            .id(SharedString::from(format!("s-{indent}-{id}")))
+            .group("session-row")
+            .relative()
+            .cursor_pointer()
+            .pl(px(12. + indent))
+            .pr_3()
+            .py(px(5.))
+            .border_b_1()
+            .border_color(THEME.separator)
+            .flex()
+            .gap_2()
+            .items_start()
+            .when(selected, |d| d.bg(THEME.panel))
+            .hover(|d| d.bg(THEME.panel))
+            .child(status_dot(id, activity))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_sm()
+                            .text_color(THEME.text)
+                            .when(loud, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .child(title),
+                    )
+                    .when(!subtitle.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_xs()
+                                .truncate()
+                                .text_color(match activity {
+                                    Activity::NeedsInput => THEME.accent,
+                                    Activity::Error => THEME.error,
+                                    Activity::Working => THEME.working,
+                                    Activity::Idle => THEME.muted,
+                                })
+                                .child(subtitle),
+                        )
+                    }),
+            )
+            .children(actions)
+            .on_click(move |_, _, cx| model.read(cx).dispatch(Action::Select(sid.clone())))
+            .into_any_element()
+    }
+
+    /// A project session's line, joined to the state the Recents rows use so both agree.
+    fn project_session_line(
+        &self,
+        s: &ProjectSession,
+        indent: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let state = &self.model.read(cx).state;
+        let activity = state.activity_by_id(&s.id);
+        let row = state
+            .sessions
+            .iter()
+            .find(|r| r.session_id == s.id)
+            .cloned();
+        let preview = s.preview.clone();
+        self.session_line(
+            Line {
+                id: &s.id,
+                title: &s.title,
+                preview: preview.as_deref(),
+                activity,
+                indent,
+                row: row.as_ref(),
+            },
+            cx,
+        )
+    }
+
+    /// The header of the focus block: its name, and the small icons that switch it.
+    fn focus_header(&self, label: String, cx: &mut Context<Self>) -> gpui::Div {
+        let focus = self.model.read(cx).view.focus;
+        let button = |f: SideFocus, name: &str, what: &str| {
+            let model = self.model.clone();
+            icon_button(format!("focus-{what}"), name, focus == f)
+                .size(px(22.))
+                .tooltip(tip(what.to_owned()))
+                .on_click(move |_, _, cx| {
+                    model.update(cx, |m, cx| {
+                        m.set_view(cx, |v| v.focus = f);
+                        if f == SideFocus::Projects {
+                            // Re-read on every visit: projects change in other clients too.
+                            m.dispatch(Action::LoadProjects);
+                        }
+                    })
+                })
+        };
+        div()
+            .px_3()
+            .pt_3()
+            .pb_1()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(section_label(label.to_uppercase()))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(2.))
+                    .child(button(SideFocus::Recent, "clock", "Recent"))
+                    .child(button(SideFocus::Projects, "folder", "Projects"))
+                    .child(button(SideFocus::Archived, "archive", "Archived")),
+            )
+    }
+
+    fn project_row(&self, p: &ProjectSummary) -> AnyElement {
+        let model = self.model.clone();
+        let id = p.id.clone();
+        let glyph = if p.is_home {
+            "house"
+        } else {
+            project_icon(p.icon.as_deref())
+        };
+        div()
+            .id(SharedString::from(format!("proj-{}", p.id)))
+            .cursor_pointer()
+            .px_3()
+            .py(px(6.))
+            .flex()
+            .items_center()
+            .gap_2()
+            .hover(|d| d.bg(THEME.panel))
+            .child(icon(glyph, 14., tint(p.color.as_deref())))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .text_color(THEME.text)
+                    .child(p.name.clone()),
+            )
+            .child(icon("chevron-right", 12., THEME.muted))
+            .on_click(move |_, _, cx| {
+                model
+                    .read(cx)
+                    .dispatch(Action::EnterProject(Some(id.clone())))
+            })
+            .into_any_element()
+    }
+
+    /// The Projects overview: each project with its few latest sessions.
+    fn projects_overview(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let projects = self.model.read(cx).state.projects.clone();
+        let Some(projects) = projects else {
+            return vec![muted_line("Loading projects…")];
+        };
+        if projects.is_empty() {
+            return vec![muted_line(
+                "No projects yet. Hermes groups sessions by the folder they work in.",
+            )];
+        }
+        let mut out = Vec::new();
+        for p in &projects {
+            out.push(self.project_row(p));
+            for s in &p.preview {
+                out.push(self.project_session_line(s, 14., cx));
+            }
+            let more = p.session_count as usize;
+            if more > p.preview.len() {
+                let model = self.model.clone();
+                let id = p.id.clone();
+                out.push(
+                    div()
+                        .id(SharedString::from(format!("proj-more-{}", p.id)))
+                        .cursor_pointer()
+                        .pl(px(34.))
+                        .py(px(4.))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(THEME.muted)
+                        .hover(|d| d.text_color(THEME.text))
+                        .child(icon("ellipsis", 12., THEME.muted))
+                        .child(format!("Show all {more} sessions"))
+                        .on_click(move |_, _, cx| {
+                            model
+                                .read(cx)
+                                .dispatch(Action::EnterProject(Some(id.clone())))
+                        })
+                        .into_any_element(),
+                );
+            }
+        }
+        out
+    }
+
+    /// Inside one project: its repos, their branch and worktree lanes, and each lane's sessions.
+    fn project_inside(&self, id: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let state = &self.model.read(cx).state;
+        let detail = state.project_detail.clone();
+        let summary = state
+            .projects
+            .as_ref()
+            .and_then(|ps| ps.iter().find(|p| p.id == id))
+            .cloned()
+            .or_else(|| detail.as_ref().map(|d| d.summary.clone()));
+        let back = self.model.clone();
+        let mut out = vec![div()
+            .id("proj-back")
+            .cursor_pointer()
+            .px_3()
+            .py(px(4.))
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .text_color(THEME.muted)
+            .hover(|d| d.text_color(THEME.text))
+            .child(icon("chevron-left", 12., THEME.muted))
+            .child("All projects")
+            .on_click(move |_, _, cx| back.read(cx).dispatch(Action::EnterProject(None)))
+            .into_any_element()];
+        if let Some(p) = &summary {
+            let glyph = if p.is_home {
+                "house"
+            } else {
+                project_icon(p.icon.as_deref())
+            };
+            out.push(
+                div()
+                    .px_3()
+                    .py(px(6.))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(icon(glyph, 16., tint(p.color.as_deref())))
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(THEME.text)
+                            .child(p.name.clone()),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let Some(detail) = detail else {
+            out.push(muted_line("Loading…"));
+            return out;
+        };
+        if detail.session_ids().next().is_none() {
+            out.push(muted_line("No sessions in this project yet."));
+        }
+        let many_repos = detail.repos.len() > 1;
+        for repo in &detail.repos {
+            if repo.lanes.iter().all(|l| l.sessions.is_empty()) {
+                continue;
+            }
+            if many_repos {
+                out.push(
+                    div()
+                        .px_3()
+                        .pt_2()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(icon("folder-git-2", 13., THEME.muted))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(THEME.text)
+                                .child(repo.label.clone()),
+                        )
+                        .into_any_element(),
+                );
+            }
+            let indent = if many_repos { 14. } else { 0. };
+            for lane in &repo.lanes {
+                if lane.sessions.is_empty() {
+                    continue;
+                }
+                out.push(
+                    div()
+                        .pl(px(12. + indent))
+                        .pt_2()
+                        .pb_1()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(icon(
+                            if lane.is_main || !lane.is_git {
+                                "house"
+                            } else {
+                                "git-branch"
+                            },
+                            12.,
+                            THEME.muted,
+                        ))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_xs()
+                                .text_color(THEME.muted)
+                                .child(lane.label.clone()),
+                        )
+                        .into_any_element(),
+                );
+                for s in &lane.sessions {
+                    out.push(self.project_session_line(s, indent + 14., cx));
+                }
+            }
+        }
+        out
+    }
+
+    fn archived_list(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let archived: Vec<SessionRow> = self.model.read(cx).state.archived.clone();
+        if archived.is_empty() {
+            return vec![muted_line("Nothing is archived.")];
+        }
+        archived
+            .into_iter()
+            .map(|r| {
+                let (id, restore_id) = (r.session_id.clone(), r.session_id.clone());
+                let (model, restore_model) = (self.model.clone(), self.model.clone());
+                let title = if r.title.is_empty() {
+                    "Untitled".to_owned()
+                } else {
+                    r.title.clone()
+                };
+                div()
+                    .id(SharedString::from(format!("arch-row-{}", r.session_id)))
+                    .cursor_pointer()
+                    .px_3()
+                    .py(px(5.))
+                    .border_b_1()
+                    .border_color(THEME.separator)
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .hover(|d| d.bg(THEME.panel))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .text_color(THEME.muted)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("restore-{}", r.session_id)))
+                            .cursor_pointer()
+                            .text_xs()
+                            .underline()
+                            .text_color(THEME.text)
+                            .child("Restore")
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                restore_model.read(cx).dispatch(Action::Unarchive {
+                                    session_id: restore_id.clone(),
+                                })
+                            }),
+                    )
+                    .on_click(move |_, _, cx| model.read(cx).dispatch(Action::Select(id.clone())))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// The profile rail: a square per profile, grouped by machine. The one on screen carries the
+    /// connection's state as a dot.
+    fn profile_rail(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use talaria_core::machines::{key, Health, LOCAL_NAME};
+        let m = self.model.read(cx);
+        let conn = match &m.state.conn {
+            None | Some(ConnState::Connecting { .. }) => (THEME.muted, "Connecting…"),
+            Some(ConnState::Connected { .. }) => (THEME.ok, "Connected"),
+            Some(ConnState::Reconnecting { .. }) => (THEME.working, "Reconnecting…"),
+            Some(ConnState::Failed { .. }) => (THEME.error, "Not connected"),
+        };
+        // (machine name, health colour, [(key, profile name)])
+        let mut groups: Vec<RailGroup> = Vec::new();
+        let local: Vec<(String, String)> = m
+            .profiles
+            .iter()
+            .filter(|p| p.machine.is_none())
+            .map(|p| (p.key(), p.name.clone()))
+            .collect();
+        let current = m.state.profile.clone();
+        groups.push((
+            LOCAL_NAME.to_owned(),
+            None,
+            if local.is_empty() {
+                vec![(current.clone(), current.clone())]
+            } else {
+                local
+            },
+        ));
+        for h in &m.machines {
+            let mut chips: Vec<(String, String)> = m
+                .profiles
+                .iter()
+                .filter(|p| p.machine.as_deref() == Some(h.alias.as_str()))
+                .map(|p| (p.key(), p.name.clone()))
+                .collect();
+            if chips.is_empty() {
+                let d = talaria_core::app::DEFAULT_PROFILE;
+                chips.push((key(d, Some(&h.alias)), d.to_owned()));
+            }
+            let health = match m.machine_health(Some(&h.alias)) {
+                Health::Connected => Some(THEME.ok),
+                Health::Connecting | Health::Retrying(_) => Some(THEME.working),
+                Health::Failed(_) => Some(THEME.error),
+                Health::Idle => None,
+            };
+            groups.push((h.name.clone(), health, chips));
+        }
+        let many = groups.len() > 1;
+        let mut rail = div()
+            .px_2()
+            .py_2()
+            .border_t_1()
+            .border_color(THEME.border)
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1();
+        for (i, (machine, health, chips)) in groups.into_iter().enumerate() {
+            if i > 0 {
+                rail = rail.child(div().mx_1().w(px(1.)).h(px(16.)).bg(THEME.border));
+            }
+            if many && i > 0 {
+                rail = rail.when_some(health, |d, c| {
+                    d.child(div().size(px(5.)).rounded_full().bg(c))
+                });
+            }
+            for (k, name) in chips {
+                let active = k == current;
+                let needs = !active && m.parked_needs_you(&k);
+                let model = self.model.clone();
+                let target = k.clone();
+                let label = if active {
+                    format!("{name} · {machine} · {}", conn.1)
+                } else {
+                    format!("{name} · {machine}")
+                };
+                let initial: String = name
+                    .chars()
+                    .next()
+                    .map(|c| c.to_uppercase().collect())
+                    .unwrap_or_default();
+                rail = rail.child(
+                    div()
+                        .id(SharedString::from(format!("rail-{k}")))
+                        .relative()
+                        .cursor_pointer()
+                        .size(px(24.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(gpui::white())
+                        .bg(profile_hue(&name))
+                        .when(!active, |d| d.opacity(0.55).hover(|d| d.opacity(0.85)))
+                        .when(active, |d| d.border_1().border_color(THEME.text))
+                        .child(initial)
+                        .when(active, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .bottom(px(-2.))
+                                    .right(px(-2.))
+                                    .size(px(8.))
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(THEME.sidebar)
+                                    .bg(conn.0),
+                            )
+                        })
+                        .when(needs, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .top(px(-2.))
+                                    .right(px(-2.))
+                                    .size(px(8.))
+                                    .rounded_full()
+                                    .bg(THEME.accent),
+                            )
+                        })
+                        .tooltip(tip(label))
+                        .on_click(move |_, _, cx| {
+                            model.update(cx, |m, cx| m.switch_profile(&target, cx))
+                        }),
+                );
+            }
+        }
+        let add = self.model.clone();
+        rail.child(div().flex_1()).child(
+            icon_button("rail-add", "plus", false)
+                .size(px(22.))
+                .tooltip(tip("Add a machine"))
+                .on_click(move |_, _, cx| {
+                    add.read(cx)
+                        .dispatch(Action::ShowPanel(Some(Panel::Machines)))
+                }),
+        )
+    }
+
+    pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let m = self.model.read(cx);
+        let focus = m.view.focus;
+        let state = &m.state;
+        let searching = state.search.is_some();
+        let entered = state.entered_project.clone();
+        let sections = state.sidebar_sections();
+        let mut list = div()
+            .id("session-list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col();
+        let mut recents = Vec::new();
+        for (section, rows) in sections {
+            let title = match section {
+                Section::NeedsYou => "Needs you",
+                Section::Pinned => "Pinned",
+                Section::Results => "Results",
+                Section::Recents => {
+                    recents = rows;
+                    continue;
+                }
+            };
+            list = list.child(
+                div().px_3().pt_3().pb_1().child(
+                    section_label(title.to_uppercase())
+                        .when(section == Section::NeedsYou, |d| d.text_color(THEME.accent)),
+                ),
+            );
+            if rows.is_empty() {
+                list = list.child(muted_line("No session title matches."));
+            }
+            for (r, activity) in rows {
+                list = list.child(self.session_line(Line::row(&r, activity), cx));
+            }
+        }
+        // A search shows what it found in place of the focus block.
+        if !searching {
+            let label = match focus {
+                SideFocus::Recent => "Recent",
+                SideFocus::Projects => "Projects",
+                SideFocus::Archived => "Archived",
+            }
+            .to_owned();
+            list = list.child(self.focus_header(label, cx));
+            let body: Vec<AnyElement> = match (focus, entered) {
+                (SideFocus::Recent, _) => recents
+                    .into_iter()
+                    .map(|(r, a)| self.session_line(Line::row(&r, a), cx))
+                    .collect(),
+                (SideFocus::Projects, Some(id)) => self.project_inside(&id, cx),
+                (SideFocus::Projects, None) => self.projects_overview(cx),
+                (SideFocus::Archived, _) => self.archived_list(cx),
+            };
+            list = list.children(body);
+        }
+        let right = self.model.read(cx).view.sidebar == SidebarPlace::Right;
+        div()
+            .w(px(280.))
+            .h_full()
+            .flex()
+            .flex_col()
+            .flex_none()
+            .bg(THEME.sidebar)
+            .when(right, |d| d.border_l_1())
+            .when(!right, |d| d.border_r_1())
+            .border_color(THEME.border)
+            .child(
+                div()
+                    .mx_3()
+                    .mt_3()
+                    .mb_1()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .bg(THEME.panel)
+                    .text_sm()
+                    .child(self.search_box.clone()),
+            )
+            .child(list)
+            .child(self.profile_rail(cx))
+    }
+}
+
+fn muted_line(text: &str) -> AnyElement {
+    div()
+        .px_3()
+        .py_2()
+        .text_sm()
+        .text_color(THEME.muted)
+        .child(text.to_owned())
+        .into_any_element()
+}

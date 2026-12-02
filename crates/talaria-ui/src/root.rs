@@ -5,7 +5,7 @@ use gpui::{
     ScrollHandle, SharedString, Styled, Subscription, Window, WindowBounds, WindowOptions,
 };
 use talaria_core::{
-    app::{Section, SessionRow},
+    app::SessionRow,
     markdown::{self, Block},
     session::{Activity, SessionView},
     transcript::{Delivery, Row, ToolState},
@@ -28,6 +28,7 @@ struct Toast {
 
 mod manage_view;
 mod palette_view;
+mod sidebar_view;
 
 /// A field to focus at the next render (focusing needs the window, which actions do not have).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +80,8 @@ pub struct Root {
     palette_box: Entity<Composer>,
     palette_sel: usize,
     focus_next: Option<Focus>,
+    /// The open title-bar menu.
+    title_menu: Option<sidebar_view::TitleMenu>,
     _subs: Vec<Subscription>,
 }
 
@@ -87,6 +90,12 @@ pub fn open_main_window(cx: &mut App, model: Entity<Model>) {
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            // Talaria draws its own title bar (settings and layout at its right end).
+            titlebar: Some(gpui::TitlebarOptions {
+                title: Some("Talaria".into()),
+                appears_transparent: true,
+                traffic_light_position: Some(gpui::point(px(13.), px(12.))),
+            }),
             ..Default::default()
         },
         |window, cx| {
@@ -303,6 +312,12 @@ impl Root {
             palette_box,
             palette_sel: 0,
             focus_next: None,
+            // `TALARIA_DEMO_MENU=layout|settings` opens a title-bar menu, for screenshots.
+            title_menu: match std::env::var("TALARIA_DEMO_MENU").as_deref() {
+                Ok("layout") => Some(sidebar_view::TitleMenu::Layout),
+                Ok("settings") => Some(sidebar_view::TitleMenu::Settings),
+                _ => None,
+            },
             // `TALARIA_DEMO=picker` opens it on the demo session, for looking at it.
             picker_for: std::env::var("TALARIA_DEMO")
                 .is_ok_and(|v| v == "picker")
@@ -821,385 +836,6 @@ impl Root {
                     }
                     cx.notify();
                 })),
-            )
-    }
-
-    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let nav = self.manage_nav(cx);
-        let state = &self.model.read(cx).state;
-        let selected = state.selected.clone();
-        let (conn_label, conn_color) = match &state.conn {
-            None | Some(ConnState::Connecting { .. }) => ("Connecting…", THEME.muted),
-            Some(ConnState::Connected { .. }) => ("Connected", THEME.ok),
-            Some(ConnState::Reconnecting { .. }) => ("Reconnecting…", THEME.working),
-            Some(ConnState::Failed { .. }) => ("Not connected", THEME.error),
-        };
-        let show_archived = state.show_archived;
-        let archived: Vec<SessionRow> = state.archived.clone();
-        let sections = if show_archived {
-            Vec::new()
-        } else {
-            state.sidebar_sections()
-        };
-        let model = self.model.clone();
-        // Profiles grouped by machine (this Mac, then each SSH remote, with its health), shown when
-        // there is more than one profile or any remote; a dot on a chip marks one that needs the user.
-        type Chip = (String, String, bool, bool);
-        let groups: Vec<(String, Option<gpui::Rgba>, Vec<Chip>)> = {
-            use talaria_core::machines::{key, Health, LOCAL_NAME};
-            let m = self.model.read(cx);
-            let chip = |k: String, name: String| {
-                let active = k == m.state.profile;
-                let needs = m.parked_needs_you(&k);
-                (k, name, active, needs)
-            };
-            let dot = |h: Health| match h {
-                Health::Connected => Some(THEME.ok),
-                Health::Connecting | Health::Retrying(_) => Some(THEME.working),
-                Health::Failed(_) => Some(THEME.error),
-                Health::Idle => None,
-            };
-            if m.profiles.len() <= 1 && m.machines.is_empty() {
-                Vec::new()
-            } else {
-                let local: Vec<Chip> = m
-                    .profiles
-                    .iter()
-                    .filter(|p| p.machine.is_none())
-                    .map(|p| chip(p.key(), p.name.clone()))
-                    .collect();
-                let mut g = vec![(LOCAL_NAME.to_owned(), None, local)];
-                for h in &m.machines {
-                    let mut chips: Vec<Chip> = m
-                        .profiles
-                        .iter()
-                        .filter(|p| p.machine.as_deref() == Some(h.alias.as_str()))
-                        .map(|p| chip(p.key(), p.name.clone()))
-                        .collect();
-                    if chips.is_empty() {
-                        // Not connected yet: its default profile, which connects when picked.
-                        let d = talaria_core::app::DEFAULT_PROFILE;
-                        chips.push(chip(key(d, Some(&h.alias)), d.to_owned()));
-                    }
-                    g.push((h.name.clone(), dot(m.machine_health(Some(&h.alias))), chips));
-                }
-                g
-            }
-        };
-        let mut list = div().id("session-list").flex_1().overflow_y_scroll();
-        for (section, rows) in sections {
-            let (title, color) = match section {
-                Section::NeedsYou => ("Needs you", THEME.accent),
-                Section::Pinned => ("Pinned", THEME.muted),
-                Section::Recents => ("Recents", THEME.muted),
-                Section::Results => ("Results", THEME.muted),
-            };
-            list = list.child(
-                div()
-                    .px_3()
-                    .pt_3()
-                    .pb_1()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(color)
-                    .child(title.to_uppercase()),
-            );
-            if rows.is_empty() {
-                list = list.child(
-                    div()
-                        .px_3()
-                        .py_2()
-                        .text_sm()
-                        .text_color(THEME.muted)
-                        .child("No session title matches."),
-                );
-            }
-            for (r, activity) in rows {
-                let actions = self.row_actions(&r, cx);
-                let is_sel = selected.as_deref() == Some(r.session_id.as_str());
-                let id = r.session_id.clone();
-                let model = model.clone();
-                let title = if r.title.is_empty() {
-                    "Untitled".to_owned()
-                } else {
-                    r.title.clone()
-                };
-                let loud = matches!(activity, Activity::NeedsInput | Activity::Error);
-                let subtitle = match activity {
-                    Activity::NeedsInput => "Waiting for your answer".to_owned(),
-                    Activity::Error => "Last turn failed".to_owned(),
-                    Activity::Working => "Working…".to_owned(),
-                    Activity::Idle => r.preview.clone().unwrap_or_default(),
-                };
-                list = list.child(
-                    div()
-                        .id(SharedString::from(format!("s-{}", r.session_id)))
-                        .group("session-row")
-                        .relative()
-                        .cursor_pointer()
-                        .px_3()
-                        .py(px(5.))
-                        .border_b_1()
-                        .border_color(THEME.separator)
-                        .flex()
-                        .gap_2()
-                        .items_start()
-                        .when(is_sel, |d| d.bg(THEME.panel))
-                        .hover(|d| d.bg(THEME.panel))
-                        .child(status_dot(&r.session_id, activity))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_sm()
-                                        .text_color(THEME.text)
-                                        .when(loud, |d| d.font_weight(FontWeight::SEMIBOLD))
-                                        .child(title),
-                                )
-                                // An idle row with no preview is one line, not a line and a gap.
-                                .when(!subtitle.is_empty(), |d| {
-                                    d.child(
-                                        div()
-                                            .text_xs()
-                                            .truncate()
-                                            .text_color(match activity {
-                                                Activity::NeedsInput => THEME.accent,
-                                                Activity::Error => THEME.error,
-                                                Activity::Working => THEME.working,
-                                                Activity::Idle => THEME.muted,
-                                            })
-                                            .child(subtitle),
-                                    )
-                                }),
-                        )
-                        .child(actions)
-                        .on_click(move |_, _, cx| {
-                            model.read(cx).dispatch(Action::Select(id.clone()))
-                        }),
-                );
-            }
-        }
-        if show_archived {
-            list = list.child(
-                div()
-                    .px_3()
-                    .pt_3()
-                    .pb_1()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(THEME.muted)
-                    .child("ARCHIVED"),
-            );
-            if archived.is_empty() {
-                list = list.child(
-                    div()
-                        .px_3()
-                        .py_2()
-                        .text_sm()
-                        .text_color(THEME.muted)
-                        .child("Nothing is archived."),
-                );
-            }
-            for r in archived {
-                let id = r.session_id.clone();
-                let restore_id = id.clone();
-                let model = model.clone();
-                let restore_model = model.clone();
-                let title = if r.title.is_empty() {
-                    "Untitled".to_owned()
-                } else {
-                    r.title.clone()
-                };
-                list = list.child(
-                    div()
-                        .id(SharedString::from(format!("arch-row-{}", r.session_id)))
-                        .cursor_pointer()
-                        .px_3()
-                        .py_2()
-                        .flex()
-                        .gap_2()
-                        .items_center()
-                        .hover(|d| d.bg(THEME.panel))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_color(THEME.muted)
-                                .child(title),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("restore-{}", r.session_id)))
-                                .cursor_pointer()
-                                .text_xs()
-                                .underline()
-                                .text_color(THEME.text)
-                                .child("Restore")
-                                .on_click(move |_, _, cx| {
-                                    cx.stop_propagation();
-                                    restore_model.read(cx).dispatch(Action::Unarchive {
-                                        session_id: restore_id.clone(),
-                                    })
-                                }),
-                        )
-                        .on_click(move |_, _, cx| {
-                            model.read(cx).dispatch(Action::Select(id.clone()))
-                        }),
-                );
-            }
-        }
-        let archived_count = self.model.read(cx).state.archived.len();
-        let toggle_model = self.model.clone();
-        div()
-            .w(px(280.))
-            .h_full()
-            .flex()
-            .flex_col()
-            .bg(THEME.sidebar)
-            .border_r_1()
-            .border_color(THEME.border)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .px_3()
-                    .py_3()
-                    .child(
-                        div()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(THEME.text)
-                            .child("Talaria"),
-                    )
-                    .child(
-                        div()
-                            .id("new-session")
-                            .cursor_pointer()
-                            .px_2()
-                            .rounded_md()
-                            .bg(THEME.panel)
-                            .text_color(THEME.text)
-                            .child("+ New")
-                            .on_click({
-                                let model = model.clone();
-                                move |_, _, cx| {
-                                    model.read(cx).dispatch(Action::NewSession { cwd: None })
-                                }
-                            }),
-                    ),
-            )
-            .when(!groups.is_empty(), |d| {
-                d.child(div().flex().flex_col().gap_1().px_3().pb_2().children(
-                    groups.into_iter().map(|(machine, health, chips)| {
-                        let model = model.clone();
-                        // One line per machine: its name (and health dot), then its profiles.
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_none()
-                                    .items_center()
-                                    .gap_1()
-                                    .w(px(84.))
-                                    .text_xs()
-                                    .text_color(THEME.muted)
-                                    .when_some(health, |d, c| {
-                                        d.child(div().size(px(6.)).rounded_full().bg(c))
-                                    })
-                                    .child(div().truncate().child(machine)),
-                            )
-                            .child(div().flex().flex_wrap().gap_1().children(
-                                chips.into_iter().map(move |(key, name, active, needs)| {
-                                    let m = model.clone();
-                                    let target = key.clone();
-                                    div()
-                                        .id(SharedString::from(format!("profile-{key}")))
-                                        .cursor_pointer()
-                                        .flex()
-                                        .gap_1()
-                                        .items_center()
-                                        .px_2()
-                                        .py_1()
-                                        .rounded_md()
-                                        .text_xs()
-                                        .when(active, |d| d.bg(THEME.panel).text_color(THEME.text))
-                                        .when(!active, |d| {
-                                            d.text_color(THEME.muted)
-                                                .hover(|d| d.text_color(THEME.text))
-                                        })
-                                        .when(needs, |d| {
-                                            d.child(
-                                                div().size(px(6.)).rounded_full().bg(THEME.accent),
-                                            )
-                                        })
-                                        .child(name)
-                                        .on_click(move |_, _, cx| {
-                                            m.update(cx, |m, cx| m.switch_profile(&target, cx))
-                                        })
-                                }),
-                            ))
-                    }),
-                ))
-            })
-            .when(!show_archived, |d| {
-                d.child(
-                    div()
-                        .mx_3()
-                        .mb_2()
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .bg(THEME.panel)
-                        .text_sm()
-                        .child(self.search_box.clone()),
-                )
-            })
-            .child(list)
-            .child(nav)
-            .child(
-                div()
-                    .id("toggle-archived")
-                    .cursor_pointer()
-                    .px_3()
-                    .py_2()
-                    .border_t_1()
-                    .border_color(THEME.border)
-                    .text_sm()
-                    .text_color(THEME.muted)
-                    .hover(|d| d.text_color(THEME.text))
-                    .child(if show_archived {
-                        "← Back to sessions".to_owned()
-                    } else {
-                        format!("Archived ({archived_count})")
-                    })
-                    .on_click(move |_, _, cx| {
-                        toggle_model.update(cx, |m, cx| {
-                            m.update_state(cx, |st| st.show_archived = !st.show_archived)
-                        })
-                    }),
-            )
-            .child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .border_t_1()
-                    .border_color(THEME.border)
-                    .flex()
-                    .gap_2()
-                    .items_center()
-                    .text_sm()
-                    .text_color(conn_color)
-                    .child(div().size_2().rounded_full().bg(conn_color))
-                    .child(conn_label),
             )
     }
 
@@ -2448,12 +2084,33 @@ impl gpui::Render for Root {
                     this.open_palette(palette_view::PaletteMode::Profiles, cx)
                 }),
             )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::ToggleSidebar, _, cx| {
+                    this.model
+                        .update(cx, |m, cx| m.set_view(cx, |v| v.toggle_sidebar()))
+                }),
+            )
+            .on_action(cx.listener(|this, _: &crate::actions::SwapSidebar, _, cx| {
+                this.model
+                    .update(cx, |m, cx| m.set_view(cx, |v| v.swap_side()))
+            }))
             .relative()
             .flex()
+            .flex_col()
             .bg(THEME.bg)
             .text_color(THEME.text)
-            .child(self.sidebar(cx))
-            .child(self.main_pane(cx))
+            .child(self.title_bar(cx))
+            .child({
+                use talaria_core::projects::SidebarPlace;
+                let place = self.model.read(cx).view.sidebar;
+                let body = div().flex_1().min_h_0().flex();
+                match place {
+                    SidebarPlace::Left => body.child(self.sidebar(cx)).child(self.main_pane(cx)),
+                    SidebarPlace::Right => body.child(self.main_pane(cx)).child(self.sidebar(cx)),
+                    SidebarPlace::Hidden => body.child(self.main_pane(cx)),
+                }
+            })
+            .children(self.title_menu_view(cx))
             .when(self.palette.is_some(), |d| d.child(self.palette_view(cx)))
     }
 }

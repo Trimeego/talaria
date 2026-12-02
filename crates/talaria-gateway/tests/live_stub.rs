@@ -1124,3 +1124,95 @@ async fn turn_events_and_a_queued_input_on_a_real_gateway() {
     assert_eq!(starts, 2, "one message.start per turn: {kinds:?}");
     assert!(snap.pending.is_empty());
 }
+
+#[tokio::test]
+#[ignore = "needs hermes and a prepared HERMES_HOME (TALARIA_TEST_HERMES_HOME)"]
+async fn projects_on_a_real_gateway() {
+    let home = home();
+    let attacher = LocalAttacher {
+        env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
+        timeout: Duration::from_secs(90),
+        ..LocalAttacher::default()
+    };
+    let (sup, mut rx) = Supervisor::spawn(WsConnector { attacher }, SupervisorConfig::default());
+    wait_connected(&mut rx).await;
+    let rpc = sup.rpc().expect("connected");
+    let t = Duration::from_secs(60);
+    let call = |m: &'static str, p: Value| {
+        let rpc = rpc.clone();
+        async move {
+            match rpc.call_raw(m, p, t).await {
+                Ok(v) => v,
+                Err(e) => json!({ "rpc_error": e.to_string() }),
+            }
+        }
+    };
+    let dir = std::env::temp_dir().join("talaria-live-project");
+    std::fs::create_dir_all(&dir).unwrap();
+    let folder = dir.to_string_lossy().into_owned();
+    eprintln!("list: {}", call("projects.list", json!({})).await);
+    let created = call(
+        "projects.create",
+        json!({ "name": "Demo project", "folders": [folder], "icon": "rocket", "color": "#3b82f6", "use": false }),
+    )
+    .await;
+    eprintln!("create: {created}");
+    let id = created["project"]["id"]
+        .as_str()
+        .or(created["id"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    eprintln!(
+        "update: {}",
+        call(
+            "projects.update",
+            json!({ "id": id, "name": "Demo renamed", "icon": "flask" })
+        )
+        .await
+    );
+    let _ = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(&dir)
+        .status();
+    let made = call(
+        "session.create",
+        json!({ "cwd": folder, "cwd_explicit": true }),
+    )
+    .await;
+    let sid = made["session_id"]
+        .as_str()
+        .or(made["ref"]["session_id"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    eprintln!(
+        "created session keys: {:?}",
+        made.as_object().map(|o| o.keys().collect::<Vec<_>>())
+    );
+    let _ = call(
+        "prompt.submit",
+        json!({ "session_id": sid, "input_id": "probe-1", "text": "hello project" }),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let tree = call("projects.tree", json!({})).await;
+    for p in tree["projects"].as_array().into_iter().flatten() {
+        eprintln!(
+            "tree node: id={} label={} icon={} color={} count={} repos={}",
+            p["id"], p["label"], p["icon"], p["color"], p["sessionCount"], p["repos"]
+        );
+    }
+    eprintln!("scoped: {}", tree["scoped_session_ids"]);
+    eprintln!(
+        "project_sessions: {}",
+        call("projects.project_sessions", json!({ "project_id": id })).await
+    );
+    eprintln!(
+        "for_cwd: {}",
+        call("projects.for_cwd", json!({ "cwd": folder })).await
+    );
+    eprintln!(
+        "delete: {}",
+        call("projects.delete", json!({ "id": id })).await
+    );
+    sup.shutdown();
+}

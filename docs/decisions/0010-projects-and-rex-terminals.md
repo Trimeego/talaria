@@ -1,0 +1,77 @@
+# 0010: Projects, with Hermes sessions and Rex terminals
+
+Status: accepted (2026-12-02)
+
+## Context
+
+The user's primary working view is a project (for example "Kraft") holding both Hermes sessions and terminals
+for development work and Claude Code. Working through Hermes or through Claude Code in a terminal should feel
+like one experience: the same states, shown the same way. The layout follows Hermes Desktop: small icons switch
+the sidebar's middle block, the profile control sits bottom left, settings and layout controls top right, and a
+project can be navigated into.
+
+## Decision
+
+- **Projects are Hermes's own** (`projects.list`, `projects.tree`, `projects.project_sessions`,
+  `projects.create`, `projects.update`, `projects.set_active`, `session.workspace.move`), the list Hermes Desktop
+  shows. Each has a name, icon, colour and folders, and groups its sessions as project, then repo, then lane (a
+  branch or worktree). They belong to one profile on one machine; Talaria shows the projects of the profile on
+  screen. Talaria adds terminals to them; it stores nothing about projects except which terminals it opened.
+- **Terminals are Rex blocks.** Talaria keeps one Rex session per project (labelled with the project's name)
+  and also adopts any Rex terminal whose working folder is inside one of the project's folders. A new terminal
+  opens in the project's primary folder; "New Claude Code terminal" runs `claude` there.
+- **Clicking a terminal brings Rex forward at that pane.** Talaria does not draw terminals yet. Embedding a
+  terminal view inside Talaria (a terminal emulator such as libghostty) is a later milestone.
+- **One status language.** Rex's `program_status` (reported by programs with OSC 7501; Claude Code already
+  does) maps onto Talaria's session activity:
+
+  | Rex terminal | Hermes session | Talaria shows |
+  | --- | --- | --- |
+  | `working` | turn running | Working |
+  | `blocked` (`permission`, `question`, `auth`) | approval or clarify waiting | Needs you |
+  | `error` | last turn failed | Failed |
+  | `done`, not yet opened | finished, unread | Finished (subtle, until opened) |
+  | `idle`, no record | idle | nothing |
+
+  Status is read once with `program_status` and followed through `program_status_changed` and
+  `program_status_removed` events. A terminal's `msg` is shown as plain text in the project list but never in
+  notifications or the menu bar, which name the terminal and the kind of wait only (as for prompts, ADR 0005).
+- **Attention counts terminals.** A blocked terminal counts toward the Dock badge, the menu bar and
+  notifications like a waiting approval, and appears in `talaria status`.
+- **Talking to Rex** goes through the `rex` command line with `--json` (`block call`, `events -s`, `window new`,
+  `focus`), found on the PATH or in Rex's app bundle, in a gpui-free crate. If Rex is missing, projects still
+  show their sessions and the terminal actions explain that Rex is needed.
+
+## Layout (minimal by request)
+
+Every control earns its place; everything is also in the ⌘K palette.
+
+- **Title bar** (Talaria draws it; the window buttons sit over its left end): the sidebar toggle (⌘B) and New
+  session (⌘N) on the left; two menus on the right. **Layout**: sidebar left, right (⌘\) or none.
+  **Settings**: the management screens (Inbox, Scheduled tasks, Skills, Tools, MCP servers, Machines), the
+  palette and the command-line installer. New Inbox runs put a neutral dot on the Settings icon (orange stays
+  reserved for "needs you"). This replaces the sidebar's Manage group.
+- **Sidebar**: search; Needs you and Pinned when they have anything; then one **focus block** whose header
+  names it and carries three small icons switching it between Recent, Projects and Archived.
+- **Projects focus**: every project (Hermes Desktop's rule: real projects, then folder groups that have
+  sessions, then Home) with its tinted icon and its three latest sessions, and "Show all N sessions". Clicking
+  a project navigates in ("All projects" goes back): repos (named only when there are several), their branch
+  and worktree lanes, and each lane's sessions (and, with slice 3, terminals) with their state on the line.
+- **Profile rail** at the foot: a square per profile, grouped by machine; the one on screen carries the
+  connection's state as a dot, another profile with something waiting carries an orange one. It replaces the
+  profile chips and the connection footer.
+- **Icons** are Lucide SVGs (ISC) bundled in the binary. Hermes Desktop stores project icons as codicon names;
+  Talaria keeps those names and draws the matching Lucide icon, so both apps show the same picture.
+- **Layouts**: the title bar's Layout menu and the saved `view` (focus and sidebar place, remembered across
+  launches). Hermes Desktop's pane layouts (session and terminal split, terminal deck, quad, saved layouts)
+  need embedded terminals and come with them.
+
+"Done, not yet looked at" for a terminal: Talaria cannot see the user looking at a pane in Rex, so it keeps a
+local seen marker, set when the user opens the terminal from Talaria and cleared when Rex removes the record.
+
+## Consequences
+
+- Projects made in Talaria appear in Hermes Desktop and the other way round.
+- A project spanning several machines is not possible with Hermes's projects; that would need a Talaria-only
+  grouping later.
+- Rex is optional. Everything except terminals works without it.

@@ -64,125 +64,127 @@ fn main() {
         rt.spawn(backend::run(actions_rx, ui_tx));
     }
 
-    Application::new().run(move |cx: &mut App| {
-        talaria_ui::init(cx);
-        let model = cx.new(|_| Model::new(actions_tx));
-        open_main_window(cx, model.clone());
-        #[cfg(target_os = "macos")]
-        {
-            let (mac_tx, mut mac_rx) = unbounded_channel();
-            macos::init(mac_tx);
-            let model = model.clone();
-            let model2 = model.clone();
-            cx.spawn(async move |cx| {
-                while let Some(ev) = mac_rx.recv().await {
-                    let r = model.update(cx, |m, cx| {
-                        match ev {
-                            macos::MacEvent::Open {
-                                profile,
-                                session_id,
-                            } => {
-                                if let Some(p) = profile.filter(|p| *p != m.state.profile) {
-                                    m.switch_profile(&p, cx);
+    Application::new()
+        .with_assets(talaria_ui::Assets)
+        .run(move |cx: &mut App| {
+            talaria_ui::init(cx);
+            let model = cx.new(|_| Model::new(actions_tx));
+            open_main_window(cx, model.clone());
+            #[cfg(target_os = "macos")]
+            {
+                let (mac_tx, mut mac_rx) = unbounded_channel();
+                macos::init(mac_tx);
+                let model = model.clone();
+                let model2 = model.clone();
+                cx.spawn(async move |cx| {
+                    while let Some(ev) = mac_rx.recv().await {
+                        let r = model.update(cx, |m, cx| {
+                            match ev {
+                                macos::MacEvent::Open {
+                                    profile,
+                                    session_id,
+                                } => {
+                                    if let Some(p) = profile.filter(|p| *p != m.state.profile) {
+                                        m.switch_profile(&p, cx);
+                                    }
+                                    if let Some(id) = session_id {
+                                        m.dispatch(talaria_ui::Action::Select(id));
+                                    }
                                 }
-                                if let Some(id) = session_id {
-                                    m.dispatch(talaria_ui::Action::Select(id));
+                                macos::MacEvent::NewSession => {
+                                    m.dispatch(talaria_ui::Action::NewSession { cwd: None })
+                                }
+                                macos::MacEvent::QuickEntry => {
+                                    return talaria_ui::open_quick_entry(cx, model2.clone());
                                 }
                             }
-                            macos::MacEvent::NewSession => {
-                                m.dispatch(talaria_ui::Action::NewSession { cwd: None })
-                            }
-                            macos::MacEvent::QuickEntry => {
-                                return talaria_ui::open_quick_entry(cx, model2.clone());
-                            }
+                            cx.activate(true);
+                        });
+                        if r.is_err() {
+                            break;
                         }
-                        cx.activate(true);
-                    });
-                    if r.is_err() {
-                        break;
                     }
-                }
-            })
-            .detach();
-        }
-        {
-            let model = model.clone();
-            cx.spawn(async move |cx| {
-                while let Some(call) = ctl_rx.recv().await {
-                    let reply = model.update(cx, |m, cx| control::handle(m, call.request, cx));
-                    match reply {
-                        Ok(control::Reply::Now(v)) => {
-                            let _ = call.reply.send(v);
-                        }
-                        Ok(control::Reply::Later(rx)) => {
-                            tokio::spawn(async move {
-                                if let Ok(v) = rx.await {
-                                    let _ = call.reply.send(v);
-                                }
-                            });
-                        }
-                        Err(_) => break,
-                    }
-                }
-            })
-            .detach();
-        }
-        let mut seen = talaria_core::attention::Seen::default();
-        cx.spawn(async move |cx| {
-            while let Some(update) = ui_rx.recv().await {
-                let done = model
-                    .update(cx, |m, cx| match update {
-                        backend::UiUpdate::State { profile, apply } => {
-                            m.update_profile(&profile, cx, apply);
-                            if let Some(s) = m.profile_state(&profile) {
-                                let items: Vec<_> = s
-                                    .status_items()
-                                    .into_iter()
-                                    .map(|(session_id, title, a)| talaria_status::Item {
-                                        session_id,
-                                        title,
-                                        state: a.into(),
-                                    })
-                                    .collect();
-                                status.publish(&profile, &items);
-                            }
-                        }
-                        backend::UiUpdate::Profiles(machine, list) => {
-                            m.set_profiles(machine, list, cx)
-                        }
-                        backend::UiUpdate::ManageOpen(open) => {
-                            m.manage_open = open;
-                            cx.notify();
-                        }
-                        backend::UiUpdate::Machines(hosts, suggestions) => {
-                            m.set_machines(hosts, suggestions, cx)
-                        }
-                        backend::UiUpdate::Show(name) => m.switch_profile(&name, cx),
-                    })
-                    .and_then(|()| {
-                        // Badge, menu bar and notifications follow every change.
-                        model.update(cx, |m, cx| {
-                            let waiting = talaria_core::attention::waiting(m.all_states());
-                            let fresh = seen.new_since(&waiting);
-                            #[cfg(target_os = "macos")]
-                            {
-                                let busy = talaria_core::attention::busy(m.all_states());
-                                macos::update(&waiting, &busy);
-                                // Only when the window is not in front: otherwise the card is right there.
-                                if !fresh.is_empty() && cx.active_window().is_none() {
-                                    macos::notify(&fresh);
-                                }
-                            }
-                            let _ = (fresh, cx);
-                        })
-                    });
-                if done.is_err() {
-                    break; // the app is closing
-                }
+                })
+                .detach();
             }
-        })
-        .detach();
-    });
+            {
+                let model = model.clone();
+                cx.spawn(async move |cx| {
+                    while let Some(call) = ctl_rx.recv().await {
+                        let reply = model.update(cx, |m, cx| control::handle(m, call.request, cx));
+                        match reply {
+                            Ok(control::Reply::Now(v)) => {
+                                let _ = call.reply.send(v);
+                            }
+                            Ok(control::Reply::Later(rx)) => {
+                                tokio::spawn(async move {
+                                    if let Ok(v) = rx.await {
+                                        let _ = call.reply.send(v);
+                                    }
+                                });
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                })
+                .detach();
+            }
+            let mut seen = talaria_core::attention::Seen::default();
+            cx.spawn(async move |cx| {
+                while let Some(update) = ui_rx.recv().await {
+                    let done = model
+                        .update(cx, |m, cx| match update {
+                            backend::UiUpdate::State { profile, apply } => {
+                                m.update_profile(&profile, cx, apply);
+                                if let Some(s) = m.profile_state(&profile) {
+                                    let items: Vec<_> = s
+                                        .status_items()
+                                        .into_iter()
+                                        .map(|(session_id, title, a)| talaria_status::Item {
+                                            session_id,
+                                            title,
+                                            state: a.into(),
+                                        })
+                                        .collect();
+                                    status.publish(&profile, &items);
+                                }
+                            }
+                            backend::UiUpdate::Profiles(machine, list) => {
+                                m.set_profiles(machine, list, cx)
+                            }
+                            backend::UiUpdate::View(v) => {
+                                m.view = v;
+                                cx.notify();
+                            }
+                            backend::UiUpdate::Machines(hosts, suggestions) => {
+                                m.set_machines(hosts, suggestions, cx)
+                            }
+                            backend::UiUpdate::Show(name) => m.switch_profile(&name, cx),
+                        })
+                        .and_then(|()| {
+                            // Badge, menu bar and notifications follow every change.
+                            model.update(cx, |m, cx| {
+                                let waiting = talaria_core::attention::waiting(m.all_states());
+                                let fresh = seen.new_since(&waiting);
+                                #[cfg(target_os = "macos")]
+                                {
+                                    let busy = talaria_core::attention::busy(m.all_states());
+                                    macos::update(&waiting, &busy);
+                                    // Only when the window is not in front: otherwise the card is right there.
+                                    if !fresh.is_empty() && cx.active_window().is_none() {
+                                        macos::notify(&fresh);
+                                    }
+                                }
+                                let _ = (fresh, cx);
+                            })
+                        });
+                    if done.is_err() {
+                        break; // the app is closing
+                    }
+                }
+            })
+            .detach();
+        });
 }
 
 /// Talaria's log: `~/Library/Logs/Talaria/talaria.log`, owner-only, started afresh once it passes

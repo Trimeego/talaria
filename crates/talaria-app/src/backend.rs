@@ -41,8 +41,8 @@ pub enum UiUpdate {
     State { profile: String, apply: Apply },
     /// The profiles one machine's `profiles.list` reported (None: this Mac).
     Profiles(Option<String>, Vec<ProfileInfo>),
-    /// Whether the sidebar's Manage group was unfolded when the app last ran.
-    ManageOpen(bool),
+    /// The window layout and sidebar grouping saved by the last run.
+    View(talaria_core::projects::ViewPrefs),
     /// The SSH remotes, and the hosts `~/.ssh/config` names (suggestions for adding one).
     Machines(Vec<SshHost>, Vec<String>),
     /// Show this profile (restored from the last run).
@@ -94,7 +94,7 @@ impl Ui {
 enum PersistMsg {
     State(String, Persisted),
     Active(String),
-    ManageOpen(bool),
+    View(talaria_core::projects::ViewPrefs),
 }
 
 static PERSIST: std::sync::OnceLock<UnboundedSender<PersistMsg>> = std::sync::OnceLock::new();
@@ -370,8 +370,8 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
             .push(r.clone());
     }
     let first_active = saved.active_profile.clone();
-    let mut manage_open = saved.manage_open;
-    let _ = ui.send(UiUpdate::ManageOpen(manage_open));
+    let mut view = saved.view;
+    let _ = ui.send(UiUpdate::View(view));
     tokio::spawn(async move {
         let mut active: Option<String> = first_active;
         let mut last: Option<Persisted> = None;
@@ -387,12 +387,12 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                         unsent_by.insert(p, st.unsent);
                     }
                     PersistMsg::Active(p) => active = Some(p),
-                    PersistMsg::ManageOpen(o) => manage_open = o,
+                    PersistMsg::View(v) => view = v,
                 }
             }
             let mut merged = Persisted {
                 active_profile: active.clone(),
-                manage_open,
+                view,
                 ..Persisted::default()
             };
             merged.unsent = unsent_by.values().flatten().cloned().collect();
@@ -507,9 +507,9 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 continue;
             }
             Action::ShowPanel(Some(Panel::Machines)) => send_machines(),
-            Action::SetManageOpen(open) => {
+            Action::SetView(v) => {
                 if let Some(tx) = PERSIST.get() {
-                    let _ = tx.send(PersistMsg::ManageOpen(open));
+                    let _ = tx.send(PersistMsg::View(v));
                 }
                 continue;
             }
@@ -569,6 +569,60 @@ async fn refresh_list(sup: &Supervisor, ui: &Ui) {
     let _ = ui.send(UiUpdate::new(move |s| {
         s.apply_lists(generation, &live, &stored, &hidden);
     }));
+    // Projects group the same sessions, so they follow every list refresh.
+    refresh_projects(sup, ui).await;
+}
+
+const PROJECTS_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Re-reads the profile's projects, and the project the sidebar is in.
+async fn refresh_projects(sup: &Supervisor, ui: &Ui) {
+    let Some(rpc) = sup.rpc() else { return };
+    match rpc
+        .call_raw(
+            "projects.tree",
+            serde_json::json!({ "preview_limit": 3 }),
+            PROJECTS_TIMEOUT,
+        )
+        .await
+    {
+        Ok(tree) => {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.set_projects(&tree);
+                let _ = tx.send(s.entered_project.clone());
+            }));
+            if let Ok(Some(id)) = rx.await {
+                load_project(sup, ui, &id).await;
+            }
+        }
+        // An older gateway without projects: the Projects view says so rather than spinning.
+        Err(e) => {
+            tracing::warn!("projects.tree failed: {e}");
+            let _ = ui.send(UiUpdate::new(|s| {
+                s.projects.get_or_insert_with(Vec::new);
+            }));
+        }
+    }
+}
+
+/// Loads one project's repos, lanes and sessions.
+async fn load_project(sup: &Supervisor, ui: &Ui, id: &str) {
+    let Some(rpc) = sup.rpc() else { return };
+    match rpc
+        .call_raw(
+            "projects.project_sessions",
+            serde_json::json!({ "project_id": id }),
+            PROJECTS_TIMEOUT,
+        )
+        .await
+    {
+        Ok(v) => {
+            let id = id.to_owned();
+            let _ = ui.send(UiUpdate::new(move |s| s.set_project_detail(&id, &v)));
+        }
+        Err(e) => tracing::warn!("projects.project_sessions failed: {e}"),
+    }
 }
 
 /// Largest image sent in one message; the gateway carries it base64-encoded in one frame.
@@ -678,8 +732,8 @@ async fn check_queued(sup: &Supervisor, ui: &Ui, session: &str) {
             continue; // asked again on the next turn
         };
         let status = r.status.to_string();
-        if status == "queued" {
-            continue;
+        if !matches!(status.as_str(), "started" | "terminal") {
+            continue; // still queued, or the gateway cannot tell yet ("unknown"): ask on the next turn
         }
         if let Some(v) = QUEUED.lock().unwrap().get_mut(session) {
             v.retain(|(i, _)| *i != input_id);
@@ -1084,8 +1138,16 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         Action::ConnectProfile
         | Action::AddRemote(_)
         | Action::RemoveRemote(_)
-        | Action::SetManageOpen(_) => {}
+        | Action::SetView(_) => {}
         Action::RefreshList => refresh_list(sup, &ui).await,
+        Action::LoadProjects => refresh_projects(sup, &ui).await,
+        Action::EnterProject(id) => {
+            let entered = id.clone();
+            let _ = ui.send(UiUpdate::new(move |s| s.enter_project(entered)));
+            if let Some(id) = id {
+                load_project(sup, &ui, &id).await;
+            }
+        }
         Action::RetryConnection => sup.retry(),
         Action::Draft { session_id, text } => {
             let _ = ui.send(UiUpdate::new(move |s| s.set_draft(&session_id, &text)));

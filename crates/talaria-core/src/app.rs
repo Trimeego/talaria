@@ -206,7 +206,12 @@ pub struct AppState {
     pub scheduled: Vec<SessionRow>,
     /// Sessions only the hidden listing returns: archived (or otherwise hidden) by the user.
     pub archived: Vec<SessionRow>,
-    pub show_archived: bool,
+    /// This profile's projects (overview order), once `projects.tree` answered; and its active one.
+    pub projects: Option<Vec<crate::projects::ProjectSummary>>,
+    pub active_project: Option<String>,
+    /// The project the sidebar is navigated into, and its listing once loaded.
+    pub entered_project: Option<String>,
+    pub project_detail: Option<crate::projects::ProjectDetail>,
     /// The provider/model inventory for the picker, once asked for.
     pub model_options: Option<ModelOptions>,
     /// Slash-command completions for what is being typed, newest request wins.
@@ -244,7 +249,10 @@ impl AppState {
             sessions: Vec::new(),
             scheduled: Vec::new(),
             archived: Vec::new(),
-            show_archived: false,
+            projects: None,
+            active_project: None,
+            entered_project: None,
+            project_detail: None,
             model_options: None,
             slash: None,
             search: None,
@@ -255,6 +263,28 @@ impl AppState {
             inbox_seen: None,
             manage: Default::default(),
             list_generation: 0,
+        }
+    }
+
+    /// A `projects.tree` result arrived.
+    pub fn set_projects(&mut self, tree: &serde_json::Value) {
+        let (list, active) = crate::projects::parse_tree(tree);
+        self.projects = Some(list);
+        self.active_project = active;
+    }
+
+    /// Navigates the sidebar into a project (None: back to all projects). Its listing comes later.
+    pub fn enter_project(&mut self, id: Option<String>) {
+        if self.entered_project != id {
+            self.project_detail = None;
+        }
+        self.entered_project = id;
+    }
+
+    /// A `projects.project_sessions` result for `id` arrived; ignored if the user has moved on.
+    pub fn set_project_detail(&mut self, id: &str, v: &serde_json::Value) {
+        if self.entered_project.as_deref() == Some(id) {
+            self.project_detail = crate::projects::parse_detail(v);
         }
     }
 
@@ -387,12 +417,24 @@ impl AppState {
             )]
             .into(),
             active_profile: None,
-            manage_open: false,
+            view: Default::default(),
         }
     }
 
     /// What a session is doing. Only sessions opened in this window can be known to be waiting for
     /// input or to have failed; the list says only whether one is running.
+    /// What a session is doing, by id: the same answer the session's own sidebar row gives.
+    pub fn activity_by_id(&self, id: &str) -> Activity {
+        match (
+            self.open.get(id),
+            self.sessions.iter().find(|r| r.session_id == id),
+        ) {
+            (Some(v), _) => v.activity(),
+            (None, Some(r)) if r.running => Activity::Working,
+            _ => Activity::Idle,
+        }
+    }
+
     pub fn activity_of(&self, row: &SessionRow) -> Activity {
         match self.open.get(&row.session_id) {
             Some(v) => v.activity(),
