@@ -403,6 +403,7 @@ mod tests {
             session_id: id.into(),
             title: id.into(),
             preview: None,
+            last_reply: None,
             model: None,
             cwd: None,
             running: false,

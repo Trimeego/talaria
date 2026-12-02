@@ -179,6 +179,11 @@ pub enum Action {
     DeleteProject {
         id: String,
     },
+    /// Hide a scheduled job's run card in its project until the job runs again.
+    DismissRun {
+        job: String,
+        session_id: String,
+    },
     /// Attach a folder to a project (a branch lane's worktree beside the repo).
     AddProjectFolder {
         id: String,

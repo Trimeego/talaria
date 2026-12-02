@@ -64,6 +64,9 @@ pub struct ProfileSaved {
     /// When the Inbox (scheduled-task runs) was last looked at, as a session `last_active_at`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_seen: Option<f64>,
+    /// Per scheduled job, the run whose sidebar card was dismissed.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub dismissed_runs: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

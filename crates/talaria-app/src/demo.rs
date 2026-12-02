@@ -233,6 +233,35 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             9.5,
         );
         run("run2", "Morning summary", "Nothing urgent overnight.", 3.0);
+        // Kraft's morning jobs: working in its folders, so their latest results show in the project.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
+        let mut kraft_run = |id: &str, title: &str, reply: &str, at: f64| {
+            let mut r = row(id, title, "", at, false, false);
+            r["source"] = json!("cron");
+            r["cwd"] = json!("/w/kraft");
+            r["last_reply"] = json!(reply);
+            rows.push(serde_json::from_value(r).expect("cron row"));
+        };
+        kraft_run(
+            "cron_a41f09_20261201_070000",
+            "Kraft health check",
+            "Yesterday: all green.",
+            now - 26.0 * 3600.0,
+        );
+        kraft_run(
+            "cron_a41f09_20261202_070000",
+            "Kraft health check",
+            "API p95 412 ms (up from 180 ms). Error rate 0.4%. 1 failed deploy: kraft-web 2.14.1, rolled back. Disk on db-1 at 81%.",
+            now - 2.0 * 3600.0,
+        );
+        kraft_run(
+            "cron_7c22d1_20261202_060000",
+            "Kraft backups",
+            "Nightly snapshot finished in 14 min; restore test passed.",
+            now - 3.0 * 3600.0,
+        );
         s.inbox_seen = Some(5.0);
         s.apply_lists(g, &rows, &[], &old);
         if std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "manage") {

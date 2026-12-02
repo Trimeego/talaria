@@ -938,6 +938,7 @@ impl Root {
             if self.project_menu.as_deref() == Some(p.id.as_str()) {
                 out.push(self.project_editor(p, cx));
             }
+            out.extend(self.job_cards(&p.folders, cx));
             for s in &p.preview {
                 out.push(self.project_session_line(s, 14., cx));
             }
@@ -1083,6 +1084,7 @@ impl Root {
             {
                 out.push(self.lane_form_view(detail.as_ref(), cx));
             }
+            out.extend(self.job_cards(&p.folders, cx));
         }
         out.extend(self.rex_error_line(cx));
         let Some(detail) = detail else {
@@ -1435,6 +1437,89 @@ impl Root {
                     .into_any_element()
             })
             .into_any_element()
+    }
+
+    /// The latest run of each scheduled job working in these folders: its name and when it ran, marked
+    /// for attention until dismissed (`talaria_core::job_cards`). No result text (the user's call):
+    /// clicking opens the run with its result; × hides it until the next run.
+    fn job_cards(&self, folders: &[String], cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let state = &self.model.read(cx).state;
+        let cards: Vec<SessionRow> =
+            talaria_core::job_cards::cards(&state.scheduled, folders, &state.dismissed_runs)
+                .into_iter()
+                .cloned()
+                .collect();
+        cards
+            .into_iter()
+            .map(|r| {
+                let job = talaria_core::job_cards::job_key(&r);
+                let id = r.session_id.clone();
+                let title = if r.title.is_empty() {
+                    "Scheduled task".to_owned()
+                } else {
+                    r.title.clone()
+                };
+                let (open, dismiss) = (self.model.clone(), self.model.clone());
+                let dismiss_id = id.clone();
+                div()
+                    .id(SharedString::from(format!("jc-{id}")))
+                    .cursor_pointer()
+                    .mx_2()
+                    .my_1()
+                    .px_2()
+                    .py(px(6.))
+                    .rounded_md()
+                    .bg(THEME.panel)
+                    .border_l_2()
+                    .border_color(THEME.accent)
+                    .hover(|d| d.bg(THEME.user_bg))
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(icon("clock", 12., THEME.accent))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(THEME.text)
+                                    .child(title),
+                            )
+                            .when_some(r.last_active_at.map(ago), |d, t| {
+                                d.child(
+                                    div().flex_none().text_xs().text_color(THEME.muted).child(t),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("jc-x-{id}")))
+                                    .flex_none()
+                                    .px_1()
+                                    .rounded_sm()
+                                    .text_sm()
+                                    .text_color(THEME.muted)
+                                    .hover(|d| d.text_color(THEME.text).bg(THEME.border))
+                                    .tooltip(tip("Dismiss until the next run"))
+                                    .child("×")
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        dismiss.read(cx).dispatch(Action::DismissRun {
+                                            job: job.clone(),
+                                            session_id: dismiss_id.clone(),
+                                        })
+                                    }),
+                            ),
+                    )
+                    .on_click(move |_, _, cx| open.read(cx).dispatch(Action::Select(id.clone())))
+                    .into_any_element()
+            })
+            .collect()
     }
 
     /// Terminals are this Mac's: they show in projects of a profile on this Mac only.
@@ -1994,4 +2079,18 @@ fn muted_line(text: &str) -> AnyElement {
         .text_color(THEME.muted)
         .child(text.to_owned())
         .into_any_element()
+}
+
+/// How long ago a time (seconds since 1970) was: "just now", "12m ago", "3h ago", "2d ago".
+fn ago(at: f64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
+    let s = (now - at).max(0.0) as u64;
+    match s {
+        0..60 => "just now".into(),
+        60..3600 => format!("{}m ago", s / 60),
+        3600..86400 => format!("{}h ago", s / 3600),
+        _ => format!("{}d ago", s / 86400),
+    }
 }

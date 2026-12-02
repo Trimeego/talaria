@@ -7,6 +7,7 @@ pub mod code_editors;
 pub use talaria_gateway::attach::is_plain_profile_name;
 pub mod editor;
 pub mod highlight;
+pub mod job_cards;
 pub mod machines;
 pub mod manage;
 pub mod markdown;

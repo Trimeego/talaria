@@ -15,6 +15,8 @@ pub struct SessionRow {
     pub session_id: String,
     pub title: String,
     pub preview: Option<String>,
+    /// The agent's last reply (for a scheduled run: its result).
+    pub last_reply: Option<String>,
     pub model: Option<String>,
     pub cwd: Option<String>,
     pub running: bool,
@@ -71,6 +73,7 @@ impl From<&CanonicalSessionListRow> for SessionRow {
             session_id: r.session_id.clone(),
             title: r.title.clone(),
             preview: r.preview.clone(),
+            last_reply: r.last_reply.clone(),
             model: r.model.clone(),
             cwd: r.cwd.clone(),
             running: r.running,
@@ -255,6 +258,8 @@ pub struct AppState {
     pub drafts: HashMap<String, String>,
     /// When the Inbox was last looked at (a session `last_active_at`); runs after it are new.
     pub inbox_seen: Option<f64>,
+    /// Per scheduled job, the run whose card the user dismissed (`job_cards`).
+    pub dismissed_runs: std::collections::BTreeMap<String, String>,
     /// The management screens (scheduled tasks, Inbox, skills, tools, MCP) for this profile.
     pub manage: crate::manage::Manage,
     list_generation: u64,
@@ -306,6 +311,7 @@ impl AppState {
             selected: None,
             drafts: HashMap::new(),
             inbox_seen: None,
+            dismissed_runs: Default::default(),
             manage: Default::default(),
             list_generation: 0,
         }
@@ -397,6 +403,7 @@ impl AppState {
                         session_id: id.clone(),
                         title: v.title.clone().unwrap_or_default(),
                         preview: None,
+                        last_reply: None,
                         model: v.model.clone(),
                         cwd: None,
                         running: v.running,
@@ -461,6 +468,7 @@ impl AppState {
                         .map(|(k, v)| (k.clone(), v.clone()))
                         .collect(),
                     inbox_seen: self.inbox_seen,
+                    dismissed_runs: self.dismissed_runs.clone(),
                 },
             )]
             .into(),

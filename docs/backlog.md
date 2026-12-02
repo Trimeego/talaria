@@ -5,14 +5,10 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Requested
 
-- **Scheduled job results in the project sidebar** (requested 2026-12-02): lightweight per-client
-  dashboards. A scheduled job belongs to a project when its working folder (`workdir` on the job row) is
-  under one of the project's folders. Its latest run shows in that project's sidebar area, marked for
-  attention, until dismissed. A newer run of the same job replaces the shown one; a dismissed run never
-  comes back (only a later run shows again). Example: a morning health check for Kraft. Runs are the
-  session list's `source:"cron"` rows (as the Inbox uses); the dismissed run per job is kept by Talaria.
-  Talaria cannot set a job's working folder (`cron.manage add` has no field for it); the agent's cron tool
-  and Hermes's CLI can. Check how a run session's cwd and the job relate.
+- **Bug: a transcript paragraph drawn one letter per line** (seen 2026-12-02 in `TALARIA_DEMO=project`
+  screenshots, dark palette, about half the launches): a paragraph above the first tool card is laid out at
+  a few pixels wide and overlaps the cards until something redraws. Not reported in the real app yet. Find
+  which element measures it narrow (not `Root::col_w`, which ignores widths under 200 px).
 - **Providers screen** (requested 2026-12-02), like Hermes Desktop's Settings, Providers, as a management
   screen beside Tools and MCP servers (Settings menu and ⌘K), per profile:
   - *Accounts:* connected sign-ins with their state (Connected), Disconnect; sign-in itself happens in a
@@ -50,6 +46,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Scheduled job cards in the project sidebar: a job whose working folder is in the project shows its latest run (name and when it ran; no result text), marked for attention until dismissed; a newer run replaces it (requested 2026-12-02).
 - Light and dark themes: Settings → Match macOS appearance / Always light / Always dark (requested 2026-12-02).
 - New branch lane: a worktree beside the repo, attached to the project, with a session or Claude Code; lane headers start sessions and Claude Code there and remove a worktree (requested 2026-12-02).
 - Model icons: makers' logos by default, or a chosen icon per model family or model, beside its sessions in the sidebar (requested 2026-12-02).

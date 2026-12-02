@@ -246,6 +246,7 @@ impl Hub {
             let _ = Ui::new(self.ui.clone(), profile).send(UiUpdate::new(move |s| {
                 s.drafts = ps.drafts.into_iter().collect();
                 s.inbox_seen = ps.inbox_seen;
+                s.dismissed_runs = ps.dismissed_runs;
             }));
         }
         self.forward(profile, sup.clone(), msgs);
@@ -1778,6 +1779,12 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         }
         Action::SetReasoning { session_id, effort } => {
             edit_only(sup, &ui, &session_id, Mutation::Reasoning(effort)).await
+        }
+        Action::DismissRun { job, session_id } => {
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.dismissed_runs.insert(job, session_id);
+            }));
+            persist(&ui);
         }
         Action::ShowPanel(panel) => {
             let _ = ui.send(UiUpdate::new(move |s| s.show_panel(panel)));
