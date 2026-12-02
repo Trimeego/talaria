@@ -503,6 +503,11 @@ impl SessionView {
                 );
             }
             // A gateway notice (credits, a slow start, a model switch): shown in the conversation.
+            "plugin.card" => {
+                if let Some(card) = talaria_gateway::plugin::card_from_event(p) {
+                    self.transcript.push_card(card);
+                }
+            }
             "notification.show" => {
                 if let Some(t) = str_field(p, "text").filter(|t| !t.trim().is_empty()) {
                     let body = match str_field(p, "detail").filter(|d| !d.trim().is_empty()) {

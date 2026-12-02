@@ -72,6 +72,13 @@ pub enum Row {
         key: RowKey,
         text: String,
     },
+    /// A card a plugin posted into the conversation (no model turn). Its text is the plugin's own.
+    Card {
+        key: RowKey,
+        plugin_id: String,
+        card_id: String,
+        text: String,
+    },
     Error {
         key: RowKey,
         message: String,
@@ -86,6 +93,7 @@ impl Row {
             | Row::Assistant { key, .. }
             | Row::Tool { key, .. }
             | Row::Notice { key, .. }
+            | Row::Card { key, .. }
             | Row::Error { key, .. } => *key,
         }
     }
@@ -127,6 +135,25 @@ pub struct ToolResult {
 }
 
 const OUTPUT_CAP: usize = 20_000;
+
+/// The line a display-only marker row shows, for the kinds Hermes's clients know; None leaves the row
+/// to be shown as what it is.
+fn marker_text(kind: &str, meta: &serde_json::Value) -> Option<String> {
+    let display = meta
+        .get("display_text")
+        .and_then(serde_json::Value::as_str)
+        .filter(|t| !t.trim().is_empty())
+        .map(str::to_owned);
+    Some(match kind {
+        "model_switch" => "Model changed.".to_owned(),
+        "personality_switch" => "Personality changed.".to_owned(),
+        "auto_continue" => "Resumed an interrupted turn.".to_owned(),
+        "async_delegation_complete" | "process_complete" => {
+            display.unwrap_or_else(|| "Background work finished.".to_owned())
+        }
+        _ => return None,
+    })
+}
 
 /// Keeps a row from growing without bound; says how much was left out.
 pub fn cap_output(s: &str) -> String {
@@ -193,6 +220,28 @@ impl Transcript {
                 .clone()
                 .or_else(|| m.content.as_str().map(str::to_owned))
                 .unwrap_or_default();
+            // Display-only rows (as Hermes's own clients read them): a compaction handoff is not
+            // shown, markers become a line, a plugin card its card. None of them is the user talking.
+            if m.role != "tool" {
+                match m.display_kind.as_deref() {
+                    Some("hidden") => continue,
+                    Some("plugin_card") => {
+                        match talaria_gateway::plugin::card_from_row(&m.display_metadata, &text) {
+                            Some(c) => t.push_card(c),
+                            None if !text.trim().is_empty() => t.push_notice(&text),
+                            None => {}
+                        }
+                        continue;
+                    }
+                    Some(kind) => {
+                        if let Some(line) = marker_text(kind, &m.display_metadata) {
+                            t.push_notice(&line);
+                            continue;
+                        }
+                    }
+                    None => {}
+                }
+            }
             match m.role.as_str() {
                 "user" => {
                     let key = t.key();
@@ -282,6 +331,24 @@ impl Transcript {
     pub fn remove_user(&mut self, input_id: &str) {
         self.rows
             .retain(|r| !matches!(r, Row::User { input_id: Some(id), .. } if id == input_id));
+    }
+
+    /// Adds a plugin's card, once: a replayed or repeated card with the same ids is not shown twice.
+    pub fn push_card(&mut self, card: talaria_gateway::plugin::Card) {
+        let seen = self.rows.iter().any(|r| {
+            matches!(r, Row::Card { plugin_id, card_id, .. }
+                if *plugin_id == card.plugin_id && *card_id == card.card_id)
+        });
+        if seen {
+            return;
+        }
+        let key = self.key();
+        self.rows.push(Row::Card {
+            key,
+            plugin_id: card.plugin_id,
+            card_id: card.card_id,
+            text: card.text,
+        });
     }
 
     pub fn push_notice(&mut self, text: &str) {
@@ -870,6 +937,53 @@ mod tests {
         t.tool_start("tc", "shell", None);
         t.tool_start("tc", "shell", None);
         assert_eq!(t.rows.len(), 1);
+    }
+
+    #[test]
+    fn display_only_rows_are_not_shown_as_the_user_talking() {
+        let msgs: Vec<TranscriptMessage> = serde_json::from_value(serde_json::json!([
+            { "role": "user", "text": "[compaction handoff]", "display_kind": "hidden" },
+            { "role": "user", "text": "[model switched to x]", "display_kind": "model_switch" },
+            { "role": "user", "text": "[plugin weather]", "display_kind": "plugin_card",
+              "display_metadata": { "display_text": "Rain at 4pm",
+                                    "plugin_card": { "plugin_id": "weather", "card_id": "c1" } } },
+            { "role": "user", "text": "[done]", "display_kind": "process_complete",
+              "display_metadata": { "display_text": "Build finished" } },
+            { "role": "user", "text": "odd", "display_kind": "something_new" },
+            { "role": "user", "text": "hello" }
+        ]))
+        .unwrap();
+        let mut t = Transcript::from_messages(&msgs);
+        let shown: Vec<String> = t
+            .rows
+            .iter()
+            .map(|r| match r {
+                Row::User { text, .. } => format!("user:{text}"),
+                Row::Notice { text, .. } => format!("notice:{text}"),
+                Row::Card {
+                    plugin_id, text, ..
+                } => format!("card:{plugin_id}:{text}"),
+                _ => "other".into(),
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "notice:Model changed.",
+                "card:weather:Rain at 4pm",
+                "notice:Build finished",
+                "user:odd",
+                "user:hello"
+            ]
+        );
+        // The live event for the same card adds nothing.
+        t.push_card(talaria_gateway::plugin::Card {
+            plugin_id: "weather".into(),
+            card_id: "c1".into(),
+            text: "Rain at 4pm".into(),
+            directive: None,
+        });
+        assert_eq!(t.rows.len(), shown.len());
     }
 
     #[test]

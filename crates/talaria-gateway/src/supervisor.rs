@@ -105,6 +105,8 @@ enum Cmd {
 pub struct Supervisor {
     cmd: mpsc::UnboundedSender<Cmd>,
     rpc: watch::Receiver<Option<Rpc>>,
+    /// The capabilities the connected gateway's `runtime.describe` lists (empty while disconnected).
+    caps: watch::Receiver<Vec<String>>,
 }
 
 impl Supervisor {
@@ -115,8 +117,14 @@ impl Supervisor {
         let (cmd, cmd_rx) = mpsc::unbounded_channel();
         let (msg_tx, msg_rx) = mpsc::unbounded_channel();
         let (rpc_tx, rpc) = watch::channel(None);
-        tokio::spawn(run(connector, config, cmd_rx, msg_tx, rpc_tx));
-        (Supervisor { cmd, rpc }, msg_rx)
+        let (caps_tx, caps) = watch::channel(Vec::new());
+        tokio::spawn(run(connector, config, cmd_rx, msg_tx, rpc_tx, caps_tx));
+        (Supervisor { cmd, rpc, caps }, msg_rx)
+    }
+
+    /// Whether the connected gateway advertises `cap` in `runtime.describe`.
+    pub fn has_capability(&self, cap: &str) -> bool {
+        self.caps.borrow().iter().any(|c| c == cap)
     }
 
     /// Resumes a session with its messages, tracks it for replay, and returns its snapshot.
@@ -201,6 +209,7 @@ async fn run<C: Connector>(
     mut cmd_rx: mpsc::UnboundedReceiver<Cmd>,
     msg_tx: mpsc::UnboundedSender<Msg>,
     rpc_tx: watch::Sender<Option<Rpc>>,
+    caps_tx: watch::Sender<Vec<String>>,
 ) {
     let mut st = State {
         tracked: Vec::new(),
@@ -220,12 +229,14 @@ async fn run<C: Connector>(
             Ok(conn) => {
                 attempt = 0;
                 mode = AttachMode::Recover;
+                caps_tx.send_replace(conn.runtime.capabilities.clone());
                 rpc_tx.send_replace(Some(conn.rpc.clone()));
                 let _ = msg_tx.send(Msg::State(ConnState::Connected {
                     runtime: Box::new(conn.runtime.clone()),
                 }));
                 let ended = serve(conn, &mut st, &mut cmd_rx, &msg_tx).await;
                 rpc_tx.send_replace(None);
+                caps_tx.send_replace(Vec::new());
                 if matches!(ended, Served::Shutdown) {
                     return;
                 }

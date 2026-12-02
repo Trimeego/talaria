@@ -1519,6 +1519,30 @@ impl Root {
                 .text_color(THEME.muted)
                 .child(text.clone())
                 .into_any_element(),
+            // A plugin's own words, set apart from Hermes's replies and labelled with the plugin.
+            Row::Card {
+                key,
+                plugin_id,
+                text,
+                ..
+            } => div()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .border_1()
+                .border_color(THEME.border)
+                .bg(THEME.panel)
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(THEME.muted)
+                        .child(format!("From the {plugin_id} plugin")),
+                )
+                .child(Self::blocks(&markdown::parse(text), &format!("c{}", key.0)))
+                .into_any_element(),
             Row::Error { message, .. } => div()
                 .px_3()
                 .py_2()

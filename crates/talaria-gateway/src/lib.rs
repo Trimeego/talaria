@@ -6,6 +6,7 @@ pub mod connector;
 pub mod cursor;
 pub mod error;
 pub mod mutate;
+pub mod plugin;
 pub mod prompt;
 pub mod rpc;
 pub mod slash;

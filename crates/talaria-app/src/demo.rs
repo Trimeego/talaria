@@ -243,6 +243,11 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
         ),
         ev(
             "ask",
+            "plugin.card",
+            json!({ "plugin_id": "ci-watch", "card_id": "run-4812", "text": "**CI** on `main`: 1 job failed (`test-macos`). The other 11 passed." }),
+        ),
+        ev(
+            "ask",
             "approval.request",
             json!({ "prompt_id": "p1", "command": "cargo test -p uploader -- --nocapture", "choices": ["Allow once", "Always for this session", "Deny"] }),
         ),
