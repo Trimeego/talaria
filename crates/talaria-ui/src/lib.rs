@@ -63,6 +63,12 @@ pub enum Action {
         session_id: String,
         model: String,
         provider: String,
+        /// The token of a warning the user confirmed (`ModelConfirm`); None for a first pick.
+        confirm: Option<String>,
+    },
+    /// Drop a model pick Hermes asked to confirm.
+    CancelModelConfirm {
+        session_id: String,
     },
     /// Pin this session's reasoning effort; `None` returns it to the profile's.
     SetReasoning {

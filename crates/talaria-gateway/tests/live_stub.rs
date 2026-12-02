@@ -325,6 +325,7 @@ async fn model_options_and_reasoning_and_model_picks_work_on_a_real_gateway() {
             model: opts.model.clone(),
             provider: Some(opts.provider.clone()).filter(|p| !p.is_empty()),
             reasoning: None,
+            confirm: None,
         },
     );
     let out = mutate(

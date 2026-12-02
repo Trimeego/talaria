@@ -114,6 +114,19 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             demo_manage(s);
         }
         s.show_archived = std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "archived");
+        // `TALARIA_DEMO=confirm`: a model pick Hermes wants confirmed, worded as its guard words it.
+        if std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "confirm") {
+            s.session_mut("ask").model_confirm = Some(talaria_core::session::ModelConfirm {
+                title: "Large Context Switch Warning".into(),
+                message:
+                    "This session holds ~150,000 tokens of context. Switching models re-reads all \
+                          of it on the new model's prices at the next message."
+                        .into(),
+                token: "demo".into(),
+                model: "claude-opus-5-5".into(),
+                provider: "anthropic".into(),
+            });
+        }
         // `TALARIA_DEMO=slash`: "/mo" typed in the open session, with the gateway's real-shaped answer.
         if std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "slash") {
             let cand = |t: &str, m: &str| talaria_gateway::slash::Candidate {

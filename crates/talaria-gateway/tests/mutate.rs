@@ -135,6 +135,7 @@ async fn model_and_reasoning_picks_carry_the_generation_and_the_right_payload() 
         model: "claude-opus-5-5".into(),
         provider: Some("anthropic".into()),
         reasoning: Some("high".into()),
+        confirm: None,
     };
     let intent = MutationIntent::new("s1", model);
     let (out, ()) = tokio::join!(mutate(&sup, &intent, 4, Some(7)), async {
@@ -151,6 +152,34 @@ async fn model_and_reasoning_picks_carry_the_generation_and_the_right_payload() 
         );
     });
     assert!(matches!(out, MutateOutcome::Applied(..)), "{out:?}");
+
+    // A guarded target: nothing written, a token to confirm with.
+    let intent = MutationIntent::new(
+        "s1",
+        Mutation::Model {
+            model: "big/model".into(),
+            provider: None,
+            reasoning: None,
+            confirm: None,
+        },
+    );
+    let (out, ()) = tokio::join!(mutate(&sup, &intent, 5, Some(7)), async {
+        let (id, _) = gw.expect_call("session.mutate").await;
+        gw.reply(
+            &id,
+            json!({ "status": "confirmation_required", "confirm_required": true, "confirm": "tok",
+                    "confirm_message": "Costs more", "warnings": [] }),
+        );
+    });
+    match out {
+        MutateOutcome::ConfirmRequired(c) => {
+            assert_eq!(
+                (c.token.as_str(), c.message.as_str()),
+                ("tok", "Costs more")
+            )
+        }
+        other => panic!("{other:?}"),
+    }
 
     // `None` returns the session to the profile's level, and is sent as null, not left out.
     let intent = MutationIntent::new("s1", Mutation::Reasoning(None));

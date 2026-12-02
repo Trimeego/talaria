@@ -501,8 +501,35 @@ async fn edit(sup: &Supervisor, ui: &Ui, id: &str, m: Mutation) -> Option<serde_
             return None;
         }
     };
+    let picked = match &m {
+        Mutation::Model {
+            model, provider, ..
+        } => Some((model.clone(), provider.clone().unwrap_or_default())),
+        _ => None,
+    };
     let intent = MutationIntent::new(id, m);
     match mutate(sup, &intent, revision, generation).await {
+        MutateOutcome::ConfirmRequired(c) => {
+            // Only model picks are guarded; anything else asking is shown as a refusal.
+            let id = id.to_owned();
+            let _ = ui.send(UiUpdate::new(move |s| {
+                let v = s.session_mut(&id);
+                match picked {
+                    Some((model, provider)) => {
+                        v.model_confirm = Some(talaria_core::session::ModelConfirm {
+                            title: c.title,
+                            message: c.message,
+                            token: c.token,
+                            model,
+                            provider,
+                        })
+                    }
+                    None => v
+                        .transcript
+                        .push_notice(&format!("Not changed: {}", c.message)),
+                }
+            }));
+        }
         MutateOutcome::Applied(_, raw) => {
             // The receipt carries no model or reasoning; the fresh snapshot does.
             open(sup, ui, id).await;
@@ -1019,13 +1046,26 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             session_id,
             model,
             provider,
+            confirm,
         } => {
+            let sid = session_id.clone();
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.session_mut(&sid).model_confirm = None
+            }));
             let m = Mutation::Model {
                 model,
                 provider: Some(provider).filter(|p| !p.is_empty()),
                 reasoning: None,
+                confirm,
             };
             edit_only(sup, &ui, &session_id, m).await
+        }
+        Action::CancelModelConfirm { session_id } => {
+            let _ = ui.send(UiUpdate::new(move |s| {
+                let v = s.session_mut(&session_id);
+                v.model_confirm = None;
+                v.transcript.push_notice("Model not switched.");
+            }));
         }
         Action::SetReasoning { session_id, effort } => {
             edit_only(sup, &ui, &session_id, Mutation::Reasoning(effort)).await

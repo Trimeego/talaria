@@ -1531,7 +1531,76 @@ impl Root {
         }
     }
 
+    /// Hermes's warning about a model pick (cost, data policy, a large context to re-read). Nothing
+    /// is switched until the user says so; neither button is the default.
+    fn model_confirm_card(
+        &self,
+        session_id: &str,
+        c: talaria_core::session::ModelConfirm,
+    ) -> gpui::AnyElement {
+        let (yes_model, no_model) = (self.model.clone(), self.model.clone());
+        let (sid, sid2) = (session_id.to_owned(), session_id.to_owned());
+        let button = |id: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .cursor_pointer()
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .bg(THEME.user_bg)
+                .hover(|d| d.bg(THEME.border))
+                .child(label)
+        };
+        let target = c.model.clone();
+        div()
+            .px_3()
+            .py_3()
+            .rounded_lg()
+            .border_1()
+            .border_color(THEME.accent)
+            .bg(THEME.panel)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(THEME.accent)
+                    .child(format!("{}: switch to {target}?", c.title)),
+            )
+            .child(div().text_sm().child(c.message.clone()))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(button("model-confirm-yes", "Switch anyway").on_click(
+                        move |_, _, cx| {
+                            yes_model.read(cx).dispatch(Action::SetModel {
+                                session_id: sid.clone(),
+                                model: c.model.clone(),
+                                provider: c.provider.clone(),
+                                confirm: Some(c.token.clone()),
+                            })
+                        },
+                    ))
+                    .child(
+                        button("model-confirm-no", "Keep the current model").on_click(
+                            move |_, _, cx| {
+                                no_model.read(cx).dispatch(Action::CancelModelConfirm {
+                                    session_id: sid2.clone(),
+                                })
+                            },
+                        ),
+                    ),
+            )
+            .into_any_element()
+    }
+
     fn prompts(&self, view: &SessionView) -> Vec<gpui::AnyElement> {
+        let confirm = view
+            .model_confirm
+            .clone()
+            .map(|c| self.model_confirm_card(&view.session_id, c));
         view.prompts
             .iter()
             .map(|p| {
@@ -1618,6 +1687,7 @@ impl Root {
                     )
                     .into_any_element()
             })
+            .chain(confirm)
             .collect()
     }
 
@@ -1775,6 +1845,7 @@ impl Root {
                                         session_id: sid.clone(),
                                         model: name.clone(),
                                         provider: slug.clone(),
+                                        confirm: None,
                                     });
                                     this.picker_for = None;
                                     cx.notify();

@@ -87,6 +87,18 @@ pub struct SessionView {
     pub last_error: Option<String>,
     /// A snapshot arrived: this connection resumed the session, so it accepts input.
     pub resumed: bool,
+    /// A model pick Hermes wants confirmed before it applies (cost, data policy, large context).
+    pub model_confirm: Option<ModelConfirm>,
+}
+
+/// A model pick waiting on the user's yes or no.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelConfirm {
+    pub title: String,
+    pub message: String,
+    pub token: String,
+    pub model: String,
+    pub provider: String,
 }
 
 /// How a tool call is shown: its text form, else its arguments as JSON, else the preview.
@@ -149,6 +161,7 @@ impl SessionView {
     pub fn new(session_id: &str) -> Self {
         Self {
             resumed: false,
+            model_confirm: None,
             session_id: session_id.to_owned(),
             title: None,
             model: None,
