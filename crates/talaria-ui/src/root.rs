@@ -2,7 +2,7 @@
 
 use gpui::{
     div, prelude::*, px, App, Bounds, Context, Entity, FontWeight, IntoElement, ParentElement,
-    SharedString, Styled, Subscription, Window, WindowBounds, WindowOptions,
+    ScrollHandle, SharedString, Styled, Subscription, Window, WindowBounds, WindowOptions,
 };
 use talaria_core::{
     app::SessionRow,
@@ -21,6 +21,14 @@ use crate::{
 pub struct Root {
     model: Entity<Model>,
     composer: Entity<Composer>,
+    scroll: ScrollHandle,
+    /// Follow new output only while the reader is at the bottom.
+    stick: bool,
+    last_selected: Option<String>,
+    /// The session whose draft the composer currently shows.
+    draft_for: Option<String>,
+    /// Session whose delete awaits a second click.
+    confirm_delete: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -45,7 +53,26 @@ pub fn open_main_window(cx: &mut App, model: Entity<Model>) {
 impl Root {
     pub fn new(model: Entity<Model>, cx: &mut Context<Self>) -> Self {
         let composer = cx.new(Composer::new);
-        let mut subs = vec![cx.observe(&model, |_, _, cx| cx.notify())];
+        let mut subs = vec![cx.observe(&model, |this, model, cx| {
+            // Switching sessions: keep what was typed for the old one, show the new one's draft.
+            let selected = model.read(cx).state.selected.clone();
+            if selected != this.draft_for {
+                let typed = this.composer.read(cx).text.clone();
+                if let Some(old) = this.draft_for.take() {
+                    model.read(cx).dispatch(Action::Draft {
+                        session_id: old,
+                        text: typed,
+                    });
+                }
+                let next = selected
+                    .as_ref()
+                    .and_then(|id| model.read(cx).state.drafts.get(id).cloned())
+                    .unwrap_or_default();
+                this.composer.update(cx, |c, cx| c.set_text(&next, cx));
+                this.draft_for = selected;
+            }
+            cx.notify();
+        })];
         subs.push(
             cx.subscribe(&composer, |this, composer, ev: &ComposerEvent, cx| {
                 let selected = this.model.read(cx).state.selected.clone();
@@ -59,12 +86,17 @@ impl Root {
                             .open
                             .get(&session_id)
                             .is_some_and(|v| v.running);
+                        let draft_session = session_id.clone();
                         this.model.read(cx).dispatch(Action::Submit {
                             session_id,
                             text: text.clone(),
                             queued,
                         });
                         composer.update(cx, |c, cx| c.clear(cx));
+                        this.model.read(cx).dispatch(Action::Draft {
+                            session_id: draft_session,
+                            text: String::new(),
+                        });
                     }
                     ComposerEvent::Interrupt => {
                         let running = this
@@ -88,8 +120,83 @@ impl Root {
         Self {
             model,
             composer,
+            scroll: ScrollHandle::new(),
+            stick: true,
+            last_selected: None,
+            draft_for: None,
+            confirm_delete: None,
             _subs: subs,
         }
+    }
+
+    /// Pin, archive and delete for one sidebar row, shown on hover. Delete asks twice.
+    fn row_actions(&self, r: &SessionRow, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let btn = |id: String, label: &str, color: gpui::Rgba| {
+            div()
+                .id(SharedString::from(id))
+                .cursor_pointer()
+                .px_1()
+                .text_xs()
+                .text_color(color)
+                .child(label.to_owned())
+        };
+        let id = r.session_id.clone();
+        let confirming = self.confirm_delete.as_deref() == Some(id.as_str());
+        let (m1, i1, pinned) = (self.model.clone(), id.clone(), r.pinned);
+        let (m2, i2) = (self.model.clone(), id.clone());
+        let i3 = id.clone();
+        div()
+            .id(SharedString::from(format!("acts-{id}")))
+            .flex()
+            .gap_2()
+            .when(!confirming, |d| {
+                d.invisible().group_hover("session-row", |s| s.visible())
+            })
+            .child(
+                btn(
+                    format!("pin-{id}"),
+                    if pinned { "Unpin" } else { "Pin" },
+                    THEME.muted,
+                )
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    m1.read(cx).dispatch(Action::Pin {
+                        session_id: i1.clone(),
+                        pinned: !pinned,
+                    })
+                }),
+            )
+            .child(
+                btn(format!("arch-{id}"), "Archive", THEME.muted).on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    m2.read(cx).dispatch(Action::Archive {
+                        session_id: i2.clone(),
+                    })
+                }),
+            )
+            .child(
+                btn(
+                    format!("del-{id}"),
+                    if confirming {
+                        "Delete for good?"
+                    } else {
+                        "Delete"
+                    },
+                    THEME.error,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    if this.confirm_delete.as_deref() == Some(i3.as_str()) {
+                        this.confirm_delete = None;
+                        this.model.read(cx).dispatch(Action::Delete {
+                            session_id: i3.clone(),
+                        });
+                    } else {
+                        this.confirm_delete = Some(i3.clone());
+                    }
+                    cx.notify();
+                })),
+            )
     }
 
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -101,7 +208,14 @@ impl Root {
             Some(ConnState::Reconnecting { .. }) => ("Reconnecting…".to_owned(), THEME.accent),
             Some(ConnState::Failed { .. }) => ("Not connected".to_owned(), THEME.error),
         };
-        let rows: Vec<SessionRow> = state.sessions.clone();
+        let sessions: Vec<SessionRow> = state.sessions.clone();
+        let rows: Vec<(SessionRow, gpui::Stateful<gpui::Div>)> = sessions
+            .into_iter()
+            .map(|r| {
+                let a = self.row_actions(&r, cx);
+                (r, a)
+            })
+            .collect();
         let model = self.model.clone();
         div()
             .w(px(280.))
@@ -144,7 +258,7 @@ impl Root {
                     .id("session-list")
                     .flex_1()
                     .overflow_y_scroll()
-                    .children(rows.into_iter().map(|r| {
+                    .children(rows.into_iter().map(|(r, actions)| {
                         let is_sel = selected.as_deref() == Some(r.session_id.as_str());
                         let id = r.session_id.clone();
                         let model = model.clone();
@@ -155,6 +269,7 @@ impl Root {
                         };
                         div()
                             .id(SharedString::from(format!("s-{}", r.session_id)))
+                            .group("session-row")
                             .cursor_pointer()
                             .px_3()
                             .py_2()
@@ -180,6 +295,7 @@ impl Root {
                             .when_some(r.preview.clone(), |d, p| {
                                 d.child(div().text_xs().text_color(THEME.muted).truncate().child(p))
                             })
+                            .child(actions)
                             .on_click(move |_, _, cx| {
                                 model.read(cx).dispatch(Action::Select(id.clone()))
                             })
@@ -484,6 +600,46 @@ impl Root {
             .collect()
     }
 
+    /// ⌘1, ⌘2, … pick the choice of the first open prompt; no choice is ever the default.
+    fn on_shortcut(&mut self, ev: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
+        let m = &ev.keystroke.modifiers;
+        if !m.platform || m.shift || m.alt {
+            return;
+        }
+        let Some(n) = ev
+            .keystroke
+            .key
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=9).contains(n))
+        else {
+            return;
+        };
+        let model = self.model.read(cx);
+        let Some(view) = model.state.selected_view() else {
+            return;
+        };
+        let Some(p) = view
+            .prompts
+            .iter()
+            .find(|p| !view.answering.contains(&p.prompt.prompt_id))
+        else {
+            return;
+        };
+        let Some(choice) = p.choices.get(n - 1) else {
+            return;
+        };
+        let (prompt, choice) = (p.prompt.clone(), choice.clone());
+        let action = match p.kind {
+            PromptKind::Approval => Action::Approve { prompt, choice },
+            PromptKind::Clarify => Action::Clarify {
+                prompt,
+                answer: choice,
+            },
+        };
+        model.dispatch(action);
+    }
+
     fn main_pane(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let model = self.model.clone();
         let state = &model.read(cx).state;
@@ -601,6 +757,7 @@ impl Root {
                     .id("transcript")
                     .flex_1()
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .px_4()
                     .py_3()
                     .flex()
@@ -661,8 +818,23 @@ fn spans_text(spans: &[markdown::Span]) -> gpui::StyledText {
 
 impl gpui::Render for Root {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Follow the stream only if the reader had not scrolled up; a newly opened session starts at the end.
+        let selected = self.model.read(cx).state.selected.clone();
+        if selected != self.last_selected {
+            self.last_selected = selected;
+            self.stick = true;
+        } else {
+            let max = self.scroll.max_offset().height;
+            self.stick = max <= px(0.) || (self.scroll.offset().y + max) > px(-48.);
+        }
+        if self.stick {
+            self.scroll.scroll_to_bottom();
+        }
         div()
             .size_full()
+            .on_key_down(
+                cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| this.on_shortcut(ev, cx)),
+            )
             .flex()
             .bg(THEME.bg)
             .text_color(THEME.text)

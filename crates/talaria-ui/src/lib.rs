@@ -45,6 +45,11 @@ pub enum Action {
         answer: String,
     },
     RetryConnection,
+    /// The composer text for a session changed hands (switched away, or sent). Empty clears it.
+    Draft {
+        session_id: String,
+        text: String,
+    },
     Rename {
         session_id: String,
         title: String,

@@ -46,6 +46,8 @@ pub struct AppState {
     pub sessions: Vec<SessionRow>,
     pub open: HashMap<String, SessionView>,
     pub selected: Option<String>,
+    /// Composer drafts by session, kept while the user looks at another one.
+    pub drafts: HashMap<String, String>,
     list_generation: u64,
 }
 
@@ -104,6 +106,36 @@ impl AppState {
         });
         self.sessions = next;
         true
+    }
+
+    /// Messages still to be (re)sent in any session. Persisted so a force-quit cannot lose or duplicate one.
+    pub fn unsent_intents(&self) -> Vec<talaria_gateway::prompt::PromptIntent> {
+        let mut v: Vec<_> = self
+            .open
+            .values()
+            .flat_map(|s| s.unsettled_intents())
+            .collect();
+        v.sort_by(|a, b| a.input_id.cmp(&b.input_id));
+        v
+    }
+
+    pub fn set_draft(&mut self, session_id: &str, text: &str) {
+        if text.is_empty() {
+            self.drafts.remove(session_id);
+        } else {
+            self.drafts.insert(session_id.to_owned(), text.to_owned());
+        }
+    }
+
+    pub fn persisted(&self) -> crate::store::Persisted {
+        crate::store::Persisted {
+            unsent: self.unsent_intents().iter().map(Into::into).collect(),
+            drafts: self
+                .drafts
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+        }
     }
 
     pub fn session_mut(&mut self, session_id: &str) -> &mut SessionView {
@@ -173,6 +205,19 @@ mod tests {
             "message_count": 2, "running": false, "last_active_at": active, "pinned": pinned
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn unsent_messages_across_sessions_are_collected_and_drafts_drop_when_empty() {
+        let mut a = AppState::new();
+        let i1 = a.session_mut("a").submit("one", false);
+        let i2 = a.session_mut("b").submit("two", false);
+        let ids: Vec<String> = a.unsent_intents().into_iter().map(|i| i.input_id).collect();
+        assert!(ids.contains(&i1.input_id) && ids.contains(&i2.input_id));
+        a.set_draft("a", "typing");
+        assert_eq!(a.persisted().drafts["a"], "typing");
+        a.set_draft("a", "");
+        assert!(a.persisted().drafts.is_empty());
     }
 
     #[test]

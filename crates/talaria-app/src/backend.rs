@@ -3,7 +3,11 @@
 
 use std::{sync::Arc, time::Duration};
 
-use talaria_core::{app::AppState, session::Settled};
+use talaria_core::{
+    app::AppState,
+    session::Settled,
+    store::{Persisted, Store},
+};
 use talaria_gateway::{
     attach::LocalAttacher,
     connector::WsConnector,
@@ -34,6 +38,24 @@ impl UiUpdate {
     }
 }
 
+static PERSIST: std::sync::OnceLock<UnboundedSender<Persisted>> = std::sync::OnceLock::new();
+
+fn state_dir() -> std::path::PathBuf {
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
+    home.join("Library/Application Support/Talaria")
+}
+
+/// Asks the writer to save the current unsent messages and drafts.
+fn persist(ui: &UnboundedSender<UiUpdate>) {
+    let _ = ui.send(UiUpdate::new(|s| {
+        if let Some(tx) = PERSIST.get() {
+            let _ = tx.send(s.persisted());
+        }
+    }));
+}
+
 const SUBMIT_PATIENCE: Duration = Duration::from_secs(120);
 
 pub async fn run(mut actions: UnboundedReceiver<Action>, ui: UnboundedSender<UiUpdate>) {
@@ -43,10 +65,43 @@ pub async fn run(mut actions: UnboundedReceiver<Action>, ui: UnboundedSender<UiU
     let (sup, mut msgs) = Supervisor::spawn(connector, SupervisorConfig::default());
     let sup = Arc::new(sup);
 
+    // Durable state: unsent messages (resent with their original input_id) and drafts.
+    let store = Store::new(&state_dir());
+    let saved = store.load();
+    let (persist_tx, mut persist_rx) = tokio::sync::mpsc::unbounded_channel::<Persisted>();
+    tokio::spawn(async move {
+        let mut last: Option<Persisted> = None;
+        while let Some(mut next) = persist_rx.recv().await {
+            while let Ok(newer) = persist_rx.try_recv() {
+                next = newer; // only the latest matters
+            }
+            if last.as_ref() != Some(&next) {
+                match store.save(&next) {
+                    Ok(()) => last = Some(next),
+                    Err(e) => tracing::warn!("could not save state: {e}"),
+                }
+            }
+        }
+    });
+    PERSIST.get_or_init(|| persist_tx);
+    let restored: Vec<talaria_gateway::prompt::PromptIntent> =
+        saved.unsent.iter().cloned().map(Into::into).collect();
+    {
+        let (drafts, intents) = (saved.drafts.clone(), restored.clone());
+        let _ = ui.send(UiUpdate::new(move |s| {
+            s.drafts = drafts.into_iter().collect();
+            for i in &intents {
+                s.session_mut(&i.session_id).restore_intent(i);
+            }
+        }));
+    }
+    let restored = Arc::new(tokio::sync::Mutex::new(restored));
+
     // Gateway messages -> state. A server request is answered here, never shown.
     {
         let ui = ui.clone();
         let sup = sup.clone();
+        let restored = restored.clone();
         tokio::spawn(async move {
             while let Some(msg) = msgs.recv().await {
                 let connected = matches!(&msg, Msg::State(ConnState::Connected { .. }));
@@ -64,6 +119,16 @@ pub async fn run(mut actions: UnboundedReceiver<Action>, ui: UnboundedSender<UiU
                 }
                 if connected {
                     refresh_list(&sup, &ui).await;
+                    // Resend what a previous run left unconfirmed, once; the gateway dedupes by input_id.
+                    let pending = std::mem::take(&mut *restored.lock().await);
+                    for intent in pending {
+                        let (sup, ui) = (sup.clone(), ui.clone());
+                        tokio::spawn(async move {
+                            // The gateway only accepts input for a session this connection has resumed.
+                            open(&sup, &ui, &intent.session_id).await;
+                            send_intent(&sup, &ui, intent).await
+                        });
+                    }
                 }
             }
         });
@@ -182,6 +247,10 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: UnboundedSender<UiUpda
     match action {
         Action::RefreshList => refresh_list(sup, &ui).await,
         Action::RetryConnection => sup.retry(),
+        Action::Draft { session_id, text } => {
+            let _ = ui.send(UiUpdate::new(move |s| s.set_draft(&session_id, &text)));
+            persist(&ui);
+        }
         Action::Select(id) => {
             let sel = id.clone();
             let _ = ui.send(UiUpdate::new(move |s| s.select(&sel)));
@@ -220,6 +289,7 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: UnboundedSender<UiUpda
                 let _ = tx.send(s.session_mut(&sid).submit(&text, queued));
             }));
             if let Ok(intent) = rx.await {
+                persist(&ui); // on disk before the first network attempt
                 send_intent(sup, &ui, intent).await;
             }
         }

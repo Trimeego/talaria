@@ -1,0 +1,177 @@
+//! What must survive a quit: messages not yet confirmed by the gateway (with their `input_id`, so a
+//! resend cannot duplicate a turn) and composer drafts. One small JSON file, written atomically with
+//! owner-only permissions since it holds message text. No ticket or credential ever goes in here.
+
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+use serde::{Deserialize, Serialize};
+use talaria_gateway::prompt::PromptIntent;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntentRecord {
+    pub session_id: String,
+    pub input_id: String,
+    pub text: String,
+    pub queued: bool,
+}
+
+impl From<&PromptIntent> for IntentRecord {
+    fn from(i: &PromptIntent) -> Self {
+        Self {
+            session_id: i.session_id.clone(),
+            input_id: i.input_id.clone(),
+            text: i.text.clone(),
+            queued: i.queued,
+        }
+    }
+}
+
+impl From<IntentRecord> for PromptIntent {
+    fn from(r: IntentRecord) -> Self {
+        Self {
+            session_id: r.session_id,
+            input_id: r.input_id,
+            text: r.text,
+            queued: r.queued,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Persisted {
+    #[serde(default)]
+    pub unsent: Vec<IntentRecord>,
+    /// Draft text by durable session id. Empty drafts are not stored.
+    #[serde(default)]
+    pub drafts: BTreeMap<String, String>,
+}
+
+pub struct Store {
+    path: PathBuf,
+}
+
+impl Store {
+    pub fn new(dir: &Path) -> Self {
+        Self {
+            path: dir.join("state.json"),
+        }
+    }
+
+    /// Reads the file. A missing file is an empty state; an unreadable one is moved aside (kept for
+    /// the user, never deleted) and treated as empty, so a bad file cannot keep the app from starting.
+    pub fn load(&self) -> Persisted {
+        let Ok(bytes) = fs::read(&self.path) else {
+            return Persisted::default();
+        };
+        match serde_json::from_slice(&bytes) {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!("state file unreadable ({e}); moving it aside");
+                let _ = fs::rename(&self.path, self.path.with_extension("json.bad"));
+                Persisted::default()
+            }
+        }
+    }
+
+    pub fn save(&self, state: &Persisted) -> std::io::Result<()> {
+        if let Some(dir) = self.path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let tmp = self.path.with_extension("json.tmp");
+        let bytes = serde_json::to_vec_pretty(state).map_err(std::io::Error::other)?;
+        let mut opts = fs::OpenOptions::new();
+        opts.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        let mut f = opts.open(&tmp)?;
+        f.write_all(&bytes)?;
+        f.sync_all()?;
+        fs::rename(&tmp, &self.path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp() -> PathBuf {
+        let d = std::env::temp_dir().join(format!("talaria-store-{}", uuid_like()));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn uuid_like() -> String {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        format!(
+            "{}-{:?}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+            std::thread::current().id()
+        )
+        .replace(['(', ')', ' '], "")
+    }
+
+    #[test]
+    fn state_round_trips_and_keeps_the_input_id() {
+        let dir = temp();
+        let store = Store::new(&dir);
+        let intent = PromptIntent::new("s1", "hello");
+        let mut p = Persisted::default();
+        p.unsent.push((&intent).into());
+        p.drafts.insert("s1".into(), "half typed".into());
+        store.save(&p).unwrap();
+        let back = store.load();
+        assert_eq!(back, p);
+        assert_eq!(PromptIntent::from(back.unsent[0].clone()), intent);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_missing_file_is_empty_and_a_corrupt_one_is_kept_aside() {
+        let dir = temp();
+        let store = Store::new(&dir);
+        assert_eq!(store.load(), Persisted::default());
+        fs::write(dir.join("state.json"), b"{ not json").unwrap();
+        assert_eq!(store.load(), Persisted::default());
+        assert!(
+            dir.join("state.json.bad").exists(),
+            "the bad file is preserved"
+        );
+        assert!(!dir.join("state.json").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_file_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp();
+        Store::new(&dir).save(&Persisted::default()).unwrap();
+        let mode = fs::metadata(dir.join("state.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unknown_future_fields_are_ignored() {
+        let dir = temp();
+        fs::write(
+            dir.join("state.json"),
+            br#"{"unsent":[],"drafts":{"a":"b"},"future":1}"#,
+        )
+        .unwrap();
+        assert_eq!(Store::new(&dir).load().drafts["a"], "b");
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
