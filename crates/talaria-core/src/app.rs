@@ -66,12 +66,23 @@ pub enum Section {
     NeedsYou,
     Pinned,
     Recents,
+    /// What a search found.
+    Results,
 }
 
 /// The profile every connection and state belongs to unless another is named.
 pub const DEFAULT_PROFILE: &str = "default";
 
 /// One Hermes profile, as `profiles.list` reports it.
+/// A session search: titles match, as `session.list` does for stored history.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Search {
+    pub query: String,
+    /// The gateway's answer, and the query it answered. Until it arrives (or when a newer query is
+    /// typed) the sidebar filters the sessions it already has.
+    pub results: Option<(String, Vec<SessionRow>)>,
+}
+
 /// Completions for the `/` text a session's composer held when they were asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlashMenu {
@@ -190,6 +201,8 @@ pub struct AppState {
     pub model_options: Option<ModelOptions>,
     /// Slash-command completions for what is being typed, newest request wins.
     pub slash: Option<SlashMenu>,
+    /// The sidebar search, when something is typed in it.
+    pub search: Option<Search>,
     /// Text a command asked to put in a session's composer (`/undo`). The window takes it once.
     pub prefill: Option<(String, String)>,
     pub open: HashMap<String, SessionView>,
@@ -220,6 +233,7 @@ impl AppState {
             show_archived: false,
             model_options: None,
             slash: None,
+            search: None,
             prefill: None,
             open: HashMap::new(),
             selected: None,
@@ -387,7 +401,66 @@ impl AppState {
     }
 
     /// The sidebar, grouped: sessions that need the user first, then pinned, then the rest.
+    /// Sets what is typed in the search box; blank clears the search. Returns whether it changed.
+    pub fn set_search(&mut self, query: &str) -> bool {
+        let q = query.trim();
+        if q.is_empty() {
+            return self.search.take().is_some();
+        }
+        match &mut self.search {
+            Some(s) if s.query == q => false,
+            Some(s) => {
+                s.query = q.to_owned();
+                true
+            }
+            None => {
+                self.search = Some(Search {
+                    query: q.to_owned(),
+                    results: None,
+                });
+                true
+            }
+        }
+    }
+
+    /// Keeps the gateway's answer if it is for the query still typed.
+    pub fn set_search_results(&mut self, query: &str, rows: &[CanonicalSessionListRow]) {
+        if let Some(s) = self.search.as_mut().filter(|s| s.query == query) {
+            s.results = Some((
+                query.to_owned(),
+                rows.iter().map(SessionRow::from).collect(),
+            ));
+        }
+    }
+
+    /// The rows a search shows: the gateway's, when it answered this query, else the ones already
+    /// known whose title contains it. Background sessions (scheduled runs and the like) stay out.
+    fn search_rows(&self, s: &Search) -> Vec<SessionRow> {
+        if let Some((q, rows)) = &s.results {
+            if *q == s.query {
+                return rows.iter().filter(|r| r.is_recent()).cloned().collect();
+            }
+        }
+        let needle = s.query.to_lowercase();
+        self.sessions
+            .iter()
+            .filter(|r| r.title.to_lowercase().contains(&needle))
+            .cloned()
+            .collect()
+    }
+
     pub fn sidebar_sections(&self) -> Vec<(Section, Vec<(SessionRow, Activity)>)> {
+        if let Some(s) = &self.search {
+            let rows: Vec<_> = self
+                .search_rows(s)
+                .into_iter()
+                .map(|r| {
+                    let a = self.activity_of(&r);
+                    (r, a)
+                })
+                .collect();
+            return vec![(Section::Results, rows)];
+        }
         let mut needs = Vec::new();
         let mut pinned = Vec::new();
         let mut recents = Vec::new();
@@ -469,6 +542,45 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn search_filters_what_is_known_until_the_gateway_answers_then_shows_its_answer() {
+        let mut st = super::AppState::new();
+        let g = st.begin_list_refresh();
+        st.apply_list(
+            g,
+            &[
+                row("a", "Plan the kitchen", 1.0, false),
+                row("b", "Fix flaky CI", 1.0, false),
+            ],
+        );
+        assert!(st.set_search("  kitchen "));
+        assert!(!st.set_search("kitchen"), "the same query is not a change");
+        let titles = |st: &super::AppState| -> Vec<String> {
+            st.sidebar_sections()
+                .into_iter()
+                .flat_map(|(_, r)| r.into_iter().map(|(r, _)| r.title))
+                .collect()
+        };
+        assert_eq!(titles(&st), ["Plan the kitchen"]);
+        // The gateway finds an older one the 200-row list never held.
+        st.set_search_results(
+            "kitchen",
+            &[
+                row("a", "Plan the kitchen", 1.0, false),
+                row("z", "Kitchen budget 2023", 1.0, false),
+            ],
+        );
+        assert_eq!(titles(&st), ["Plan the kitchen", "Kitchen budget 2023"]);
+        // An answer for a query no longer typed is ignored; typing on falls back to local matches.
+        st.set_search("fix");
+        st.set_search_results("kitchen", &[row("z", "Kitchen budget 2023", 1.0, false)]);
+        assert_eq!(titles(&st), ["Fix flaky CI"]);
+        // Clearing the box returns the normal sections.
+        assert!(st.set_search(""));
+        assert!(st.search.is_none());
+        assert_eq!(titles(&st).len(), 2);
+    }
+
     #[test]
     fn a_slower_older_completion_answer_never_replaces_a_newer_one() {
         let menu = |seq: u64, text: &str| super::SlashMenu {

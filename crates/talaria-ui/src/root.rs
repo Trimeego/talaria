@@ -31,6 +31,8 @@ pub struct Root {
     composer: Entity<Composer>,
     /// One-line editor for renaming the open session.
     rename_box: Entity<Composer>,
+    /// One-line search over sessions, at the top of the sidebar.
+    search_box: Entity<Composer>,
     renaming: Option<String>,
     toast: Option<Toast>,
     scroll: ScrollHandle,
@@ -41,6 +43,8 @@ pub struct Root {
     draft_for: Option<String>,
     /// Session whose delete awaits a second click.
     confirm_delete: Option<String>,
+    /// Message whose rewind awaits a second click.
+    confirm_rewind: Option<i64>,
     /// Session whose model/reasoning picker is open.
     picker_for: Option<String>,
     /// Slash completion: the request counter, the highlighted row, and text whose menu was dismissed.
@@ -73,6 +77,7 @@ impl Root {
         let composer =
             cx.new(|cx| Composer::new(cx, "Message Hermes. Enter sends; Shift+Enter adds a line."));
         let rename_box = cx.new(|cx| Composer::new(cx, "Session name"));
+        let search_box = cx.new(|cx| Composer::new(cx, "Search sessions"));
         let mut subs = vec![cx.observe(&model, |this, model, cx| {
             // Switching sessions: keep what was typed for the old one, show the new one's draft.
             let selected = model.read(cx).state.selected.clone();
@@ -166,10 +171,44 @@ impl Root {
                 cx.notify();
             }),
         );
+        subs.push(
+            cx.subscribe(&search_box, |this, search_box, ev: &ComposerEvent, cx| {
+                match ev {
+                    ComposerEvent::Changed(text) => {
+                        this.model.read(cx).dispatch(Action::Search {
+                            query: text.clone(),
+                        });
+                    }
+                    // Esc leaves the search; Enter opens the first result.
+                    ComposerEvent::Interrupt => {
+                        search_box.update(cx, |c, cx| c.clear(cx));
+                        this.model.read(cx).dispatch(Action::Search {
+                            query: String::new(),
+                        });
+                    }
+                    ComposerEvent::Submit(_) => {
+                        let first = this
+                            .model
+                            .read(cx)
+                            .state
+                            .sidebar_sections()
+                            .into_iter()
+                            .flat_map(|(_, rows)| rows)
+                            .next()
+                            .map(|(r, _)| r.session_id);
+                        if let Some(id) = first {
+                            this.model.read(cx).dispatch(Action::Select(id));
+                        }
+                    }
+                    _ => {}
+                }
+            }),
+        );
         Self {
             model,
             composer,
             rename_box,
+            search_box,
             renaming: None,
             toast: None,
             scroll: ScrollHandle::new(),
@@ -177,6 +216,7 @@ impl Root {
             last_selected: None,
             draft_for: None,
             confirm_delete: None,
+            confirm_rewind: None,
             slash_seq: 0,
             slash_sel: 0,
             slash_dismissed: None,
@@ -529,6 +569,42 @@ impl Root {
         .detach();
     }
 
+    /// Asks where to save, then has the backend write the open session's transcript there.
+    fn export(&mut self, format: &'static str, cx: &mut Context<Self>) {
+        let Some(view) = self.model.read(cx).state.selected_view().cloned() else {
+            return;
+        };
+        let dir = std::env::var_os("HOME")
+            .map(|h| std::path::PathBuf::from(h).join("Downloads"))
+            .unwrap_or_default();
+        let slug: String = view
+            .title
+            .as_deref()
+            .filter(|t| !t.is_empty())
+            .unwrap_or("conversation")
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c } else { '-' })
+            .collect::<String>()
+            .trim_matches('-')
+            .to_lowercase();
+        let name = format!("{slug}.{format}");
+        let picked = cx.prompt_for_new_path(&dir, Some(&name));
+        let session_id = view.session_id.clone();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(path))) = picked.await {
+                let path = path.to_string_lossy().into_owned();
+                let _ = this.update(cx, |t, cx| {
+                    t.model.read(cx).dispatch(Action::Export {
+                        session_id,
+                        format: format.to_owned(),
+                        path,
+                    })
+                });
+            }
+        })
+        .detach();
+    }
+
     fn new_in_folder(&mut self, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: false,
@@ -700,6 +776,7 @@ impl Root {
                 Section::NeedsYou => ("Needs you", THEME.accent),
                 Section::Pinned => ("Pinned", THEME.muted),
                 Section::Recents => ("Recents", THEME.muted),
+                Section::Results => ("Results", THEME.muted),
             };
             list = list.child(
                 div()
@@ -711,6 +788,16 @@ impl Root {
                     .text_color(color)
                     .child(title.to_uppercase()),
             );
+            if rows.is_empty() {
+                list = list.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .text_sm()
+                        .text_color(THEME.muted)
+                        .child("No session title matches."),
+                );
+            }
             for (r, activity) in rows {
                 let actions = self.row_actions(&r, cx);
                 let is_sel = selected.as_deref() == Some(r.session_id.as_str());
@@ -917,6 +1004,19 @@ impl Root {
                     }),
                 ))
             })
+            .when(!show_archived, |d| {
+                d.child(
+                    div()
+                        .mx_3()
+                        .mb_2()
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .bg(THEME.panel)
+                        .text_sm()
+                        .child(self.search_box.clone()),
+                )
+            })
             .child(list)
             .child(
                 div()
@@ -1028,14 +1128,16 @@ impl Root {
             }))
     }
 
-    fn row(&self, row: &Row, view: &SessionView) -> gpui::AnyElement {
+    fn row(&self, row: &Row, view: &SessionView, cx: &mut Context<Self>) -> gpui::AnyElement {
         match row {
             Row::User {
                 text,
                 delivery,
                 input_id,
+                message_id,
                 ..
             } => {
+                let message_id = *message_id;
                 let status: Option<(String, gpui::Rgba)> = match delivery {
                     Delivery::Sending => Some(("Sending…".into(), THEME.muted)),
                     Delivery::Retrying => {
@@ -1088,6 +1190,80 @@ impl Root {
                                                 admission_id: admission_id.clone(),
                                             })
                                         }),
+                                )
+                            })
+                            .when_some(message_id, |d, mid| {
+                                let confirming = self.confirm_rewind == Some(mid);
+                                let (mb, sb) = (self.model.clone(), view.session_id.clone());
+                                let sr = view.session_id.clone();
+                                let group = SharedString::from(format!("umsg-{mid}"));
+                                d.group(group.clone()).child(
+                                    div()
+                                        .flex()
+                                        .gap_3()
+                                        .text_xs()
+                                        .invisible()
+                                        .group_hover(group, |s| s.visible())
+                                        .child(
+                                            div()
+                                                .id(("branch-from", mid as usize))
+                                                .cursor_pointer()
+                                                .text_color(THEME.muted)
+                                                .hover(|s| s.text_color(THEME.text))
+                                                .child("Branch from here")
+                                                .on_click(move |_, _, cx| {
+                                                    mb.read(cx).dispatch(Action::Branch {
+                                                        session_id: sb.clone(),
+                                                        through_message_id: Some(mid),
+                                                    })
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(("rewind-to", mid as usize))
+                                                .cursor_pointer()
+                                                .text_color(if confirming {
+                                                    THEME.error
+                                                } else {
+                                                    THEME.muted
+                                                })
+                                                .hover(|s| s.text_color(THEME.text))
+                                                .child(if confirming {
+                                                    "Click again: drops everything after"
+                                                } else {
+                                                    "Rewind to here"
+                                                })
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    if this.confirm_rewind == Some(mid) {
+                                                        this.confirm_rewind = None;
+                                                        this.model.read(cx).dispatch(
+                                                            Action::Rewind {
+                                                                session_id: sr.clone(),
+                                                                message_id: mid,
+                                                            },
+                                                        );
+                                                    } else {
+                                                        this.confirm_rewind = Some(mid);
+                                                        cx.spawn(async move |this, cx| {
+                                                            cx.background_executor()
+                                                                .timer(
+                                                                    std::time::Duration::from_secs(
+                                                                        4,
+                                                                    ),
+                                                                )
+                                                                .await;
+                                                            let _ = this.update(cx, |t, cx| {
+                                                                if t.confirm_rewind == Some(mid) {
+                                                                    t.confirm_rewind = None;
+                                                                    cx.notify();
+                                                                }
+                                                            });
+                                                        })
+                                                        .detach();
+                                                    }
+                                                    cx.notify();
+                                                })),
+                                        ),
                                 )
                             })
                             .when(failed && input_id.is_some(), |d| {
@@ -1650,7 +1826,7 @@ impl Root {
             .transcript
             .rows
             .iter()
-            .map(|r| self.row(r, &view))
+            .map(|r| self.row(r, &view, cx))
             .collect();
         let prompts = self.prompts(&view);
         let slash_menu = self.slash_menu_view(cx);
@@ -1748,6 +1924,22 @@ impl Root {
                                 d.child(div().text_xs().text_color(THEME.muted).child(s))
                             })
                             .child(div().text_xs().text_color(activity.1).child(activity.0))
+                            .child({
+                                let (m, id) = (self.model.clone(), view.session_id.clone());
+                                div()
+                                    .id("branch-session")
+                                    .cursor_pointer()
+                                    .text_xs()
+                                    .text_color(THEME.muted)
+                                    .hover(|s| s.text_color(THEME.text))
+                                    .child("Branch")
+                                    .on_click(move |_, _, cx| {
+                                        m.read(cx).dispatch(Action::Branch {
+                                            session_id: id.clone(),
+                                            through_message_id: None,
+                                        })
+                                    })
+                            })
                             .when(view.running, |d| {
                                 let model = self.model.clone();
                                 let id = view.session_id.clone();
@@ -1949,6 +2141,22 @@ impl gpui::Render for Root {
             .on_action(
                 cx.listener(|this, _: &crate::actions::NewSessionInFolder, _, cx| {
                     this.new_in_folder(cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::ExportMarkdown, _, cx| {
+                    this.export("md", cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::ExportJson, _, cx| this.export("json", cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::ExportHtml, _, cx| this.export("html", cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::FindSessions, window, cx| {
+                    this.search_box.read(cx).focus(window)
                 }),
             )
             .on_action(

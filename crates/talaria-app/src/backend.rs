@@ -442,21 +442,26 @@ async fn send_intent(sup: &Supervisor, ui: &Ui, intent: talaria_gateway::prompt:
 }
 
 /// Runs a session edit with the revision the gateway reports now; a conflict refreshes the view.
-async fn edit(sup: &Supervisor, ui: &Ui, id: &str, m: Mutation) {
+/// Applies one edit. Returns the gateway's raw receipt when it was applied.
+async fn edit(sup: &Supervisor, ui: &Ui, id: &str, m: Mutation) -> Option<serde_json::Value> {
     let (revision, generation) = match sup.open_session(id).await {
         Ok(snap) => {
             let r = (snap.revision, Some(snap.execution_generation));
             apply_snapshot(ui, id, snap);
             r
         }
-        Err(e) => return tracing::warn!("edit: could not read the session: {e}"),
+        Err(e) => {
+            tracing::warn!("edit: could not read the session: {e}");
+            return None;
+        }
     };
     let intent = MutationIntent::new(id, m);
     match mutate(sup, &intent, revision, generation).await {
-        MutateOutcome::Applied(_) => {
+        MutateOutcome::Applied(_, raw) => {
             // The receipt carries no model or reasoning; the fresh snapshot does.
             open(sup, ui, id).await;
             refresh_list(sup, ui).await;
+            return Some(raw);
         }
         MutateOutcome::Deferred(_) => {
             let id = id.to_owned();
@@ -481,6 +486,12 @@ async fn edit(sup: &Supervisor, ui: &Ui, id: &str, m: Mutation) {
         }
         MutateOutcome::Uncertain(e) => tracing::warn!("edit uncertain: {e}"),
     }
+    None
+}
+
+/// `edit` for callers that do not need the receipt.
+async fn edit_only(sup: &Supervisor, ui: &Ui, id: &str, m: Mutation) {
+    edit(sup, ui, id, m).await;
 }
 
 /// Adds the user's message (shown as `display` when given) and sends it. The row and its `input_id`
@@ -502,6 +513,18 @@ async fn submit(
         persist(ui);
         send_intent(sup, ui, intent).await;
     }
+}
+
+/// Runs `f` on the UI thread's state and returns what it answered.
+async fn ui_changed(
+    ui: &Ui,
+    f: impl FnOnce(&mut talaria_core::app::AppState) -> bool + Send + 'static,
+) -> bool {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let _ = ui.send(UiUpdate::new(move |s| {
+        let _ = tx.send(f(s));
+    }));
+    rx.await.unwrap_or(false)
 }
 
 fn notice(ui: &Ui, id: &str, text: String) {
@@ -733,13 +756,13 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             answer: text,
         } => answer(sup, &ui, prompt, Reply::Clarify(text)).await,
         Action::Rename { session_id, title } => {
-            edit(sup, &ui, &session_id, Mutation::Rename(title)).await
+            edit_only(sup, &ui, &session_id, Mutation::Rename(title)).await
         }
         Action::Unarchive { session_id } => {
-            edit(sup, &ui, &session_id, Mutation::Archive(false)).await
+            edit_only(sup, &ui, &session_id, Mutation::Archive(false)).await
         }
         Action::Archive { session_id } => {
-            edit(sup, &ui, &session_id, Mutation::Archive(true)).await
+            edit_only(sup, &ui, &session_id, Mutation::Archive(true)).await
         }
         Action::LoadModelOptions { session_id } => {
             let params = talaria_protocol::types::ModelOptionsParams {
@@ -767,14 +790,101 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
                 provider: Some(provider).filter(|p| !p.is_empty()),
                 reasoning: None,
             };
-            edit(sup, &ui, &session_id, m).await
+            edit_only(sup, &ui, &session_id, m).await
         }
         Action::SetReasoning { session_id, effort } => {
-            edit(sup, &ui, &session_id, Mutation::Reasoning(effort)).await
+            edit_only(sup, &ui, &session_id, Mutation::Reasoning(effort)).await
         }
-        Action::Delete { session_id } => edit(sup, &ui, &session_id, Mutation::Delete).await,
+        Action::Search { query } => {
+            let q = query.trim().to_owned();
+            let qq = q.clone();
+            let changed = ui_changed(&ui, move |s| s.set_search(&qq)).await;
+            if q.is_empty() || !changed {
+                return;
+            }
+            let params: CanonicalListParams = match serde_json::from_value(serde_json::json!(
+                { "limit": 50, "scope": "stored", "query": q }))
+            {
+                Ok(p) => p,
+                Err(_) => return,
+            };
+            match sup.call::<SessionList>(&params).await {
+                Ok(l) => {
+                    let rows = l.sessions;
+                    let _ = ui.send(UiUpdate::new(move |s| s.set_search_results(&q, &rows)));
+                }
+                Err(e) => tracing::warn!("search: {e}"),
+            }
+        }
+        Action::Branch {
+            session_id,
+            through_message_id,
+        } => {
+            let m = Mutation::Branch {
+                title: None,
+                through_message_id,
+            };
+            if let Some(raw) = edit(sup, &ui, &session_id, m).await {
+                if let Some(new) = talaria_gateway::mutate::branched_session_id(&raw) {
+                    let new = new.to_owned();
+                    let sel = new.clone();
+                    let _ = ui.send(UiUpdate::new(move |s| s.select(&sel)));
+                    open(sup, &ui, &new).await;
+                    refresh_list(sup, &ui).await;
+                    notice(
+                        &ui,
+                        &new,
+                        "Branched from the conversation you were in.".into(),
+                    );
+                }
+            }
+        }
+        Action::Rewind {
+            session_id,
+            message_id,
+        } => {
+            let m = Mutation::Rewind {
+                target_message_id: message_id,
+            };
+            if let Some(raw) = edit(sup, &ui, &session_id, m).await {
+                if let Some(text) = talaria_gateway::mutate::rewound_text(&raw) {
+                    let id = session_id.clone();
+                    let _ = ui.send(UiUpdate::new(move |s| s.prefill = Some((id, text))));
+                }
+                notice(
+                    &ui,
+                    &session_id,
+                    "Went back to before that message. Its text is in the box to edit and resend."
+                        .into(),
+                );
+            }
+        }
+        Action::Export {
+            session_id,
+            format,
+            path,
+        } => {
+            let params = talaria_protocol::types::SessionExportParams {
+                session_id: session_id.clone(),
+                format,
+                redact: false,
+                profile: None,
+            };
+            let result = match sup
+                .call::<talaria_protocol::methods::SessionExport>(&params)
+                .await
+            {
+                Ok(r) => tokio::fs::write(&path, r.content)
+                    .await
+                    .map(|_| format!("Saved the conversation to {path}."))
+                    .map_err(|e| format!("Could not write {path}: {e}")),
+                Err(e) => Err(format!("Could not export: {e}")),
+            };
+            notice(&ui, &session_id, result.unwrap_or_else(|e| e));
+        }
+        Action::Delete { session_id } => edit_only(sup, &ui, &session_id, Mutation::Delete).await,
         Action::Pin { session_id, pinned } => {
-            edit(sup, &ui, &session_id, Mutation::Pin(pinned)).await
+            edit_only(sup, &ui, &session_id, Mutation::Pin(pinned)).await
         }
     }
 }

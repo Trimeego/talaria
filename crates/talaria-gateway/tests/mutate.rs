@@ -40,7 +40,7 @@ async fn rename_sends_the_expected_revision_and_payload() {
         );
     });
     match out {
-        MutateOutcome::Applied(r) => assert_eq!(r.revision, Some(5)),
+        MutateOutcome::Applied(r, _) => assert_eq!(r.revision, Some(5)),
         other => panic!("{other:?}"),
     }
 }
@@ -66,7 +66,7 @@ async fn archive_pin_and_delete_use_the_canonical_operations() {
             );
             gw.reply(&id, json!({ "session_id": "s1", "operation": op }));
         });
-        assert!(matches!(out, MutateOutcome::Applied(_)), "{op}: {out:?}");
+        assert!(matches!(out, MutateOutcome::Applied(..)), "{op}: {out:?}");
     }
 }
 
@@ -150,7 +150,7 @@ async fn model_and_reasoning_picks_carry_the_generation_and_the_right_payload() 
             json!({ "session_id": "s1", "operation": "model", "revision": 5 }),
         );
     });
-    assert!(matches!(out, MutateOutcome::Applied(_)), "{out:?}");
+    assert!(matches!(out, MutateOutcome::Applied(..)), "{out:?}");
 
     // `None` returns the session to the profile's level, and is sent as null, not left out.
     let intent = MutationIntent::new("s1", Mutation::Reasoning(None));
@@ -164,7 +164,7 @@ async fn model_and_reasoning_picks_carry_the_generation_and_the_right_payload() 
             json!({ "session_id": "s1", "operation": "reasoning", "revision": 6 }),
         );
     });
-    assert!(matches!(out, MutateOutcome::Applied(_)), "{out:?}");
+    assert!(matches!(out, MutateOutcome::Applied(..)), "{out:?}");
 
     // Renames are not generation-fenced, even when a generation is known.
     let intent = MutationIntent::new("s1", Mutation::Rename("x".into()));

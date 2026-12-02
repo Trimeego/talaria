@@ -310,7 +310,7 @@ async fn model_options_and_reasoning_and_model_picks_work_on_a_real_gateway() {
         )
         .await;
         assert!(
-            matches!(out, MutateOutcome::Applied(_)),
+            matches!(out, MutateOutcome::Applied(..)),
             "{pick:?}: {out:?}"
         );
         let after = sup.open_session(&sid).await.expect("reopen");
@@ -336,7 +336,7 @@ async fn model_options_and_reasoning_and_model_picks_work_on_a_real_gateway() {
     .await;
     eprintln!("model pick: {out:?}");
     assert!(
-        matches!(out, MutateOutcome::Applied(_) | MutateOutcome::Deferred(_)),
+        matches!(out, MutateOutcome::Applied(..) | MutateOutcome::Deferred(_)),
         "{out:?}"
     );
     sup.shutdown();
@@ -404,6 +404,176 @@ async fn slash_completion_and_exec_work_on_a_real_gateway() {
         eprintln!("run {cmd}: {out:?}");
     }
     sup.shutdown();
+    let _ = tokio::process::Command::new("hermes")
+        .args(["gateway", "stop"])
+        .env("HERMES_HOME", &home)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "needs hermes, python3 and a prepared temp HERMES_HOME"]
+async fn export_branch_and_rewind_work_on_a_real_gateway() {
+    use talaria_gateway::mutate::{mutate, MutateOutcome, Mutation, MutationIntent};
+    use talaria_protocol::{methods::SessionExport, types::SessionExportParams};
+
+    let home = home();
+    std::fs::write(
+        home.join("config.yaml"),
+        format!("model:\n  provider: custom\n  default: stub-model\n  base_url: http://127.0.0.1:{PORT}/v1\n  api_key: stub\nagent:\n  max_turns: 30\napprovals:\n  mode: manual\n"),
+    )
+    .unwrap();
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/stub_llm.py");
+    let mut stub = tokio::process::Command::new("python3")
+        .arg(script)
+        .arg(PORT.to_string())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("stub model");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let attacher = LocalAttacher {
+        env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
+        timeout: Duration::from_secs(90),
+        ..LocalAttacher::default()
+    };
+    let (sup, mut rx) = Supervisor::spawn(WsConnector { attacher }, SupervisorConfig::default());
+    wait_connected(&mut rx).await;
+    let params: CanonicalCreateParams = serde_json::from_value(json!({})).unwrap();
+    let sid = sup
+        .call::<SessionCreate>(&params)
+        .await
+        .expect("create")
+        .session_id;
+    sup.open_session(&sid).await.expect("open");
+    talaria_gateway::prompt::submit(&sup, &PromptIntent::new(&sid, "please clean up")).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+    let mut done = false;
+    while !done && tokio::time::Instant::now() < deadline {
+        let Ok(Some(msg)) = tokio::time::timeout(Duration::from_secs(60), rx.recv()).await else {
+            panic!("no event for 60 s");
+        };
+        let Msg::Event {
+            frame,
+            replayed: false,
+        } = msg
+        else {
+            continue;
+        };
+        match frame.kind.as_str() {
+            "clarify.request" | "approval.request" => {
+                let p = PendingPrompt::from_event(&frame).expect("prompt");
+                if p.kind == PromptKind::Clarify {
+                    respond_clarify(&sup, &p.prompt, "dev").await.unwrap();
+                } else {
+                    let c = p.choices.first().cloned().unwrap_or_else(|| "once".into());
+                    respond_approval(&sup, &p.prompt, &c).await.unwrap();
+                }
+            }
+            "message.complete" => done = true,
+            _ => {}
+        }
+    }
+    assert!(done, "the turn never finished");
+
+    let snap = sup.open_session(&sid).await.expect("snapshot");
+    let rows: Vec<(String, Option<i64>)> = snap
+        .messages
+        .iter()
+        .map(|m| (m.role.clone(), m.row_id))
+        .collect();
+    eprintln!("messages: {rows:?}");
+    let first_user = snap
+        .messages
+        .iter()
+        .find(|m| m.role == "user")
+        .and_then(|m| m.row_id)
+        .expect("a user message with a row id");
+
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/live");
+    for format in ["md", "json", "html"] {
+        let r = sup
+            .call::<SessionExport>(&SessionExportParams {
+                session_id: sid.clone(),
+                format: format.into(),
+                redact: false,
+                profile: None,
+            })
+            .await
+            .expect("session.export");
+        eprintln!("export {format}: {} {} bytes", r.filename, r.content.len());
+        assert!(
+            r.content.contains("clean up"),
+            "{format}: the transcript is in it"
+        );
+    }
+
+    // Branch through the first user message.
+    let intent = MutationIntent::new(
+        &sid,
+        Mutation::Branch {
+            title: Some("A branch".into()),
+            through_message_id: Some(first_user),
+        },
+    );
+    let out = mutate(
+        &sup,
+        &intent,
+        snap.revision,
+        Some(snap.execution_generation),
+    )
+    .await;
+    eprintln!("branch: {out:?}");
+    let MutateOutcome::Applied(_, raw) = out else {
+        panic!("branch was not applied");
+    };
+    std::fs::write(
+        fixtures.join("mutate_branch_receipt.json"),
+        serde_json::to_string_pretty(&raw).unwrap(),
+    )
+    .unwrap();
+    let branched = raw["branched_session_id"]
+        .as_str()
+        .expect("branched_session_id")
+        .to_owned();
+    assert_ne!(branched, sid);
+    let b = sup.open_session(&branched).await.expect("open the branch");
+    assert_eq!(b.messages.iter().filter(|m| m.role == "user").count(), 1);
+
+    // Rewind the original to before its first user message.
+    let snap = sup.open_session(&sid).await.expect("snapshot");
+    let intent = MutationIntent::new(
+        &sid,
+        Mutation::Rewind {
+            target_message_id: first_user,
+        },
+    );
+    let out = mutate(
+        &sup,
+        &intent,
+        snap.revision,
+        Some(snap.execution_generation),
+    )
+    .await;
+    eprintln!("rewind: {out:?}");
+    let MutateOutcome::Applied(_, raw) = out else {
+        panic!("rewind was not applied");
+    };
+    std::fs::write(
+        fixtures.join("mutate_rewind_receipt.json"),
+        serde_json::to_string_pretty(&raw).unwrap(),
+    )
+    .unwrap();
+    let after = sup.open_session(&sid).await.expect("reopen");
+    assert!(
+        after.messages.iter().all(|m| m.role != "user"),
+        "the rewound transcript has no user messages left"
+    );
+    sup.shutdown();
+    let _ = stub.kill().await;
     let _ = tokio::process::Command::new("hermes")
         .args(["gateway", "stop"])
         .env("HERMES_HOME", &home)

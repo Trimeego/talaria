@@ -1,0 +1,41 @@
+{
+  "execution_generation": 2,
+  "new_head_id": null,
+  "operation": "rewind",
+  "replacement_message_id": null,
+  "revision": 3,
+  "rewound_count": 6,
+  "session_id": "local-e51f7a55c9ea8f93c88f9c308ef74b6bbe1082b23be1283dfec7a0165c742033",
+  "target_message": {
+    "absorbed_message_uids": null,
+    "active": 1,
+    "api_content": null,
+    "codex_message_items": null,
+    "codex_reasoning_items": null,
+    "compacted": 0,
+    "content": "please clean up",
+    "display_kind": null,
+    "display_metadata": {
+      "gateway_input_owner": "13a0bc13-c7fd-5773-bba0-571e954e0cd2",
+      "submission_id": "79e923e8-590a-4474-a80b-f32b13d69492"
+    },
+    "effect_disposition": null,
+    "finish_reason": null,
+    "id": 21,
+    "message_uid": "d456fcfbf4e64312a492eebc9adc96cd",
+    "observed": 0,
+    "platform_message_id": "fd8539b89e3b4d5898bfbfe305d8e27a",
+    "reasoning": null,
+    "reasoning_content": null,
+    "reasoning_details": null,
+    "role": "user",
+    "session_id": "local-e51f7a55c9ea8f93c88f9c308ef74b6bbe1082b23be1283dfec7a0165c742033",
+    "timestamp": 1796202417.494268,
+    "token_count": null,
+    "tool_call_id": null,
+    "tool_call_uid": null,
+    "tool_call_uids": null,
+    "tool_calls": null,
+    "tool_name": null
+  }
+}

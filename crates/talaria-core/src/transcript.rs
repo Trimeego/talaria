@@ -38,6 +38,8 @@ pub enum Row {
         text: String,
         delivery: Delivery,
         input_id: Option<String>,
+        /// The gateway's row id, once the message is stored. Branch and rewind name a message by it.
+        message_id: Option<i64>,
     },
     /// Model reasoning; shown collapsed.
     Reasoning {
@@ -199,6 +201,7 @@ impl Transcript {
                         text,
                         delivery: Delivery::Persisted,
                         input_id: None,
+                        message_id: m.row_id,
                     });
                 }
                 "assistant" => {
@@ -255,6 +258,7 @@ impl Transcript {
             text: text.to_owned(),
             delivery,
             input_id,
+            message_id: None,
         });
         key
     }
@@ -627,6 +631,32 @@ pub(crate) fn str_field<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn stored_user_messages_carry_their_row_id_and_local_ones_do_not_yet() {
+        let msgs: Vec<TranscriptMessage> = serde_json::from_value(serde_json::json!([
+            { "role": "user", "text": "hi", "row_id": 21, "content": "hi", "display_metadata": null },
+            { "role": "assistant", "text": "hello", "row_id": 22, "content": "hello", "display_metadata": null }
+        ]))
+        .unwrap();
+        let t = Transcript::from_messages(&msgs);
+        assert!(matches!(
+            t.rows[0],
+            Row::User {
+                message_id: Some(21),
+                ..
+            }
+        ));
+        let mut t = Transcript::new();
+        t.push_user("typing", Delivery::Sending, Some("i1".into()));
+        assert!(matches!(
+            t.rows[0],
+            Row::User {
+                message_id: None,
+                ..
+            }
+        ));
+    }
+
     use super::*;
 
     fn text_of(t: &Transcript) -> Vec<String> {

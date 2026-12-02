@@ -80,6 +80,26 @@ pub enum Action {
         text: String,
         queued: bool,
     },
+    /// What is typed in the sidebar search ("" clears it).
+    Search {
+        query: String,
+    },
+    /// A new session copying this one through a message (all of it when None), then open it.
+    Branch {
+        session_id: String,
+        through_message_id: Option<i64>,
+    },
+    /// Take the conversation back to before this user message, and put its text back to edit.
+    Rewind {
+        session_id: String,
+        message_id: i64,
+    },
+    /// Write the transcript to `path` as md, json or html.
+    Export {
+        session_id: String,
+        format: String,
+        path: String,
+    },
     /// Connect a profile's gateway if it is not connected, and remember it as the one on screen.
     ConnectProfile,
     Interrupt {
