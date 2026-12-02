@@ -133,6 +133,8 @@ pub struct LocalAttacher {
     pub hermes: String,
     pub shell: String,
     pub timeout: Duration,
+    /// Extra environment for the attach command, e.g. a `HERMES_HOME` for an isolated test gateway.
+    pub env: Vec<(String, String)>,
 }
 
 impl Default for LocalAttacher {
@@ -141,6 +143,7 @@ impl Default for LocalAttacher {
             hermes: "hermes".into(),
             shell: std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into()),
             timeout: Duration::from_secs(30),
+            env: Vec::new(),
         }
     }
 }
@@ -163,6 +166,7 @@ impl Attacher for LocalAttacher {
     async fn attach(&self, mode: AttachMode) -> Result<AttachInfo, AttachError> {
         let child = Command::new(&self.shell)
             .args(["-l", "-c", &self.command_line(mode)])
+            .envs(self.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -173,6 +177,13 @@ impl Attacher for LocalAttacher {
             .map_err(|_| AttachError::Timeout)?
             .map_err(|e| AttachError::Spawn(e.to_string()))?;
         let stdout = String::from_utf8_lossy(&out.stdout);
+        // The login shell says "command not found" with status 127 and prints nothing on stdout.
+        if out.status.code() == Some(127) && stdout.trim().is_empty() {
+            return Err(AttachError::Refused {
+                message: "Hermes is not installed, or is not on your PATH.".into(),
+                exit_code: Some(127),
+            });
+        }
         AttachInfo::parse(&stdout, out.status.code())
     }
 }

@@ -115,12 +115,19 @@ fn tool_result(p: &Value) -> crate::transcript::ToolResult {
             Some(v) => serde_json::to_string_pretty(v).ok(),
         })
         .or_else(|| str_field(p, "summary").map(str::to_owned));
-    let failed = raw.is_some_and(|v| match v {
-        Value::String(s) => crate::transcript::looks_failed(s),
-        other => crate::transcript::json_failed(other),
-    }) || output
-        .as_deref()
-        .is_some_and(crate::transcript::looks_failed);
+    // The gateway says so itself (`is_error`, seen on real `tool.complete` frames); older frames
+    // without it fall back to reading the result.
+    let failed = match p.get("is_error").and_then(Value::as_bool) {
+        Some(flag) => flag,
+        None => {
+            raw.is_some_and(|v| match v {
+                Value::String(s) => crate::transcript::looks_failed(s),
+                other => crate::transcript::json_failed(other),
+            }) || output
+                .as_deref()
+                .is_some_and(crate::transcript::looks_failed)
+        }
+    };
     crate::transcript::ToolResult {
         output,
         duration_s: p.get("duration_s").and_then(Value::as_f64),
@@ -643,6 +650,20 @@ mod tests {
         assert_eq!(delivery_of(&v, &intent.input_id), Some(Delivery::Persisted));
         assert!(v.inputs.is_empty());
         assert_eq!(v.queued_admission(&intent.input_id), None);
+    }
+
+    #[test]
+    fn the_gateways_is_error_flag_decides_when_present() {
+        // A real frame: the output mentions an error but the tool succeeded.
+        let ok = json!({"is_error": false, "result": "{\"error\": \"x\"}", "duration_s": 0.1});
+        assert!(!tool_result(&ok).failed);
+        let bad = json!({"is_error": true, "result": "all fine", "duration_s": 0.1});
+        assert!(tool_result(&bad).failed);
+        let old = json!({"result": {"error": "boom"}});
+        assert!(
+            tool_result(&old).failed,
+            "frames without the flag still use the heuristic"
+        );
     }
 
     #[test]

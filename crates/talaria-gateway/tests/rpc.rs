@@ -235,3 +235,25 @@ async fn handshake_fails_cleanly_if_the_socket_dies_before_ready() {
         Err(GatewayError::Handshake(_))
     ));
 }
+
+#[tokio::test]
+async fn generated_null_defaults_are_not_sent() {
+    // The real gateway refuses `max_turns: null` on session.create as an unreadable cap, so a field
+    // the caller never set must be absent from the request, not null.
+    use talaria_protocol::{methods::SessionCreate, types::CanonicalCreateParams};
+    let (client, mut gw) = connect();
+    let (rpc, _rx) = Rpc::start(client);
+    let params: CanonicalCreateParams = serde_json::from_value(json!({})).unwrap();
+    let call = tokio::spawn({
+        let r = rpc.clone();
+        async move { r.call::<SessionCreate>(&params).await }
+    });
+    let (id, sent) = gw.expect_call("session.create").await;
+    assert!(
+        sent.as_object().unwrap().values().all(|v| !v.is_null()),
+        "null in {sent}"
+    );
+    assert!(sent.get("max_turns").is_none(), "{sent}");
+    gw.reply_error(&id, 4001, "stop here");
+    let _ = call.await;
+}

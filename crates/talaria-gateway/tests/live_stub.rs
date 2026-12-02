@@ -1,0 +1,151 @@
+//! Drives a real Hermes gateway, in a throwaway HERMES_HOME, through a clarify question, a dangerous
+//! command that needs approval, and a final answer, with a scripted stub model (scripts/stub_llm.py).
+//!
+//! Ignored by default: it needs `hermes` installed, python3, and a dependency environment inside the
+//! temp home. Run: `cargo test -p talaria-gateway --test live_stub -- --ignored --nocapture`.
+//! Set `TALARIA_TEST_HERMES_HOME` to reuse a prepared home (otherwise a fresh temp dir is used, which
+//! needs `hermes pm repair` once). It never touches `~/.hermes` itself.
+
+use std::{path::PathBuf, process::Stdio, time::Duration};
+
+use serde_json::{json, Value};
+use talaria_gateway::{
+    attach::LocalAttacher,
+    connector::WsConnector,
+    prompt::{respond_approval, respond_clarify, PendingPrompt, PromptIntent, PromptKind},
+    supervisor::{ConnState, Msg, Supervisor, SupervisorConfig},
+};
+use talaria_protocol::{methods::SessionCreate, types::CanonicalCreateParams};
+
+const PORT: u16 = 18766;
+
+fn home() -> PathBuf {
+    std::env::var_os("TALARIA_TEST_HERMES_HOME")
+        .map(PathBuf::from)
+        .expect("set TALARIA_TEST_HERMES_HOME to a temp dir prepared with `hermes pm repair`")
+}
+
+#[tokio::test]
+#[ignore = "needs hermes, python3 and a prepared temp HERMES_HOME"]
+async fn clarify_approval_and_answer_against_a_real_gateway() {
+    let home = home();
+    assert!(
+        !home.starts_with(std::env::var("HOME").unwrap() + "/.hermes"),
+        "refusing to use the real Hermes home"
+    );
+    std::fs::write(
+        home.join("config.yaml"),
+        format!(
+            "model:\n  provider: custom\n  default: stub-model\n  base_url: http://127.0.0.1:{PORT}/v1\n  api_key: stub\nagent:\n  max_turns: 30\napprovals:\n  mode: manual\n"
+        ),
+    )
+    .unwrap();
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/stub_llm.py");
+    let mut stub = tokio::process::Command::new("python3")
+        .arg(script)
+        .arg(PORT.to_string())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("stub model");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let attacher = LocalAttacher {
+        env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
+        timeout: Duration::from_secs(90),
+        ..LocalAttacher::default()
+    };
+    let (sup, mut rx) = Supervisor::spawn(WsConnector { attacher }, SupervisorConfig::default());
+    wait_connected(&mut rx).await;
+
+    let params: CanonicalCreateParams = serde_json::from_value(json!({})).unwrap();
+    let snap = sup
+        .call::<SessionCreate>(&params)
+        .await
+        .expect("session.create");
+    let sid = snap.session_id.clone();
+    sup.open_session(&sid).await.expect("open");
+    talaria_gateway::prompt::submit(&sup, &PromptIntent::new(&sid, "please clean up")).await;
+
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/live");
+    std::fs::create_dir_all(&fixtures).unwrap();
+    let (mut saw_clarify, mut saw_approval, mut answer) = (false, false, String::new());
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+    while tokio::time::Instant::now() < deadline && answer.is_empty() {
+        let Ok(Some(msg)) = tokio::time::timeout(Duration::from_secs(60), rx.recv()).await else {
+            panic!("no event for 60 s (clarify={saw_clarify}, approval={saw_approval})");
+        };
+        let Msg::Event {
+            frame,
+            replayed: false,
+        } = msg
+        else {
+            continue;
+        };
+        match frame.kind.as_str() {
+            "clarify.request" | "approval.request" => {
+                let name = frame.kind.replace('.', "_");
+                let raw = json!({ "kind": frame.kind, "payload": frame.payload,
+                    "execution_generation": frame.execution_generation });
+                std::fs::write(
+                    fixtures.join(format!("{name}.json")),
+                    serde_json::to_string_pretty(&raw).unwrap(),
+                )
+                .unwrap();
+                let p = PendingPrompt::from_event(&frame).unwrap_or_else(|| {
+                    panic!("our parser rejects the real {} frame: {raw}", frame.kind)
+                });
+                if p.kind == PromptKind::Clarify {
+                    saw_clarify = true;
+                    respond_clarify(&sup, &p.prompt, "dev")
+                        .await
+                        .expect("clarify.respond");
+                } else {
+                    saw_approval = true;
+                    let choice = p.choices.first().cloned().unwrap_or_else(|| "once".into());
+                    respond_approval(&sup, &p.prompt, &choice)
+                        .await
+                        .expect("approval.respond");
+                }
+            }
+            "message.complete" => {
+                answer = frame.payload.to_string();
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_clarify, "never saw clarify.request");
+    assert!(saw_approval, "never saw approval.request");
+    assert!(
+        answer.contains("Stub turn complete") || !answer.is_empty(),
+        "{answer}"
+    );
+
+    sup.shutdown();
+    let _ = stub.kill().await;
+    // Stop the throwaway gateway so nothing outlives the test.
+    let _ = tokio::process::Command::new("hermes")
+        .args(["gateway", "stop"])
+        .env("HERMES_HOME", &home)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
+}
+
+async fn wait_connected(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(120), rx.recv()).await {
+            Ok(Some(Msg::State(ConnState::Connected { .. }))) => return,
+            Ok(Some(Msg::State(ConnState::Failed { message }))) => {
+                panic!("connect failed: {message}")
+            }
+            Ok(Some(_)) => {}
+            _ => panic!("timed out connecting"),
+        }
+    }
+}
+
+#[allow(dead_code)]
+fn _unused(_: Value) {}

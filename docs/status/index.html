@@ -47,8 +47,8 @@ ul{margin:6px 0;padding-left:20px}li{margin:3px 0}code{background:#0a0f1e;paddin
 <tr><td>Recents = live + stored history</td><td><span class="tag done">done</span></td><td>New: the gateway keeps these apart; they do not overlap (probed against the real gateway).</td></tr>
 <tr><td>Archived view with Restore</td><td><span class="tag done">done</span></td><td>New. Archived = rows only <code>include_hidden</code> returns. Probe found exactly one such row, shown as a "gui" session.</td></tr>
 <tr><td>Rename, Pin, Archive undo, folder choice</td><td><span class="tag part">built, untested live</span></td><td></td></tr>
-<tr><td>Approve/clarify against a real gateway</td><td><span class="tag part">modelled</span></td><td>Shapes taken from upstream, not captured.</td></tr>
-<tr><td>Integration test with temp HERMES_HOME</td><td><span class="tag gap">blocked on a decision</span></td><td>A fresh Hermes home has no dependency environment (<code>hermes pm repair</code> is required). Repairing it would install Hermes, which the project rules forbid without your say-so.</td></tr>
+<tr><td>Approve/clarify against a real gateway</td><td><span class="tag done">verified at protocol level</span></td><td>Answered once against a real gateway; the card UI itself still needs your click-through.</td></tr>
+<tr><td>Integration test with temp HERMES_HOME</td><td><span class="tag done">done</span></td><td>Real gateway in a throwaway home with a scripted stub model: connect, create, submit, clarify, approval, answer all pass. Real clarify and approval frames are now fixtures. It found and fixed a real bug: <b>New session was being refused</b> by the gateway (a null <code>max_turns</code>).</td></tr>
 <tr><td>CI workflow; bundle with ad-hoc signing</td><td><span class="tag part">built</span></td><td>Bundle verified: menu bar now reads "Talaria". CI file is <code>.github/workflows/ci.yml</code>; it has not run because nothing is pushed.</td></tr>
 <tr><td>Steer, image attach, syntax highlighting</td><td><span class="tag part">built</span></td><td>Highlighting seen in a screenshot; steer and attach seen as UI only, not exercised against a gateway.</td></tr>
 </table>

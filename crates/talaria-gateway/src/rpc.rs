@@ -271,6 +271,11 @@ impl Rpc {
         if p.is_null() {
             p = json!({});
         }
+        // A generated default of `null` means "not given". Some handlers test for the key's presence
+        // (session.create refuses `max_turns: null` as an unreadable cap), so send only what is set.
+        if let Some(o) = p.as_object_mut() {
+            o.retain(|_, v| !v.is_null());
+        }
         let v = self.call_raw(M::NAME, p, timeout).await?;
         serde_json::from_value(v).map_err(|e| GatewayError::Malformed {
             method: M::NAME.into(),

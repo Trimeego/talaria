@@ -1,0 +1,16 @@
+{
+  "execution_generation": 1,
+  "kind": "clarify.request",
+  "payload": {
+    "choices": [
+      "dev (Recommended)",
+      "prod"
+    ],
+    "execution_generation": 1,
+    "kind": "clarify",
+    "multi_select": false,
+    "prompt_id": "facbc3b757",
+    "question": "Which environment?",
+    "timeout_s": 90
+  }
+}
