@@ -27,6 +27,15 @@ struct Toast {
 }
 
 mod manage_view;
+mod palette_view;
+
+/// A field to focus at the next render (focusing needs the window, which actions do not have).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Focus {
+    Composer,
+    Search,
+    Palette,
+}
 
 pub struct Root {
     model: Entity<Model>,
@@ -59,6 +68,11 @@ pub struct Root {
     cron_prompt: Entity<Composer>,
     /// A management row ("cron:<id>", "mcp:<name>") whose Remove awaits a second click.
     confirm_remove: Option<String>,
+    /// The command palette, when open, and its query box and highlighted row.
+    palette: Option<palette_view::PaletteMode>,
+    palette_box: Entity<Composer>,
+    palette_sel: usize,
+    focus_next: Option<Focus>,
     _subs: Vec<Subscription>,
 }
 
@@ -86,6 +100,7 @@ impl Root {
             cx.new(|cx| Composer::new(cx, "Message Hermes. Enter sends; Shift+Enter adds a line."));
         let rename_box = cx.new(|cx| Composer::new(cx, "Session name"));
         let search_box = cx.new(|cx| Composer::new(cx, "Search sessions"));
+        let palette_box = cx.new(|cx| Composer::new(cx, "Type a command, a session or a screen"));
         let cron_name = cx.new(|cx| Composer::new(cx, "Morning summary"));
         let cron_schedule = cx.new(|cx| Composer::new(cx, "weekdays at 9am"));
         let cron_prompt = cx.new(|cx| Composer::new(cx, "Summarize my unread email"));
@@ -215,6 +230,17 @@ impl Root {
                 }
             }),
         );
+        subs.push(
+            cx.subscribe(&palette_box, |this, _, ev: &ComposerEvent, cx| match ev {
+                ComposerEvent::Changed(_) => {
+                    this.palette_sel = 0;
+                    cx.notify();
+                }
+                ComposerEvent::MenuMove(by) => this.palette_move(*by, cx),
+                ComposerEvent::MenuAccept | ComposerEvent::Submit(_) => this.palette_accept(cx),
+                ComposerEvent::MenuDismiss | ComposerEvent::Interrupt => this.close_palette(cx),
+            }),
+        );
         for field in [&cron_name, &cron_schedule, &cron_prompt] {
             subs.push(cx.subscribe(field, |this, _, ev: &ComposerEvent, cx| {
                 if matches!(ev, ComposerEvent::Submit(_)) {
@@ -242,6 +268,13 @@ impl Root {
             cron_schedule,
             cron_prompt,
             confirm_remove: None,
+            // `TALARIA_DEMO=palette` opens it, for looking at it.
+            palette: std::env::var("TALARIA_DEMO")
+                .is_ok_and(|v| v == "palette")
+                .then_some(palette_view::PaletteMode::All),
+            palette_box,
+            palette_sel: 0,
+            focus_next: None,
             // `TALARIA_DEMO=picker` opens it on the demo session, for looking at it.
             picker_for: std::env::var("TALARIA_DEMO")
                 .is_ok_and(|v| v == "picker")
@@ -2142,7 +2175,15 @@ fn spans_text(spans: &[markdown::Span]) -> gpui::StyledText {
 }
 
 impl gpui::Render for Root {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(f) = self.focus_next.take() {
+            let target = match f {
+                Focus::Composer => &self.composer,
+                Focus::Search => &self.search_box,
+                Focus::Palette => &self.palette_box,
+            };
+            target.read(cx).focus(window);
+        }
         // Follow the stream only if the reader had not scrolled up; a newly opened session starts at the end.
         let selected = self.model.read(cx).state.selected.clone();
         if selected != self.last_selected {
@@ -2193,11 +2234,27 @@ impl gpui::Render for Root {
                 cx.listener(|_, _: &crate::actions::Minimize, window, _| window.minimize_window()),
             )
             .on_action(cx.listener(|_, _: &crate::actions::Zoom, window, _| window.zoom_window()))
+            .on_action(
+                cx.listener(|this, _: &crate::actions::CommandPalette, _, cx| {
+                    if this.palette.is_some() {
+                        this.close_palette(cx)
+                    } else {
+                        this.open_palette(palette_view::PaletteMode::All, cx)
+                    }
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::SwitchProfile, _, cx| {
+                    this.open_palette(palette_view::PaletteMode::Profiles, cx)
+                }),
+            )
+            .relative()
             .flex()
             .bg(THEME.bg)
             .text_color(THEME.text)
             .child(self.sidebar(cx))
             .child(self.main_pane(cx))
+            .when(self.palette.is_some(), |d| d.child(self.palette_view(cx)))
     }
 }
 

@@ -12,6 +12,8 @@ actions!(
         ExportJson,
         ExportHtml,
         FindSessions,
+        CommandPalette,
+        SwitchProfile,
         CloseWindow,
         Minimize,
         Zoom,
@@ -101,6 +103,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-n", NewSession, None),
         KeyBinding::new("cmd-shift-n", NewSessionInFolder, None),
         KeyBinding::new("cmd-f", FindSessions, None),
+        KeyBinding::new("cmd-k", CommandPalette, None),
+        KeyBinding::new("cmd-shift-p", SwitchProfile, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("cmd-m", Minimize, None),
     ]);
@@ -148,6 +152,13 @@ pub fn init(cx: &mut App) {
                 MenuItem::os_action("Copy", Copy, OsAction::Copy),
                 MenuItem::os_action("Paste", Paste, OsAction::Paste),
                 MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+            ],
+        },
+        Menu {
+            name: "Go".into(),
+            items: vec![
+                MenuItem::action("Command Palette…", CommandPalette),
+                MenuItem::action("Switch Profile…", SwitchProfile),
             ],
         },
         Menu {
