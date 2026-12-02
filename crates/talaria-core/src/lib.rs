@@ -2,6 +2,7 @@
 //! state changes and effects; the UI only reads state and dispatches actions.
 
 pub mod app;
+pub use talaria_gateway::attach::is_plain_profile_name;
 pub mod editor;
 pub mod highlight;
 pub mod markdown;

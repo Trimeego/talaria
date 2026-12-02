@@ -87,6 +87,8 @@ struct Shared {
     open: Mutex<HashMap<String, ReqState>>,
     declines_not_shown: AtomicBool,
     closed: watch::Sender<bool>,
+    /// The profile this connection serves; stamped on every call whose params take one.
+    profile: Option<String>,
 }
 
 impl Shared {
@@ -186,6 +188,15 @@ pub struct Rpc {
 impl Rpc {
     /// Starts the reader on `transport`. The returned receiver yields events and server requests, then `Closed`.
     pub fn start(transport: Transport) -> (Rpc, mpsc::UnboundedReceiver<Incoming>) {
+        Self::start_for(transport, None)
+    }
+
+    /// Like [`Rpc::start`], for a connection that serves `profile`: every call whose params take a
+    /// profile carries it, so a call routed to the wrong connection is refused (`profile_mismatch`).
+    pub fn start_for(
+        transport: Transport,
+        profile: Option<String>,
+    ) -> (Rpc, mpsc::UnboundedReceiver<Incoming>) {
         let (closed, closed_rx) = watch::channel(false);
         let shared = Arc::new(Shared {
             out: Mutex::new(Some(transport.tx)),
@@ -194,6 +205,7 @@ impl Rpc {
             open: Mutex::new(HashMap::new()),
             declines_not_shown: AtomicBool::new(false),
             closed,
+            profile,
         });
         let (incoming_tx, incoming_rx) = mpsc::unbounded_channel();
         tokio::spawn(read_loop(
@@ -275,6 +287,11 @@ impl Rpc {
         // (session.create refuses `max_turns: null` as an unreadable cap), so send only what is set.
         if let Some(o) = p.as_object_mut() {
             o.retain(|_, v| !v.is_null());
+            if M::TAKES_PROFILE {
+                if let Some(profile) = &self.shared.profile {
+                    o.entry("profile").or_insert_with(|| json!(profile));
+                }
+            }
         }
         let v = self.call_raw(M::NAME, p, timeout).await?;
         serde_json::from_value(v).map_err(|e| GatewayError::Malformed {

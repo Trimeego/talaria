@@ -169,6 +169,39 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             let _ = s.apply(m);
         }));
     }
+    // A second profile with a session waiting on the user, so the switcher shows its marker.
+    let _ = ui.send(UiUpdate::Profiles(vec![
+        talaria_core::app::ProfileInfo {
+            name: "default".into(),
+            is_default: true,
+            model: Some("claude-sonnet-5-5".into()),
+            provider: None,
+        },
+        talaria_core::app::ProfileInfo {
+            name: "work".into(),
+            is_default: false,
+            model: None,
+            provider: None,
+        },
+    ]));
+    let work_rows: Vec<talaria_protocol::types::CanonicalSessionListRow> = serde_json::from_value(
+        json!([row("w-ask", "Draft the vendor email", "", 5.0, false, true)]),
+    )
+    .expect("work rows");
+    let work_event = ev(
+        "w-ask",
+        "approval.request",
+        json!({ "prompt_id": "wp1", "command": "send_email", "choices": ["once", "deny"], "execution_generation": 1 }),
+    );
+    let _ = ui.send(UiUpdate::State {
+        profile: "work".into(),
+        apply: Box::new(move |s| {
+            let _ = s.apply(work_event);
+            let g = s.begin_list_refresh();
+            s.apply_list(g, &work_rows);
+        }),
+    });
+
     // A short session of code in several languages, for checking syntax colours (`TALARIA_DEMO=code`).
     if std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "code") {
         let text = "Here is the retry in three forms.\n\n```rust\n// retry with backoff\nfn delay(n: u32) -> Duration {\n    Duration::from_millis(200 * 2u64.pow(n))\n}\n```\n\n```python\ndef delay(n: int) -> float:\n    # seconds\n    return 0.2 * 2 ** n\n```\n\n```json\n{ \"retries\": 5, \"backoff\": \"exponential\", \"jitter\": true }\n```";

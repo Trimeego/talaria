@@ -4,7 +4,7 @@
 use std::{sync::Arc, time::Duration};
 
 use talaria_core::{
-    app::AppState,
+    app::{parse_profiles, AppState, ProfileInfo, DEFAULT_PROFILE},
     session::Settled,
     store::{Persisted, Store},
 };
@@ -12,7 +12,9 @@ use talaria_gateway::{
     attach::LocalAttacher,
     connector::WsConnector,
     mutate::{mutate, MutateOutcome, Mutation, MutationIntent},
-    prompt::{respond_approval, respond_clarify, submit_until_settled, SubmitOutcome},
+    prompt::{
+        respond_approval, respond_clarify, submit_until_settled, PromptIntent, SubmitOutcome,
+    },
     supervisor::{ConnState, Msg, Supervisor, SupervisorConfig},
 };
 use talaria_protocol::{
@@ -25,28 +27,69 @@ use talaria_protocol::{
         CanonicalSteerQueuedParams, ImageAttachBytesParams, ImageDetachParams,
     },
 };
-use talaria_ui::Action;
+use talaria_ui::{Action, Dispatch};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 type Apply = Box<dyn FnOnce(&mut AppState) + Send>;
 
 /// A change to app state, produced off the UI thread.
-pub struct UiUpdate(Apply);
+pub enum UiUpdate {
+    /// A change to one profile's state. Applied to that profile's state whether or not it is on screen.
+    State { profile: String, apply: Apply },
+    /// The profiles `profiles.list` reported.
+    Profiles(Vec<ProfileInfo>),
+    /// Show this profile (restored from the last run).
+    Show(String),
+}
 
 impl UiUpdate {
+    /// A state change; [`Ui::send`] stamps it with its profile.
     fn new(f: impl FnOnce(&mut AppState) + Send + 'static) -> Self {
-        Self(Box::new(f))
+        Self::State {
+            profile: String::new(),
+            apply: Box::new(f),
+        }
     }
     pub fn from_box(f: Apply) -> Self {
-        Self(f)
-    }
-
-    pub fn apply(self, s: &mut AppState) {
-        (self.0)(s)
+        Self::State {
+            profile: DEFAULT_PROFILE.to_owned(),
+            apply: f,
+        }
     }
 }
 
-static PERSIST: std::sync::OnceLock<UnboundedSender<Persisted>> = std::sync::OnceLock::new();
+/// The channel to the UI for one profile's connection: whatever it sends lands on that profile's state.
+#[derive(Clone)]
+pub struct Ui {
+    tx: UnboundedSender<UiUpdate>,
+    profile: String,
+}
+
+impl Ui {
+    fn new(tx: UnboundedSender<UiUpdate>, profile: &str) -> Self {
+        Self {
+            tx,
+            profile: profile.to_owned(),
+        }
+    }
+
+    fn send(&self, mut u: UiUpdate) -> Result<(), ()> {
+        if let UiUpdate::State { profile, .. } = &mut u {
+            if profile.is_empty() {
+                *profile = self.profile.clone();
+            }
+        }
+        self.tx.send(u).map_err(|_| ())
+    }
+}
+
+/// What the writer is told: one profile's unsent messages and drafts, or which profile is on screen.
+enum PersistMsg {
+    State(String, Persisted),
+    Active(String),
+}
+
+static PERSIST: std::sync::OnceLock<UnboundedSender<PersistMsg>> = std::sync::OnceLock::new();
 
 fn state_dir() -> std::path::PathBuf {
     let home = std::env::var_os("HOME")
@@ -55,61 +98,61 @@ fn state_dir() -> std::path::PathBuf {
     home.join("Library/Application Support/Talaria")
 }
 
-/// Asks the writer to save the current unsent messages and drafts.
-fn persist(ui: &UnboundedSender<UiUpdate>) {
+/// Asks the writer to save this profile's unsent messages and drafts.
+fn persist(ui: &Ui) {
     let _ = ui.send(UiUpdate::new(|s| {
         if let Some(tx) = PERSIST.get() {
-            let _ = tx.send(s.persisted());
+            let _ = tx.send(PersistMsg::State(s.profile.clone(), s.persisted()));
         }
     }));
 }
 
 const SUBMIT_PATIENCE: Duration = Duration::from_secs(120);
 
-pub async fn run(mut actions: UnboundedReceiver<Action>, ui: UnboundedSender<UiUpdate>) {
-    let connector = WsConnector {
-        attacher: LocalAttacher::default(),
-    };
-    let (sup, mut msgs) = Supervisor::spawn(connector, SupervisorConfig::default());
-    let sup = Arc::new(sup);
+/// One gateway connection per profile, created the first time the profile is used.
+struct Hub {
+    ui: UnboundedSender<UiUpdate>,
+    sups: std::sync::Mutex<std::collections::HashMap<String, Arc<Supervisor>>>,
+    /// Unsent messages from the last run, by profile, resent once that profile connects.
+    restored: Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<PromptIntent>>>>,
+}
 
-    // Durable state: unsent messages (resent with their original input_id) and drafts.
-    let store = Store::new(&state_dir());
-    let saved = store.load();
-    let (persist_tx, mut persist_rx) = tokio::sync::mpsc::unbounded_channel::<Persisted>();
-    tokio::spawn(async move {
-        let mut last: Option<Persisted> = None;
-        while let Some(mut next) = persist_rx.recv().await {
-            while let Ok(newer) = persist_rx.try_recv() {
-                next = newer; // only the latest matters
-            }
-            if last.as_ref() != Some(&next) {
-                match store.save(&next) {
-                    Ok(()) => last = Some(next),
-                    Err(e) => tracing::warn!("could not save state: {e}"),
-                }
-            }
+impl Hub {
+    /// The supervisor for `profile`, started if this is its first use.
+    fn ensure(&self, profile: &str) -> Arc<Supervisor> {
+        let mut sups = self.sups.lock().unwrap();
+        if let Some(s) = sups.get(profile) {
+            return s.clone();
         }
-    });
-    PERSIST.get_or_init(|| persist_tx);
-    let restored: Vec<talaria_gateway::prompt::PromptIntent> =
-        saved.unsent.iter().cloned().map(Into::into).collect();
-    {
-        let (drafts, intents) = (saved.drafts.clone(), restored.clone());
-        let _ = ui.send(UiUpdate::new(move |s| {
-            s.drafts = drafts.into_iter().collect();
-            for i in &intents {
-                s.session_mut(&i.session_id).restore_intent(i);
-            }
-        }));
+        let named = (profile != DEFAULT_PROFILE).then(|| profile.to_owned());
+        let connector = WsConnector {
+            attacher: LocalAttacher {
+                profile: named.clone(),
+                ..LocalAttacher::default()
+            },
+        };
+        let cfg = SupervisorConfig {
+            profile: named,
+            ..SupervisorConfig::default()
+        };
+        let (sup, msgs) = Supervisor::spawn(connector, cfg);
+        let sup = Arc::new(sup);
+        sups.insert(profile.to_owned(), sup.clone());
+        self.forward(profile, sup.clone(), msgs);
+        sup
     }
-    let restored = Arc::new(tokio::sync::Mutex::new(restored));
 
-    // Gateway messages -> state. A server request is answered here, never shown.
-    {
-        let ui = ui.clone();
-        let sup = sup.clone();
-        let restored = restored.clone();
+    /// Gateway messages -> that profile's state. A server request is answered here, never shown.
+    fn forward(
+        &self,
+        profile: &str,
+        sup: Arc<Supervisor>,
+        mut msgs: tokio::sync::mpsc::UnboundedReceiver<Msg>,
+    ) {
+        let ui = Ui::new(self.ui.clone(), profile);
+        let raw_ui = self.ui.clone();
+        let restored = self.restored.clone();
+        let profile = profile.to_owned();
         tokio::spawn(async move {
             while let Some(msg) = msgs.recv().await {
                 let connected = matches!(&msg, Msg::State(ConnState::Connected { .. }));
@@ -127,8 +170,13 @@ pub async fn run(mut actions: UnboundedReceiver<Action>, ui: UnboundedSender<UiU
                 }
                 if connected {
                     refresh_list(&sup, &ui).await;
+                    refresh_profiles(&sup, &raw_ui).await;
                     // Resend what a previous run left unconfirmed, once; the gateway dedupes by input_id.
-                    let pending = std::mem::take(&mut *restored.lock().await);
+                    let pending = restored
+                        .lock()
+                        .unwrap()
+                        .remove(&profile)
+                        .unwrap_or_default();
                     for intent in pending {
                         let (sup, ui) = (sup.clone(), ui.clone());
                         tokio::spawn(async move {
@@ -141,17 +189,121 @@ pub async fn run(mut actions: UnboundedReceiver<Action>, ui: UnboundedSender<UiU
             }
         });
     }
+}
 
-    while let Some(action) = actions.recv().await {
-        let sup = sup.clone();
-        let ui = ui.clone();
+/// What `profiles.list` says; any connected gateway lists them all.
+async fn refresh_profiles(sup: &Supervisor, ui: &UnboundedSender<UiUpdate>) {
+    let Some(rpc) = sup.rpc() else { return };
+    match rpc
+        .call_raw(
+            "profiles.list",
+            serde_json::json!({}),
+            Duration::from_secs(20),
+        )
+        .await
+    {
+        Ok(v) => {
+            let _ = ui.send(UiUpdate::Profiles(parse_profiles(&v)));
+        }
+        Err(e) => tracing::warn!("profiles.list failed: {e}"),
+    }
+}
+
+pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<UiUpdate>) {
+    // Durable state: unsent messages (resent with their original input_id) and drafts.
+    let store = Store::new(&state_dir());
+    let saved = store.load();
+    let (persist_tx, mut persist_rx) = tokio::sync::mpsc::unbounded_channel::<PersistMsg>();
+    tokio::spawn(async move {
+        let mut per_profile: std::collections::BTreeMap<String, Persisted> = Default::default();
+        let mut active: Option<String> = None;
+        let mut last: Option<Persisted> = None;
+        while let Some(first) = persist_rx.recv().await {
+            let mut batch = vec![first];
+            while let Ok(newer) = persist_rx.try_recv() {
+                batch.push(newer); // only the latest per profile matters
+            }
+            for m in batch {
+                match m {
+                    PersistMsg::State(p, st) => {
+                        per_profile.insert(p, st);
+                    }
+                    PersistMsg::Active(p) => active = Some(p),
+                }
+            }
+            let mut merged = Persisted {
+                active_profile: active.clone(),
+                ..Persisted::default()
+            };
+            for st in per_profile.values() {
+                merged.unsent.extend(st.unsent.iter().cloned());
+                merged.drafts.extend(st.drafts.clone());
+            }
+            if last.as_ref() != Some(&merged) {
+                match store.save(&merged) {
+                    Ok(()) => last = Some(merged),
+                    Err(e) => tracing::warn!("could not save state: {e}"),
+                }
+            }
+        }
+    });
+    PERSIST.get_or_init(|| persist_tx);
+
+    // Unsent messages by profile. A profile with some is connected at launch so they are resent.
+    let mut by_profile: std::collections::HashMap<String, Vec<PromptIntent>> = Default::default();
+    for r in saved.unsent.iter().cloned() {
+        by_profile
+            .entry(r.profile.clone())
+            .or_default()
+            .push(r.into());
+    }
+    let hub = Arc::new(Hub {
+        ui: ui.clone(),
+        sups: Default::default(),
+        restored: Arc::new(std::sync::Mutex::new(by_profile.clone())),
+    });
+    for (profile, intents) in &by_profile {
+        let (drafts, intents) = (saved.drafts.clone(), intents.clone());
+        let _ = Ui::new(ui.clone(), profile).send(UiUpdate::new(move |s| {
+            s.drafts = drafts.into_iter().collect();
+            for i in &intents {
+                s.session_mut(&i.session_id).restore_intent(i);
+            }
+        }));
+    }
+    let start = saved
+        .active_profile
+        .clone()
+        .filter(|p| talaria_core::is_plain_profile_name(p))
+        .unwrap_or_else(|| DEFAULT_PROFILE.to_owned());
+    if start != DEFAULT_PROFILE {
+        let _ = ui.send(UiUpdate::Show(start.clone()));
+    }
+    hub.ensure(&start);
+    for profile in by_profile.keys() {
+        hub.ensure(profile);
+    }
+
+    while let Some(Dispatch { profile, action }) = actions.recv().await {
+        if !talaria_core::is_plain_profile_name(&profile) {
+            tracing::warn!("dropping an action for an invalid profile name");
+            continue;
+        }
+        if matches!(action, Action::ConnectProfile) {
+            if let Some(tx) = PERSIST.get() {
+                let _ = tx.send(PersistMsg::Active(profile.clone()));
+            }
+            hub.ensure(&profile);
+            continue;
+        }
+        let sup = hub.ensure(&profile);
+        let ui = Ui::new(ui.clone(), &profile);
         // Each action runs on its own task so a slow call never blocks the next click.
         tokio::spawn(async move { handle(action, sup, ui).await });
     }
-    sup.shutdown();
 }
 
-async fn refresh_list(sup: &Supervisor, ui: &UnboundedSender<UiUpdate>) {
+async fn refresh_list(sup: &Supervisor, ui: &Ui) {
     // The generation is taken on the UI thread so only the newest refresh applies.
     let (gen_tx, gen_rx) = tokio::sync::oneshot::channel();
     let _ = ui.send(UiUpdate::new(move |s| {
@@ -196,12 +348,7 @@ async fn refresh_list(sup: &Supervisor, ui: &UnboundedSender<UiUpdate>) {
 /// Largest image sent in one message; the gateway carries it base64-encoded in one frame.
 const MAX_IMAGE_BYTES: u64 = 15 * 1024 * 1024;
 
-async fn attach_image(
-    sup: &Supervisor,
-    ui: &UnboundedSender<UiUpdate>,
-    session_id: String,
-    path: String,
-) {
+async fn attach_image(sup: &Supervisor, ui: &Ui, session_id: String, path: String) {
     use base64::Engine;
     let fail = |msg: String| {
         let sid = session_id.clone();
@@ -251,7 +398,7 @@ async fn attach_image(
     }
 }
 
-async fn open(sup: &Supervisor, ui: &UnboundedSender<UiUpdate>, id: &str) {
+async fn open(sup: &Supervisor, ui: &Ui, id: &str) {
     match sup.open_session(id).await {
         Ok(snap) => apply_snapshot(ui, id, snap),
         Err(e) => {
@@ -266,7 +413,7 @@ async fn open(sup: &Supervisor, ui: &UnboundedSender<UiUpdate>, id: &str) {
     }
 }
 
-fn apply_snapshot(ui: &UnboundedSender<UiUpdate>, id: &str, snap: CanonicalSnapshot) {
+fn apply_snapshot(ui: &Ui, id: &str, snap: CanonicalSnapshot) {
     let id = id.to_owned();
     let _ = ui.send(UiUpdate::new(move |s| {
         s.session_mut(&id).apply_snapshot(&snap, None)
@@ -285,11 +432,7 @@ fn settled(outcome: SubmitOutcome) -> Settled {
     }
 }
 
-async fn send_intent(
-    sup: &Supervisor,
-    ui: &UnboundedSender<UiUpdate>,
-    intent: talaria_gateway::prompt::PromptIntent,
-) {
+async fn send_intent(sup: &Supervisor, ui: &Ui, intent: talaria_gateway::prompt::PromptIntent) {
     let id = intent.input_id.clone();
     let session = intent.session_id.clone();
     let outcome = settled(submit_until_settled(sup, &intent, SUBMIT_PATIENCE).await);
@@ -299,7 +442,7 @@ async fn send_intent(
 }
 
 /// Runs a session edit with the revision the gateway reports now; a conflict refreshes the view.
-async fn edit(sup: &Supervisor, ui: &UnboundedSender<UiUpdate>, id: &str, m: Mutation) {
+async fn edit(sup: &Supervisor, ui: &Ui, id: &str, m: Mutation) {
     let revision = match sup.open_session(id).await {
         Ok(snap) => {
             let r = snap.revision;
@@ -328,9 +471,11 @@ async fn edit(sup: &Supervisor, ui: &UnboundedSender<UiUpdate>, id: &str, m: Mut
     }
 }
 
-async fn handle(action: Action, sup: Arc<Supervisor>, ui: UnboundedSender<UiUpdate>) {
+async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
     let sup = &*sup;
     match action {
+        // Handled by the router before it reaches a connection.
+        Action::ConnectProfile => {}
         Action::RefreshList => refresh_list(sup, &ui).await,
         Action::RetryConnection => sup.retry(),
         Action::Draft { session_id, text } => {
@@ -477,7 +622,7 @@ enum Reply {
 /// by the gateway's `.settled` event, or here if the answer never arrived.
 async fn answer(
     sup: &Supervisor,
-    ui: &UnboundedSender<UiUpdate>,
+    ui: &Ui,
     prompt: talaria_gateway::prompt::PromptRef,
     reply: Reply,
 ) {

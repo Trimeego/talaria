@@ -14,15 +14,24 @@ use talaria_gateway::prompt::PromptIntent;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntentRecord {
+    /// The profile whose gateway this message belongs to. Records from before profiles existed
+    /// have none and belong to the default profile.
+    #[serde(default = "default_profile")]
+    pub profile: String,
     pub session_id: String,
     pub input_id: String,
     pub text: String,
     pub queued: bool,
 }
 
+fn default_profile() -> String {
+    crate::app::DEFAULT_PROFILE.to_owned()
+}
+
 impl From<&PromptIntent> for IntentRecord {
     fn from(i: &PromptIntent) -> Self {
         Self {
+            profile: default_profile(),
             session_id: i.session_id.clone(),
             input_id: i.input_id.clone(),
             text: i.text.clone(),
@@ -49,6 +58,9 @@ pub struct Persisted {
     /// Draft text by durable session id. Empty drafts are not stored.
     #[serde(default)]
     pub drafts: BTreeMap<String, String>,
+    /// The profile on screen when the app last ran.
+    #[serde(default)]
+    pub active_profile: Option<String>,
 }
 
 pub struct Store {
@@ -97,6 +109,15 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_record_from_before_profiles_belongs_to_the_default_profile() {
+        let old = r#"{"session_id":"s","input_id":"i","text":"t","queued":false}"#;
+        let r: IntentRecord = serde_json::from_str(old).unwrap();
+        assert_eq!(r.profile, "default");
+        let p: Persisted = serde_json::from_str(r#"{"unsent":[],"drafts":{}}"#).unwrap();
+        assert_eq!(p.active_profile, None);
+    }
+
     use super::*;
 
     fn temp() -> PathBuf {

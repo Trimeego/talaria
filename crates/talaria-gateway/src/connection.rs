@@ -52,7 +52,16 @@ pub async fn establish(
     transport: Transport,
     step_timeout: Duration,
 ) -> Result<Connected, GatewayError> {
-    let (rpc, mut incoming) = Rpc::start(transport);
+    establish_for(transport, step_timeout, None).await
+}
+
+/// [`establish`] for a connection that serves one named profile.
+pub async fn establish_for(
+    transport: Transport,
+    step_timeout: Duration,
+    profile: Option<String>,
+) -> Result<Connected, GatewayError> {
+    let (rpc, mut incoming) = Rpc::start_for(transport, profile);
     let mut early = VecDeque::new();
 
     let ready = loop {

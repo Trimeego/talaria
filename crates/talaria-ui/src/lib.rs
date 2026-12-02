@@ -5,8 +5,10 @@ mod composer;
 mod root;
 mod theme;
 
+use std::collections::HashMap;
+
 use gpui::{Context, EventEmitter};
-use talaria_core::app::AppState;
+use talaria_core::app::{AppState, ProfileInfo};
 use talaria_gateway::prompt::PromptRef;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -50,6 +52,8 @@ pub enum Action {
         session_id: String,
         path: String,
     },
+    /// Connect a profile's gateway if it is not connected, and remember it as the one on screen.
+    ConnectProfile,
     Interrupt {
         session_id: String,
         execution_generation: i64,
@@ -87,31 +91,103 @@ pub enum Action {
     },
 }
 
+/// An action and the profile it was dispatched for. The backend routes by this stamp, so an action
+/// cannot follow the user to another profile's gateway after a switch.
+pub struct Dispatch {
+    pub profile: String,
+    pub action: Action,
+}
+
 pub struct Model {
+    /// The profile on screen.
     pub state: AppState,
-    actions: UnboundedSender<Action>,
+    /// Every other profile's state, kept (not cleared) while another is shown.
+    parked: HashMap<String, AppState>,
+    pub profiles: Vec<ProfileInfo>,
+    actions: UnboundedSender<Dispatch>,
 }
 
 pub struct Changed;
 impl EventEmitter<Changed> for Model {}
 
 impl Model {
-    pub fn new(actions: UnboundedSender<Action>) -> Self {
+    pub fn new(actions: UnboundedSender<Dispatch>) -> Self {
         Self {
             state: AppState::new(),
+            parked: HashMap::new(),
+            profiles: Vec::new(),
             actions,
         }
     }
 
+    /// Sends an action for the profile on screen.
     pub fn dispatch(&self, a: Action) {
-        // The receiver lives as long as the app; a closed channel means we are shutting down.
-        let _ = self.actions.send(a);
+        self.dispatch_to(&self.state.profile, a);
     }
 
-    /// Mutates state and redraws.
+    pub fn dispatch_to(&self, profile: &str, a: Action) {
+        // The receiver lives as long as the app; a closed channel means we are shutting down.
+        let _ = self.actions.send(Dispatch {
+            profile: profile.to_owned(),
+            action: a,
+        });
+    }
+
+    /// Mutates the on-screen profile's state and redraws.
     pub fn update_state(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut AppState)) {
         f(&mut self.state);
         cx.emit(Changed);
         cx.notify();
+    }
+
+    /// Applies a change to one profile's state: the one on screen, or a parked one.
+    pub fn update_profile(
+        &mut self,
+        profile: &str,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut AppState),
+    ) {
+        if profile == self.state.profile {
+            f(&mut self.state);
+        } else {
+            f(self
+                .parked
+                .entry(profile.to_owned())
+                .or_insert_with(|| AppState::for_profile(profile)));
+        }
+        cx.emit(Changed);
+        cx.notify();
+    }
+
+    pub fn set_profiles(&mut self, profiles: Vec<ProfileInfo>, cx: &mut Context<Self>) {
+        self.profiles = profiles;
+        cx.emit(Changed);
+        cx.notify();
+    }
+
+    /// Shows another profile. Its state is parked, not cleared, and its gateway is connected if it is
+    /// not already.
+    pub fn switch_profile(&mut self, name: &str, cx: &mut Context<Self>) {
+        if name == self.state.profile {
+            return;
+        }
+        let next = self
+            .parked
+            .remove(name)
+            .unwrap_or_else(|| AppState::for_profile(name));
+        let old = std::mem::replace(&mut self.state, next);
+        self.parked.insert(old.profile.clone(), old);
+        self.dispatch_to(name, Action::ConnectProfile);
+        cx.emit(Changed);
+        cx.notify();
+    }
+
+    /// Whether a profile other than the one on screen has something waiting on the user.
+    pub fn parked_needs_you(&self, profile: &str) -> bool {
+        self.parked.get(profile).is_some_and(|s| s.needs_you())
+    }
+
+    pub fn needs_you_elsewhere(&self) -> bool {
+        self.parked.values().any(AppState::needs_you)
     }
 }

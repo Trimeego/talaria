@@ -5,6 +5,8 @@ pub trait Method {
     const NAME: &'static str;
     /// True when the method is in the `hermes-gateway-v1` canonical catalog.
     const CANONICAL: bool;
+    /// True when the method's params have a `profile` field, so a connection can pin it.
+    const TAKES_PROFILE: bool;
     type Params: ::serde::Serialize;
     type Result: ::serde::de::DeserializeOwned;
 }
@@ -12,6 +14,7 @@ pub struct A2aForward;
 impl Method for A2aForward {
     const NAME: &'static str = "a2a.forward";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::A2aForwardParams;
     type Result = t::A2aForwardResult;
 }
@@ -19,6 +22,7 @@ pub struct AgentsList;
 impl Method for AgentsList {
     const NAME: &'static str = "agents.list";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::AgentsListParams;
     type Result = t::AgentsListResult;
 }
@@ -26,6 +30,7 @@ pub struct ApprovalPending;
 impl Method for ApprovalPending {
     const NAME: &'static str = "approval.pending";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ApprovalPendingParams;
     type Result = t::ApprovalPendingResult;
 }
@@ -33,6 +38,7 @@ pub struct ApprovalReceived;
 impl Method for ApprovalReceived {
     const NAME: &'static str = "approval.received";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ApprovalReceivedParams;
     type Result = t::ApprovalReceivedResult;
 }
@@ -40,6 +46,7 @@ pub struct ApprovalRespond;
 impl Method for ApprovalRespond {
     const NAME: &'static str = "approval.respond";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalApprovalParams;
     type Result = t::PromptResponseResult;
 }
@@ -47,6 +54,7 @@ pub struct BillingAutoReload;
 impl Method for BillingAutoReload {
     const NAME: &'static str = "billing.auto_reload";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::BillingAutoReloadParams;
     type Result = t::BillingMutationResult;
 }
@@ -54,6 +62,7 @@ pub struct BillingCharge;
 impl Method for BillingCharge {
     const NAME: &'static str = "billing.charge";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::BillingChargeParams;
     type Result = t::BillingChargeResult;
 }
@@ -61,6 +70,7 @@ pub struct BillingChargeStatus;
 impl Method for BillingChargeStatus {
     const NAME: &'static str = "billing.charge_status";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::BillingChargeStatusParams;
     type Result = t::BillingChargeStatusResult;
 }
@@ -68,6 +78,7 @@ pub struct BillingKeepGoingOnCredits;
 impl Method for BillingKeepGoingOnCredits {
     const NAME: &'static str = "billing.keep_going_on_credits";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::BillingKeepGoingOnCreditsParams;
     type Result = t::BillingMutationResult;
 }
@@ -75,6 +86,7 @@ pub struct BillingState;
 impl Method for BillingState {
     const NAME: &'static str = "billing.state";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::BillingStateResult;
 }
@@ -82,6 +94,7 @@ pub struct BillingStepUp;
 impl Method for BillingStepUp {
     const NAME: &'static str = "billing.step_up";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::BillingStepUpParams;
     type Result = t::BillingStepUpResult;
 }
@@ -89,6 +102,7 @@ pub struct BotDeliveryList;
 impl Method for BotDeliveryList {
     const NAME: &'static str = "bot_delivery.list";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::BotDeliveryListParams;
     type Result = t::BotDeliveryListResult;
 }
@@ -96,6 +110,7 @@ pub struct BotRelayCancel;
 impl Method for BotRelayCancel {
     const NAME: &'static str = "bot_relay.cancel";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalBotCancelParams;
     type Result = t::CanonicalBotCancelResult;
 }
@@ -103,6 +118,7 @@ pub struct BotRelayDeliver;
 impl Method for BotRelayDeliver {
     const NAME: &'static str = "bot_relay.deliver";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalBotDeliverParams;
     type Result = t::BotRelayDeliverResult;
 }
@@ -110,6 +126,7 @@ pub struct BotRelayOutboxDrain;
 impl Method for BotRelayOutboxDrain {
     const NAME: &'static str = "bot_relay.outbox.drain";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::BotRelayOutboxDrainParams;
     type Result = t::BotRelayOutboxDrainResult;
 }
@@ -117,6 +134,7 @@ pub struct BotRelayReply;
 impl Method for BotRelayReply {
     const NAME: &'static str = "bot_relay.reply";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::BotRelayReplyParams;
     type Result = t::OkResult;
 }
@@ -124,6 +142,7 @@ pub struct BotRelayRosterSync;
 impl Method for BotRelayRosterSync {
     const NAME: &'static str = "bot_relay.roster.sync";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::BotRelayRosterSyncParams;
     type Result = t::BotRelayRosterSyncResult;
 }
@@ -131,6 +150,7 @@ pub struct BotRelaySettle;
 impl Method for BotRelaySettle {
     const NAME: &'static str = "bot_relay.settle";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalBotDeliverParams;
     type Result = t::BotRelayDeliverResult;
 }
@@ -138,6 +158,7 @@ pub struct BrowserManage;
 impl Method for BrowserManage {
     const NAME: &'static str = "browser.manage";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::BrowserManageParams;
     type Result = t::BrowserManageResult;
 }
@@ -145,6 +166,7 @@ pub struct ClarifyLock;
 impl Method for ClarifyLock {
     const NAME: &'static str = "clarify.lock";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ClarifyLockParams;
     type Result = t::ClarifyLockResult;
 }
@@ -152,6 +174,7 @@ pub struct ClarifyRespond;
 impl Method for ClarifyRespond {
     const NAME: &'static str = "clarify.respond";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::ClarifyRespondParams;
     type Result = t::PromptResponseResult;
 }
@@ -159,6 +182,7 @@ pub struct CliExec;
 impl Method for CliExec {
     const NAME: &'static str = "cli.exec";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CliExecParams;
     type Result = t::CliExecResult;
 }
@@ -166,6 +190,7 @@ pub struct ClientActivity;
 impl Method for ClientActivity {
     const NAME: &'static str = "client.activity";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::ClientActivityParams;
     type Result = t::EmptyResult;
 }
@@ -173,6 +198,7 @@ pub struct ClientCapabilities;
 impl Method for ClientCapabilities {
     const NAME: &'static str = "client.capabilities";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::ClientCapabilitiesParams;
     type Result = t::ClientCapabilitiesResult;
 }
@@ -180,6 +206,7 @@ pub struct ClipboardPaste;
 impl Method for ClipboardPaste {
     const NAME: &'static str = "clipboard.paste";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ClipboardPasteParams;
     type Result = t::AttachedImageResult;
 }
@@ -187,6 +214,7 @@ pub struct CommandDispatch;
 impl Method for CommandDispatch {
     const NAME: &'static str = "command.dispatch";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CommandDispatchParams;
     type Result = t::CommandDispatchResult;
 }
@@ -194,6 +222,7 @@ pub struct CommandObserve;
 impl Method for CommandObserve {
     const NAME: &'static str = "command.observe";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CommandObserveParams;
     type Result = t::CommandObserveResult;
 }
@@ -201,6 +230,7 @@ pub struct CommandResolve;
 impl Method for CommandResolve {
     const NAME: &'static str = "command.resolve";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CommandResolveParams;
     type Result = t::CommandResolveResult;
 }
@@ -208,6 +238,7 @@ pub struct CommandsCatalog;
 impl Method for CommandsCatalog {
     const NAME: &'static str = "commands.catalog";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CommandsCatalogParams;
     type Result = t::CommandsCatalogResult;
 }
@@ -215,6 +246,7 @@ pub struct CompletePath;
 impl Method for CompletePath {
     const NAME: &'static str = "complete.path";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CompletePathParams;
     type Result = t::CompletionItemsResult;
 }
@@ -222,6 +254,7 @@ pub struct CompleteSlash;
 impl Method for CompleteSlash {
     const NAME: &'static str = "complete.slash";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CompleteSlashParams;
     type Result = t::CompleteSlashResult;
 }
@@ -229,6 +262,7 @@ pub struct ConfigGet;
 impl Method for ConfigGet {
     const NAME: &'static str = "config.get";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ConfigGetParams;
     type Result = t::CanonicalConfigGetResult;
 }
@@ -236,6 +270,7 @@ pub struct ConfigSet;
 impl Method for ConfigSet {
     const NAME: &'static str = "config.set";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalConfigSetParams;
     type Result = t::ConfigSetResult;
 }
@@ -243,6 +278,7 @@ pub struct ConfigShow;
 impl Method for ConfigShow {
     const NAME: &'static str = "config.show";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ConfigShowParams;
     type Result = t::ConfigShowResult;
 }
@@ -250,6 +286,7 @@ pub struct ConnectionRespond;
 impl Method for ConnectionRespond {
     const NAME: &'static str = "connection.respond";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ConnectionRespondParams;
     type Result = t::ConnectionRespondResult;
 }
@@ -257,6 +294,7 @@ pub struct ConnectorsAccounts;
 impl Method for ConnectorsAccounts {
     const NAME: &'static str = "connectors.accounts";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ConnectorAccountsParams;
     type Result = t::ConnectorAccountsResult;
 }
@@ -264,6 +302,7 @@ pub struct ConnectorsAccountsRemove;
 impl Method for ConnectorsAccountsRemove {
     const NAME: &'static str = "connectors.accounts.remove";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ConnectorAccountsRemoveParams;
     type Result = t::ConnectorAccountsRemoveResult;
 }
@@ -271,6 +310,7 @@ pub struct ConnectorsAccountsRename;
 impl Method for ConnectorsAccountsRename {
     const NAME: &'static str = "connectors.accounts.rename";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ConnectorAccountsRenameParams;
     type Result = t::ConnectorAccountRow;
 }
@@ -278,6 +318,7 @@ pub struct ConnectorsCatalog;
 impl Method for ConnectorsCatalog {
     const NAME: &'static str = "connectors.catalog";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::ConnectorsCatalogResult;
 }
@@ -285,6 +326,7 @@ pub struct ConnectorsConnect;
 impl Method for ConnectorsConnect {
     const NAME: &'static str = "connectors.connect";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ConnectorsConnectParams;
     type Result = t::ConnectorsConnectResult;
 }
@@ -292,6 +334,7 @@ pub struct ConnectorsList;
 impl Method for ConnectorsList {
     const NAME: &'static str = "connectors.list";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ConnectorsListParams;
     type Result = t::ConnectorsListResult;
 }
@@ -299,6 +342,7 @@ pub struct ConnectorsOperationStatus;
 impl Method for ConnectorsOperationStatus {
     const NAME: &'static str = "connectors.operation.status";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ConnectionOperationParams;
     type Result = t::ConnectionOperationStatus;
 }
@@ -306,6 +350,7 @@ pub struct ConnectorsOperationWake;
 impl Method for ConnectorsOperationWake {
     const NAME: &'static str = "connectors.operation.wake";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ConnectionOperationParams;
     type Result = t::ConnectionWakeResult;
 }
@@ -313,6 +358,7 @@ pub struct ConnectorsPolicyGet;
 impl Method for ConnectorsPolicyGet {
     const NAME: &'static str = "connectors.policy.get";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::ConnectorPolicyGetResult;
 }
@@ -320,6 +366,7 @@ pub struct ConnectorsPolicySet;
 impl Method for ConnectorsPolicySet {
     const NAME: &'static str = "connectors.policy.set";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ConnectorPolicySetParams;
     type Result = t::ConnectorPolicySetResult;
 }
@@ -327,6 +374,7 @@ pub struct ConnectorsTools;
 impl Method for ConnectorsTools {
     const NAME: &'static str = "connectors.tools";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ConnectorToolsParams;
     type Result = t::ConnectorToolsResult;
 }
@@ -334,6 +382,7 @@ pub struct CronCancel;
 impl Method for CronCancel {
     const NAME: &'static str = "cron.cancel";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::CronAdmissionParams;
     type Result = t::CronCancelResult;
 }
@@ -341,6 +390,7 @@ pub struct CronManage;
 impl Method for CronManage {
     const NAME: &'static str = "cron.manage";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CronManageParams;
     type Result = t::CronManageResult;
 }
@@ -348,6 +398,7 @@ pub struct CronRecover;
 impl Method for CronRecover {
     const NAME: &'static str = "cron.recover";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::CronRunParams;
     type Result = t::CronStatusResult;
 }
@@ -355,6 +406,7 @@ pub struct CronStatus;
 impl Method for CronStatus {
     const NAME: &'static str = "cron.status";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::CronAdmissionParams;
     type Result = t::CronStatusResult;
 }
@@ -362,6 +414,7 @@ pub struct CronSubmit;
 impl Method for CronSubmit {
     const NAME: &'static str = "cron.submit";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::CronRunParams;
     type Result = t::CronSubmitResult;
 }
@@ -369,6 +422,7 @@ pub struct DelegationPause;
 impl Method for DelegationPause {
     const NAME: &'static str = "delegation.pause";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::DelegationPauseParams;
     type Result = t::DelegationPauseResult;
 }
@@ -376,6 +430,7 @@ pub struct DelegationStatus;
 impl Method for DelegationStatus {
     const NAME: &'static str = "delegation.status";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::DelegationStatusResult;
 }
@@ -383,6 +438,7 @@ pub struct DiagnosticsShareNous;
 impl Method for DiagnosticsShareNous {
     const NAME: &'static str = "diagnostics.share_nous";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::DiagnosticsShareNousParams;
     type Result = t::DiagnosticsShareNousResult;
 }
@@ -390,6 +446,7 @@ pub struct DisplayInstall;
 impl Method for DisplayInstall {
     const NAME: &'static str = "display.install";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::DisplayInstallResult;
 }
@@ -397,6 +454,7 @@ pub struct DisplayLeaseAcquire;
 impl Method for DisplayLeaseAcquire {
     const NAME: &'static str = "display.lease.acquire";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::DisplayLeaseAcquireParams;
     type Result = t::DisplayLeaseResult;
 }
@@ -404,6 +462,7 @@ pub struct DisplayLeaseRelease;
 impl Method for DisplayLeaseRelease {
     const NAME: &'static str = "display.lease.release";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::DisplayLeaseReleaseParams;
     type Result = t::DisplayLeaseResult;
 }
@@ -411,6 +470,7 @@ pub struct DisplayObserve;
 impl Method for DisplayObserve {
     const NAME: &'static str = "display.observe";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::DisplayObserveParams;
     type Result = t::DisplayObserveResult;
 }
@@ -418,6 +478,7 @@ pub struct DisplayStart;
 impl Method for DisplayStart {
     const NAME: &'static str = "display.start";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::DisplayStatus;
 }
@@ -425,6 +486,7 @@ pub struct DisplayStatus;
 impl Method for DisplayStatus {
     const NAME: &'static str = "display.status";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::DisplayStatus;
 }
@@ -432,6 +494,7 @@ pub struct DisplayStop;
 impl Method for DisplayStop {
     const NAME: &'static str = "display.stop";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::DisplayStopParams;
     type Result = t::DisplayStopResult;
 }
@@ -439,6 +502,7 @@ pub struct DisplaySwitchSandboxImage;
 impl Method for DisplaySwitchSandboxImage {
     const NAME: &'static str = "display.switchSandboxImage";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::DisplaySwitchSandboxImageParams;
     type Result = t::DisplaySwitchSandboxImageResult;
 }
@@ -446,6 +510,7 @@ pub struct DisplayThumbnail;
 impl Method for DisplayThumbnail {
     const NAME: &'static str = "display.thumbnail";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::DisplayThumbnailResult;
 }
@@ -453,6 +518,7 @@ pub struct FileAttach;
 impl Method for FileAttach {
     const NAME: &'static str = "file.attach";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::FileAttachParams;
     type Result = t::FileAttachResult;
 }
@@ -460,6 +526,7 @@ pub struct FreeTierAckNotice;
 impl Method for FreeTierAckNotice {
     const NAME: &'static str = "free_tier.ack_notice";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::FreeTierAckNoticeResult;
 }
@@ -467,6 +534,7 @@ pub struct FreeTierChallengeResult;
 impl Method for FreeTierChallengeResult {
     const NAME: &'static str = "free_tier.challenge_result";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::FreeTierChallengeResultParams;
     type Result = t::FreeTierChallengeResult;
 }
@@ -474,6 +542,7 @@ pub struct FreeTierClaimNudge;
 impl Method for FreeTierClaimNudge {
     const NAME: &'static str = "free_tier.claim_nudge";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::FreeTierClaimNudgeParams;
     type Result = t::FreeTierClaimNudgeResult;
 }
@@ -481,6 +550,7 @@ pub struct FreeTierProvision;
 impl Method for FreeTierProvision {
     const NAME: &'static str = "free_tier.provision";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::FreeTierProvisionResult;
 }
@@ -488,6 +558,7 @@ pub struct FreeTierStatus;
 impl Method for FreeTierStatus {
     const NAME: &'static str = "free_tier.status";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::FreeTierStatusResult;
 }
@@ -495,6 +566,7 @@ pub struct GatewayCapabilities;
 impl Method for GatewayCapabilities {
     const NAME: &'static str = "gateway.capabilities";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::PingParams;
     type Result = t::GatewayCapabilitiesResult;
 }
@@ -502,6 +574,7 @@ pub struct GroupsApprove;
 impl Method for GroupsApprove {
     const NAME: &'static str = "groups.approve";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalRoomApproveParams;
     type Result = t::GroupsApproveResult;
 }
@@ -509,6 +582,7 @@ pub struct GroupsAttachmentDownload;
 impl Method for GroupsAttachmentDownload {
     const NAME: &'static str = "groups.attachment.download";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::GroupsAttachmentDownloadParams;
     type Result = t::RoomAttachmentBytes;
 }
@@ -516,6 +590,7 @@ pub struct GroupsAttachmentUpload;
 impl Method for GroupsAttachmentUpload {
     const NAME: &'static str = "groups.attachment.upload";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::GroupsAttachmentUploadParams;
     type Result = t::RoomAttachment;
 }
@@ -523,6 +598,7 @@ pub struct GroupsCapabilities;
 impl Method for GroupsCapabilities {
     const NAME: &'static str = "groups.capabilities";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::GroupsCapabilitiesParams;
     type Result = t::GroupsCapabilitiesResult;
 }
@@ -530,6 +606,7 @@ pub struct GroupsContext;
 impl Method for GroupsContext {
     const NAME: &'static str = "groups.context";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::GroupsContextParams;
     type Result = t::GroupsContextResult;
 }
@@ -537,6 +614,7 @@ pub struct GroupsContinue;
 impl Method for GroupsContinue {
     const NAME: &'static str = "groups.continue";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::GroupsContinueParams;
     type Result = t::GroupsContinueResult;
 }
@@ -544,6 +622,7 @@ pub struct GroupsCreate;
 impl Method for GroupsCreate {
     const NAME: &'static str = "groups.create";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalRoomCreateParams;
     type Result = t::GroupsCreateResult;
 }
@@ -551,6 +630,7 @@ pub struct GroupsDemote;
 impl Method for GroupsDemote {
     const NAME: &'static str = "groups.demote";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::GroupsDemoteParams;
     type Result = t::GroupsDemoteResult;
 }
@@ -558,6 +638,7 @@ pub struct GroupsDisband;
 impl Method for GroupsDisband {
     const NAME: &'static str = "groups.disband";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::GroupsDisbandParams;
     type Result = t::GroupsDisbandResult;
 }
@@ -565,6 +646,7 @@ pub struct GroupsDiscard;
 impl Method for GroupsDiscard {
     const NAME: &'static str = "groups.discard";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::GroupsDiscardParams;
     type Result = t::GroupsDiscardResult;
 }
@@ -572,6 +654,7 @@ pub struct GroupsList;
 impl Method for GroupsList {
     const NAME: &'static str = "groups.list";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::GroupsListParams;
     type Result = t::GroupsListResult;
 }
@@ -579,6 +662,7 @@ pub struct GroupsLog;
 impl Method for GroupsLog {
     const NAME: &'static str = "groups.log";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::GroupsLogParams;
     type Result = t::GroupsLogResult;
 }
@@ -586,6 +670,7 @@ pub struct GroupsPeerInvite;
 impl Method for GroupsPeerInvite {
     const NAME: &'static str = "groups.peer.invite";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalGroupsPeerInviteParams;
     type Result = t::GroupsPeerInviteResult;
 }
@@ -593,6 +678,7 @@ pub struct GroupsPeerRegister;
 impl Method for GroupsPeerRegister {
     const NAME: &'static str = "groups.peer.register";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalGroupsPeerRegisterParams;
     type Result = t::GroupsPeerRegisterResult;
 }
@@ -600,6 +686,7 @@ pub struct GroupsPeerRevoke;
 impl Method for GroupsPeerRevoke {
     const NAME: &'static str = "groups.peer.revoke";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalGroupsPeerRevokeParams;
     type Result = t::GroupsPeerRevokeResult;
 }
@@ -607,6 +694,7 @@ pub struct GroupsPromote;
 impl Method for GroupsPromote {
     const NAME: &'static str = "groups.promote";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::GroupsPromoteParams;
     type Result = t::GroupsPromoteResult;
 }
@@ -614,6 +702,7 @@ pub struct GroupsRename;
 impl Method for GroupsRename {
     const NAME: &'static str = "groups.rename";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::GroupsRenameParams;
     type Result = t::GroupsRenameResult;
 }
@@ -621,6 +710,7 @@ pub struct GroupsReplicaState;
 impl Method for GroupsReplicaState {
     const NAME: &'static str = "groups.replica_state";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::GroupsReplicaStateParams;
     type Result = t::GroupsReplicaStateResult;
 }
@@ -628,6 +718,7 @@ pub struct GroupsReplicate;
 impl Method for GroupsReplicate {
     const NAME: &'static str = "groups.replicate";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::GroupsReplicateParams;
     type Result = t::GroupsReplicateResult;
 }
@@ -635,6 +726,7 @@ pub struct GroupsRetry;
 impl Method for GroupsRetry {
     const NAME: &'static str = "groups.retry";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalRoomAttemptParams;
     type Result = t::GroupsRetryResult;
 }
@@ -642,6 +734,7 @@ pub struct GroupsSend;
 impl Method for GroupsSend {
     const NAME: &'static str = "groups.send";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::GroupsSendParams;
     type Result = t::GroupsSendResult;
 }
@@ -649,6 +742,7 @@ pub struct GroupsState;
 impl Method for GroupsState {
     const NAME: &'static str = "groups.state";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::GroupsStateParams;
     type Result = t::GroupsStateResult;
 }
@@ -656,6 +750,7 @@ pub struct GroupsStop;
 impl Method for GroupsStop {
     const NAME: &'static str = "groups.stop";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::GroupsStopParams;
     type Result = t::GroupsStopResult;
 }
@@ -663,6 +758,7 @@ pub struct HandoffFail;
 impl Method for HandoffFail {
     const NAME: &'static str = "handoff.fail";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::HandoffFailParams;
     type Result = t::HandoffFailResult;
 }
@@ -670,6 +766,7 @@ pub struct HandoffRequest;
 impl Method for HandoffRequest {
     const NAME: &'static str = "handoff.request";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::HandoffRequestParams;
     type Result = t::HandoffRequestResult;
 }
@@ -677,6 +774,7 @@ pub struct HandoffState;
 impl Method for HandoffState {
     const NAME: &'static str = "handoff.state";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionParams;
     type Result = t::HandoffStateResult;
 }
@@ -684,6 +782,7 @@ pub struct I18nCatalog;
 impl Method for I18nCatalog {
     const NAME: &'static str = "i18n.catalog";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::I18nCatalogParams;
     type Result = t::I18nCatalogResult;
 }
@@ -691,6 +790,7 @@ pub struct I18nLanguages;
 impl Method for I18nLanguages {
     const NAME: &'static str = "i18n.languages";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::I18nLanguagesResult;
 }
@@ -698,6 +798,7 @@ pub struct ImageAttach;
 impl Method for ImageAttach {
     const NAME: &'static str = "image.attach";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ImageAttachParams;
     type Result = t::AttachedImageResult;
 }
@@ -705,6 +806,7 @@ pub struct ImageAttachBytes;
 impl Method for ImageAttachBytes {
     const NAME: &'static str = "image.attach_bytes";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ImageAttachBytesParams;
     type Result = t::CanonicalAttachedImageResult;
 }
@@ -712,6 +814,7 @@ pub struct ImageDetach;
 impl Method for ImageDetach {
     const NAME: &'static str = "image.detach";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ImageDetachParams;
     type Result = t::ImageDetachResult;
 }
@@ -719,6 +822,7 @@ pub struct ImageGenerate;
 impl Method for ImageGenerate {
     const NAME: &'static str = "image.generate";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::ImageGenerateParams;
     type Result = t::ImageGenerateResult;
 }
@@ -726,6 +830,7 @@ pub struct ImageRender;
 impl Method for ImageRender {
     const NAME: &'static str = "image.render";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::ImageRenderParams;
     type Result = t::ImageRenderResult;
 }
@@ -733,6 +838,7 @@ pub struct InputDetectDrop;
 impl Method for InputDetectDrop {
     const NAME: &'static str = "input.detect_drop";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::InputDetectDropParams;
     type Result = t::InputDetectDropResult;
 }
@@ -740,6 +846,7 @@ pub struct InsightsGet;
 impl Method for InsightsGet {
     const NAME: &'static str = "insights.get";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::InsightsGetParams;
     type Result = t::InsightsGetResult;
 }
@@ -747,6 +854,7 @@ pub struct KanbanRun;
 impl Method for KanbanRun {
     const NAME: &'static str = "kanban.run";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::KanbanRunParams;
     type Result = t::KanbanRunResult;
 }
@@ -754,6 +862,7 @@ pub struct LearningDelete;
 impl Method for LearningDelete {
     const NAME: &'static str = "learning.delete";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::LearningNodeParams;
     type Result = t::LearningMutationResult;
 }
@@ -761,6 +870,7 @@ pub struct LearningDetail;
 impl Method for LearningDetail {
     const NAME: &'static str = "learning.detail";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::LearningNodeParams;
     type Result = t::LearningDetailResult;
 }
@@ -768,6 +878,7 @@ pub struct LearningEdit;
 impl Method for LearningEdit {
     const NAME: &'static str = "learning.edit";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::LearningEditParams;
     type Result = t::LearningMutationResult;
 }
@@ -775,6 +886,7 @@ pub struct LearningFrames;
 impl Method for LearningFrames {
     const NAME: &'static str = "learning.frames";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::LearningFramesParams;
     type Result = t::LearningFramesResult;
 }
@@ -782,6 +894,7 @@ pub struct LlmOneshot;
 impl Method for LlmOneshot {
     const NAME: &'static str = "llm.oneshot";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::LlmOneshotParams;
     type Result = t::LlmOneshotResult;
 }
@@ -789,6 +902,7 @@ pub struct MachineFacts;
 impl Method for MachineFacts {
     const NAME: &'static str = "machine.facts";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::Params;
     type Result = t::MachineFactsResult;
 }
@@ -796,6 +910,7 @@ pub struct McpCatalog;
 impl Method for McpCatalog {
     const NAME: &'static str = "mcp.catalog";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::McpCatalogResult;
 }
@@ -803,6 +918,7 @@ pub struct McpServersAdd;
 impl Method for McpServersAdd {
     const NAME: &'static str = "mcp.servers.add";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::McpServersAddParams;
     type Result = t::McpServersAddResult;
 }
@@ -810,6 +926,7 @@ pub struct McpServersList;
 impl Method for McpServersList {
     const NAME: &'static str = "mcp.servers.list";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::McpServersListResult;
 }
@@ -817,6 +934,7 @@ pub struct McpServersOauthCallback;
 impl Method for McpServersOauthCallback {
     const NAME: &'static str = "mcp.servers.oauth.callback";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::McpOauthCallbackParams;
     type Result = t::McpOauthCallbackResult;
 }
@@ -824,6 +942,7 @@ pub struct McpServersOauthCancel;
 impl Method for McpServersOauthCancel {
     const NAME: &'static str = "mcp.servers.oauth.cancel";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::McpOauthFlowParams;
     type Result = t::McpOauthCancelResult;
 }
@@ -831,6 +950,7 @@ pub struct McpServersOauthPoll;
 impl Method for McpServersOauthPoll {
     const NAME: &'static str = "mcp.servers.oauth.poll";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::McpOauthFlowParams;
     type Result = t::McpOauthPollResult;
 }
@@ -838,6 +958,7 @@ pub struct McpServersOauthStart;
 impl Method for McpServersOauthStart {
     const NAME: &'static str = "mcp.servers.oauth.start";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::McpOauthStartParams;
     type Result = t::McpOauthStartResult;
 }
@@ -845,6 +966,7 @@ pub struct McpServersRemove;
 impl Method for McpServersRemove {
     const NAME: &'static str = "mcp.servers.remove";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::McpServerNameParams;
     type Result = t::McpServersRemoveResult;
 }
@@ -852,6 +974,7 @@ pub struct McpServersSetApiKey;
 impl Method for McpServersSetApiKey {
     const NAME: &'static str = "mcp.servers.set_api_key";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::McpServersSetApiKeyParams;
     type Result = t::McpServersSetApiKeyResult;
 }
@@ -859,6 +982,7 @@ pub struct McpServersStatus;
 impl Method for McpServersStatus {
     const NAME: &'static str = "mcp.servers.status";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::McpServersStatusResult;
 }
@@ -866,6 +990,7 @@ pub struct McpServersTest;
 impl Method for McpServersTest {
     const NAME: &'static str = "mcp.servers.test";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::McpServerNameParams;
     type Result = t::McpServersTestResult;
 }
@@ -873,6 +998,7 @@ pub struct MessageReact;
 impl Method for MessageReact {
     const NAME: &'static str = "message.react";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::MessageReactParams;
     type Result = t::MessageReactResult;
 }
@@ -880,6 +1006,7 @@ pub struct ModelDisconnect;
 impl Method for ModelDisconnect {
     const NAME: &'static str = "model.disconnect";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::ModelDisconnectParams;
     type Result = t::ModelDisconnectResult;
 }
@@ -887,6 +1014,7 @@ pub struct ModelOptions;
 impl Method for ModelOptions {
     const NAME: &'static str = "model.options";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ModelOptionsParams;
     type Result = t::ModelOptionsResult;
 }
@@ -894,6 +1022,7 @@ pub struct ModelSaveKey;
 impl Method for ModelSaveKey {
     const NAME: &'static str = "model.save_key";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::ModelSaveKeyParams;
     type Result = t::ModelSaveKeyResult;
 }
@@ -901,6 +1030,7 @@ pub struct OnboardingSetRun;
 impl Method for OnboardingSetRun {
     const NAME: &'static str = "onboarding.set_run";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::OnboardingSetRunParams;
     type Result = t::OnboardingRunStateResult;
 }
@@ -908,6 +1038,7 @@ pub struct OnboardingSkip;
 impl Method for OnboardingSkip {
     const NAME: &'static str = "onboarding.skip";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::OnboardingSkipParams;
     type Result = t::OnboardingSkipResult;
 }
@@ -915,6 +1046,7 @@ pub struct OnboardingStart;
 impl Method for OnboardingStart {
     const NAME: &'static str = "onboarding.start";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::OnboardingStartParams;
     type Result = t::OnboardingStartResult;
 }
@@ -922,6 +1054,7 @@ pub struct OnboardingState;
 impl Method for OnboardingState {
     const NAME: &'static str = "onboarding.state";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::OnboardingStateParams;
     type Result = t::OnboardingRunStateResult;
 }
@@ -929,6 +1062,7 @@ pub struct PasteCollapse;
 impl Method for PasteCollapse {
     const NAME: &'static str = "paste.collapse";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::PasteCollapseParams;
     type Result = t::PasteCollapseResult;
 }
@@ -936,6 +1070,7 @@ pub struct PdfAttach;
 impl Method for PdfAttach {
     const NAME: &'static str = "pdf.attach";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::PdfAttachParams;
     type Result = t::PdfAttachResult;
 }
@@ -943,6 +1078,7 @@ pub struct PetCancel;
 impl Method for PetCancel {
     const NAME: &'static str = "pet.cancel";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::PetCancelParams;
     type Result = t::PetCancelResult;
 }
@@ -950,6 +1086,7 @@ pub struct PetCells;
 impl Method for PetCells {
     const NAME: &'static str = "pet.cells";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::PetCellsParams;
     type Result = t::PetCellsResult;
 }
@@ -957,6 +1094,7 @@ pub struct PetDisable;
 impl Method for PetDisable {
     const NAME: &'static str = "pet.disable";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::OkResult;
 }
@@ -964,6 +1102,7 @@ pub struct PetExport;
 impl Method for PetExport {
     const NAME: &'static str = "pet.export";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::PetSlugParams;
     type Result = t::PetExportResult;
 }
@@ -971,6 +1110,7 @@ pub struct PetGallery;
 impl Method for PetGallery {
     const NAME: &'static str = "pet.gallery";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::PetGalleryParams;
     type Result = t::PetGalleryResult;
 }
@@ -978,6 +1118,7 @@ pub struct PetGenerate;
 impl Method for PetGenerate {
     const NAME: &'static str = "pet.generate";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::PetGenerateParams;
     type Result = t::PetGenerateResult;
 }
@@ -985,6 +1126,7 @@ pub struct PetGenerateStatus;
 impl Method for PetGenerateStatus {
     const NAME: &'static str = "pet.generate.status";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::PetGenerateStatusResult;
 }
@@ -992,6 +1134,7 @@ pub struct PetHatch;
 impl Method for PetHatch {
     const NAME: &'static str = "pet.hatch";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::PetHatchParams;
     type Result = t::PetHatchResult;
 }
@@ -999,6 +1142,7 @@ pub struct PetInfo;
 impl Method for PetInfo {
     const NAME: &'static str = "pet.info";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::PetInfoParams;
     type Result = t::PetInfoResult;
 }
@@ -1006,6 +1150,7 @@ pub struct PetInfoMeta;
 impl Method for PetInfoMeta {
     const NAME: &'static str = "pet.info.meta";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::PetInfoMetaResult;
 }
@@ -1013,6 +1158,7 @@ pub struct PetRemove;
 impl Method for PetRemove {
     const NAME: &'static str = "pet.remove";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::PetSlugParams;
     type Result = t::PetSlugResult;
 }
@@ -1020,6 +1166,7 @@ pub struct PetRename;
 impl Method for PetRename {
     const NAME: &'static str = "pet.rename";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::PetRenameParams;
     type Result = t::PetSlugResult;
 }
@@ -1027,6 +1174,7 @@ pub struct PetScale;
 impl Method for PetScale {
     const NAME: &'static str = "pet.scale";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::PetScaleParams;
     type Result = t::PetScaleResult;
 }
@@ -1034,6 +1182,7 @@ pub struct PetSelect;
 impl Method for PetSelect {
     const NAME: &'static str = "pet.select";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::PetSlugParams;
     type Result = t::PetSlugResult;
 }
@@ -1041,6 +1190,7 @@ pub struct PetThumb;
 impl Method for PetThumb {
     const NAME: &'static str = "pet.thumb";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::PetThumbParams;
     type Result = t::PetThumbResult;
 }
@@ -1048,6 +1198,7 @@ pub struct Ping;
 impl Method for Ping {
     const NAME: &'static str = "ping";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::PingParams;
     type Result = t::PingResult;
 }
@@ -1055,6 +1206,7 @@ pub struct PluginsCatalogLookup;
 impl Method for PluginsCatalogLookup {
     const NAME: &'static str = "plugins.catalog.lookup";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::PluginCatalogLookupParams;
     type Result = t::PluginCatalogLookupResult;
 }
@@ -1062,6 +1214,7 @@ pub struct PluginsList;
 impl Method for PluginsList {
     const NAME: &'static str = "plugins.list";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::PluginsListParams;
     type Result = t::PluginsListResult;
 }
@@ -1069,6 +1222,7 @@ pub struct PluginsManage;
 impl Method for PluginsManage {
     const NAME: &'static str = "plugins.manage";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::PluginsManageParams;
     type Result = t::PluginsManageResult;
 }
@@ -1076,6 +1230,7 @@ pub struct PreviewRestart;
 impl Method for PreviewRestart {
     const NAME: &'static str = "preview.restart";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::PreviewRestartParams;
     type Result = t::TaskIdResult;
 }
@@ -1083,6 +1238,7 @@ pub struct ProcessKill;
 impl Method for ProcessKill {
     const NAME: &'static str = "process.kill";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProcessKillParams;
     type Result = t::ProcessKillResult;
 }
@@ -1090,6 +1246,7 @@ pub struct ProcessList;
 impl Method for ProcessList {
     const NAME: &'static str = "process.list";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProcessListParams;
     type Result = t::ProcessListResult;
 }
@@ -1097,6 +1254,7 @@ pub struct ProcessStop;
 impl Method for ProcessStop {
     const NAME: &'static str = "process.stop";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProcessStopParams;
     type Result = t::ProcessStopResult;
 }
@@ -1104,6 +1262,7 @@ pub struct ProfilesConfigure;
 impl Method for ProfilesConfigure {
     const NAME: &'static str = "profiles.configure";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfilesConfigureParams;
     type Result = t::ProfilesConfigureResult;
 }
@@ -1111,6 +1270,7 @@ pub struct ProfilesCreate;
 impl Method for ProfilesCreate {
     const NAME: &'static str = "profiles.create";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfilesCreateParams;
     type Result = t::ProfilesCreateResult;
 }
@@ -1118,6 +1278,7 @@ pub struct ProfilesDescribe;
 impl Method for ProfilesDescribe {
     const NAME: &'static str = "profiles.describe";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileNameParams;
     type Result = t::ProfilesDescribeResult;
 }
@@ -1125,6 +1286,7 @@ pub struct ProfilesGetAsset;
 impl Method for ProfilesGetAsset {
     const NAME: &'static str = "profiles.get_asset";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfilesGetAssetParams;
     type Result = t::ProfilesGetAssetResult;
 }
@@ -1132,6 +1294,7 @@ pub struct ProfilesList;
 impl Method for ProfilesList {
     const NAME: &'static str = "profiles.list";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalProfilesParams;
     type Result = t::CanonicalProfilesResult;
 }
@@ -1139,6 +1302,7 @@ pub struct ProfilesSetAsset;
 impl Method for ProfilesSetAsset {
     const NAME: &'static str = "profiles.set_asset";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfilesSetAssetParams;
     type Result = t::ProfilesSetAssetResult;
 }
@@ -1146,6 +1310,7 @@ pub struct ProjectFacts;
 impl Method for ProjectFacts {
     const NAME: &'static str = "project.facts";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProjectFactsParams;
     type Result = t::ProjectFactsResult;
 }
@@ -1153,6 +1318,7 @@ pub struct ProjectsAddFolder;
 impl Method for ProjectsAddFolder {
     const NAME: &'static str = "projects.add_folder";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProjectsAddFolderParams;
     type Result = t::ProjectResult;
 }
@@ -1160,6 +1326,7 @@ pub struct ProjectsArchive;
 impl Method for ProjectsArchive {
     const NAME: &'static str = "projects.archive";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProjectsArchiveParams;
     type Result = t::ProjectsPayload;
 }
@@ -1167,6 +1334,7 @@ pub struct ProjectsCreate;
 impl Method for ProjectsCreate {
     const NAME: &'static str = "projects.create";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProjectsCreateParams;
     type Result = t::OptionalProjectResult;
 }
@@ -1174,6 +1342,7 @@ pub struct ProjectsDelete;
 impl Method for ProjectsDelete {
     const NAME: &'static str = "projects.delete";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProjectIdParams;
     type Result = t::ProjectsPayload;
 }
@@ -1181,6 +1350,7 @@ pub struct ProjectsDiscoverRepos;
 impl Method for ProjectsDiscoverRepos {
     const NAME: &'static str = "projects.discover_repos";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProjectsDiscoverReposParams;
     type Result = t::ProjectsDiscoverReposResult;
 }
@@ -1188,6 +1358,7 @@ pub struct ProjectsForCwd;
 impl Method for ProjectsForCwd {
     const NAME: &'static str = "projects.for_cwd";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProjectsForCwdParams;
     type Result = t::ProjectsForCwdResult;
 }
@@ -1195,6 +1366,7 @@ pub struct ProjectsGet;
 impl Method for ProjectsGet {
     const NAME: &'static str = "projects.get";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProjectIdParams;
     type Result = t::ProjectResult;
 }
@@ -1202,6 +1374,7 @@ pub struct ProjectsList;
 impl Method for ProjectsList {
     const NAME: &'static str = "projects.list";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::ProjectsPayload;
 }
@@ -1209,6 +1382,7 @@ pub struct ProjectsProjectSessions;
 impl Method for ProjectsProjectSessions {
     const NAME: &'static str = "projects.project_sessions";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProjectsProjectSessionsParams;
     type Result = t::ProjectsProjectSessionsResult;
 }
@@ -1216,6 +1390,7 @@ pub struct ProjectsRecordRepos;
 impl Method for ProjectsRecordRepos {
     const NAME: &'static str = "projects.record_repos";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProjectsRecordReposParams;
     type Result = t::ProjectsRecordReposResult;
 }
@@ -1223,6 +1398,7 @@ pub struct ProjectsRemoveFolder;
 impl Method for ProjectsRemoveFolder {
     const NAME: &'static str = "projects.remove_folder";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProjectFolderParams;
     type Result = t::ProjectResult;
 }
@@ -1230,6 +1406,7 @@ pub struct ProjectsSetActive;
 impl Method for ProjectsSetActive {
     const NAME: &'static str = "projects.set_active";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProjectsSetActiveParams;
     type Result = t::ActiveIdResult;
 }
@@ -1237,6 +1414,7 @@ pub struct ProjectsSetPrimary;
 impl Method for ProjectsSetPrimary {
     const NAME: &'static str = "projects.set_primary";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProjectFolderParams;
     type Result = t::ProjectResult;
 }
@@ -1244,6 +1422,7 @@ pub struct ProjectsTree;
 impl Method for ProjectsTree {
     const NAME: &'static str = "projects.tree";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProjectsTreeParams;
     type Result = t::ProjectsTreeResult;
 }
@@ -1251,6 +1430,7 @@ pub struct ProjectsUpdate;
 impl Method for ProjectsUpdate {
     const NAME: &'static str = "projects.update";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProjectsUpdateParams;
     type Result = t::ProjectResult;
 }
@@ -1258,6 +1438,7 @@ pub struct PromptBackground;
 impl Method for PromptBackground {
     const NAME: &'static str = "prompt.background";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SideAgentParams;
     type Result = t::TaskIdResult;
 }
@@ -1265,6 +1446,7 @@ pub struct PromptBtw;
 impl Method for PromptBtw {
     const NAME: &'static str = "prompt.btw";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SideAgentParams;
     type Result = t::TaskIdResult;
 }
@@ -1272,6 +1454,7 @@ pub struct PromptCancel;
 impl Method for PromptCancel {
     const NAME: &'static str = "prompt.cancel";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::PromptCancelParams;
     type Result = t::AdmissionStatus;
 }
@@ -1279,6 +1462,7 @@ pub struct PromptReceipt;
 impl Method for PromptReceipt {
     const NAME: &'static str = "prompt.receipt";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::PromptReceiptParams;
     type Result = t::PromptReceiptResult;
 }
@@ -1286,6 +1470,7 @@ pub struct PromptReplaceQueued;
 impl Method for PromptReplaceQueued {
     const NAME: &'static str = "prompt.replace_queued";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalReplaceQueuedParams;
     type Result = t::AdmissionStatus;
 }
@@ -1293,6 +1478,7 @@ pub struct PromptResolveUnknown;
 impl Method for PromptResolveUnknown {
     const NAME: &'static str = "prompt.resolve_unknown";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::PromptResolveUnknownParams;
     type Result = t::AdmissionStatus;
 }
@@ -1300,6 +1486,7 @@ pub struct PromptSteerQueued;
 impl Method for PromptSteerQueued {
     const NAME: &'static str = "prompt.steer_queued";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalSteerQueuedParams;
     type Result = t::AdmissionStatus;
 }
@@ -1307,6 +1494,7 @@ pub struct PromptSubmit;
 impl Method for PromptSubmit {
     const NAME: &'static str = "prompt.submit";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalSubmitParams;
     type Result = t::CanonicalSubmitResult;
 }
@@ -1314,6 +1502,7 @@ pub struct ReloadEnv;
 impl Method for ReloadEnv {
     const NAME: &'static str = "reload.env";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ReloadEnvParams;
     type Result = t::ReloadEnvResult;
 }
@@ -1321,6 +1510,7 @@ pub struct ReloadMcp;
 impl Method for ReloadMcp {
     const NAME: &'static str = "reload.mcp";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::ReloadMcpParams;
     type Result = t::ReloadMcpResult;
 }
@@ -1328,6 +1518,7 @@ pub struct RequestAnswer;
 impl Method for RequestAnswer {
     const NAME: &'static str = "request.answer";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::RequestAnswerParams;
     type Result = t::RequestAnswerResult;
 }
@@ -1335,6 +1526,7 @@ pub struct RollbackDiff;
 impl Method for RollbackDiff {
     const NAME: &'static str = "rollback.diff";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::RollbackDiffParams;
     type Result = t::RollbackDiffResult;
 }
@@ -1342,6 +1534,7 @@ pub struct RollbackList;
 impl Method for RollbackList {
     const NAME: &'static str = "rollback.list";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::RollbackListParams;
     type Result = t::RollbackListResult;
 }
@@ -1349,6 +1542,7 @@ pub struct RollbackRestore;
 impl Method for RollbackRestore {
     const NAME: &'static str = "rollback.restore";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::RollbackRestoreParams;
     type Result = t::RollbackRestoreResult;
 }
@@ -1356,6 +1550,7 @@ pub struct RollbackSessionDiff;
 impl Method for RollbackSessionDiff {
     const NAME: &'static str = "rollback.session_diff";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::RollbackSessionDiffParams;
     type Result = t::RollbackSessionDiffResult;
 }
@@ -1363,6 +1558,7 @@ pub struct RuntimeDescribe;
 impl Method for RuntimeDescribe {
     const NAME: &'static str = "runtime.describe";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::RuntimeDescribeParams;
     type Result = t::RuntimeDescribeResult;
 }
@@ -1370,6 +1566,7 @@ pub struct SessionAccountUsage;
 impl Method for SessionAccountUsage {
     const NAME: &'static str = "session.account_usage";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::SessionAccountUsageParams;
     type Result = t::SessionAccountUsage;
 }
@@ -1377,6 +1574,7 @@ pub struct SessionActivate;
 impl Method for SessionActivate {
     const NAME: &'static str = "session.activate";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionActivateParams;
     type Result = t::SessionActivateResult;
 }
@@ -1384,6 +1582,7 @@ pub struct SessionActiveList;
 impl Method for SessionActiveList {
     const NAME: &'static str = "session.active_list";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionActiveListParams;
     type Result = t::SessionActiveListResult;
 }
@@ -1391,6 +1590,7 @@ pub struct SessionArchive;
 impl Method for SessionArchive {
     const NAME: &'static str = "session.archive";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionArchiveParams;
     type Result = t::SessionArchiveResult;
 }
@@ -1398,6 +1598,7 @@ pub struct SessionAutomation;
 impl Method for SessionAutomation {
     const NAME: &'static str = "session.automation";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::SessionAutomationParams;
     type Result = t::SessionAutomationResult;
 }
@@ -1405,6 +1606,7 @@ pub struct SessionBranch;
 impl Method for SessionBranch {
     const NAME: &'static str = "session.branch";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionBranchParams;
     type Result = t::SessionBranchResult;
 }
@@ -1412,6 +1614,7 @@ pub struct SessionBranchStored;
 impl Method for SessionBranchStored {
     const NAME: &'static str = "session.branch_stored";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionBranchStoredParams;
     type Result = t::SessionBranchStoredResult;
 }
@@ -1419,6 +1622,7 @@ pub struct SessionBranchWhole;
 impl Method for SessionBranchWhole {
     const NAME: &'static str = "session.branch_whole";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionBranchWholeParams;
     type Result = t::SessionBranchWholeResult;
 }
@@ -1426,6 +1630,7 @@ pub struct SessionClose;
 impl Method for SessionClose {
     const NAME: &'static str = "session.close";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionCloseParams;
     type Result = t::SessionCloseResult;
 }
@@ -1433,6 +1638,7 @@ pub struct SessionCompress;
 impl Method for SessionCompress {
     const NAME: &'static str = "session.compress";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionCompressParams;
     type Result = t::SessionCompressResult;
 }
@@ -1440,6 +1646,7 @@ pub struct SessionContextBreakdown;
 impl Method for SessionContextBreakdown {
     const NAME: &'static str = "session.context_breakdown";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionContextBreakdownParams;
     type Result = t::SessionContextBreakdownResult;
 }
@@ -1447,6 +1654,7 @@ pub struct SessionControl;
 impl Method for SessionControl {
     const NAME: &'static str = "session.control";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionControlParams;
     type Result = t::SessionControlResult;
 }
@@ -1454,6 +1662,7 @@ pub struct SessionControlRead;
 impl Method for SessionControlRead {
     const NAME: &'static str = "session.control.read";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionControlReadParams;
     type Result = t::SessionControlReadResult;
 }
@@ -1461,6 +1670,7 @@ pub struct SessionCreate;
 impl Method for SessionCreate {
     const NAME: &'static str = "session.create";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalCreateParams;
     type Result = t::CanonicalSnapshot;
 }
@@ -1468,6 +1678,7 @@ pub struct SessionCwdSet;
 impl Method for SessionCwdSet {
     const NAME: &'static str = "session.cwd.set";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionCwdSetParams;
     type Result = t::SessionCwdSetResult;
 }
@@ -1475,6 +1686,7 @@ pub struct SessionDelete;
 impl Method for SessionDelete {
     const NAME: &'static str = "session.delete";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionDeleteParams;
     type Result = t::SessionDeleteResult;
 }
@@ -1482,6 +1694,7 @@ pub struct SessionDetach;
 impl Method for SessionDetach {
     const NAME: &'static str = "session.detach";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::SessionDetachParams;
     type Result = t::SessionDetachResult;
 }
@@ -1489,6 +1702,7 @@ pub struct SessionEventsSince;
 impl Method for SessionEventsSince {
     const NAME: &'static str = "session.events.since";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalEventsParams;
     type Result = t::CanonicalEventsResult;
 }
@@ -1496,6 +1710,7 @@ pub struct SessionEventsStats;
 impl Method for SessionEventsStats {
     const NAME: &'static str = "session.events.stats";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionEventsStatsParams;
     type Result = t::SessionEventsStatsResult;
 }
@@ -1503,6 +1718,7 @@ pub struct SessionExport;
 impl Method for SessionExport {
     const NAME: &'static str = "session.export";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionExportParams;
     type Result = t::SessionExportResult;
 }
@@ -1510,6 +1726,7 @@ pub struct SessionForeignImport;
 impl Method for SessionForeignImport {
     const NAME: &'static str = "session.foreign.import";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionForeignIdParams;
     type Result = t::SessionForeignImportResult;
 }
@@ -1517,6 +1734,7 @@ pub struct SessionForeignList;
 impl Method for SessionForeignList {
     const NAME: &'static str = "session.foreign.list";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionForeignListParams;
     type Result = t::SessionForeignListResult;
 }
@@ -1524,6 +1742,7 @@ pub struct SessionForeignPreview;
 impl Method for SessionForeignPreview {
     const NAME: &'static str = "session.foreign.preview";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionForeignIdParams;
     type Result = t::SessionForeignPreviewResult;
 }
@@ -1531,6 +1750,7 @@ pub struct SessionHistory;
 impl Method for SessionHistory {
     const NAME: &'static str = "session.history";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionHistoryParams;
     type Result = t::SessionHistoryResult;
 }
@@ -1538,6 +1758,7 @@ pub struct SessionInfo;
 impl Method for SessionInfo {
     const NAME: &'static str = "session.info";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::CanonicalSessionInfoParams;
     type Result = t::CanonicalSessionInfo;
 }
@@ -1545,6 +1766,7 @@ pub struct SessionInterrupt;
 impl Method for SessionInterrupt {
     const NAME: &'static str = "session.interrupt";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalControlParams;
     type Result = t::CanonicalSessionHandle;
 }
@@ -1552,6 +1774,7 @@ pub struct SessionList;
 impl Method for SessionList {
     const NAME: &'static str = "session.list";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalListParams;
     type Result = t::CanonicalListResult;
 }
@@ -1559,6 +1782,7 @@ pub struct SessionMostRecent;
 impl Method for SessionMostRecent {
     const NAME: &'static str = "session.most_recent";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionMostRecentParams;
     type Result = t::SessionMostRecentResult;
 }
@@ -1566,6 +1790,7 @@ pub struct SessionMutate;
 impl Method for SessionMutate {
     const NAME: &'static str = "session.mutate";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::SessionMutateParams;
     type Result = t::SessionMutateResult;
 }
@@ -1573,6 +1798,7 @@ pub struct SessionPrune;
 impl Method for SessionPrune {
     const NAME: &'static str = "session.prune";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::SessionPruneParams;
     type Result = t::SessionPruneResult;
 }
@@ -1580,6 +1806,7 @@ pub struct SessionRedirect;
 impl Method for SessionRedirect {
     const NAME: &'static str = "session.redirect";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalCorrectionParams;
     type Result = t::CanonicalCorrectionResult;
 }
@@ -1587,6 +1814,7 @@ pub struct SessionResume;
 impl Method for SessionResume {
     const NAME: &'static str = "session.resume";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalResumeParams;
     type Result = t::CanonicalSnapshot;
 }
@@ -1594,6 +1822,7 @@ pub struct SessionSave;
 impl Method for SessionSave {
     const NAME: &'static str = "session.save";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionSaveParams;
     type Result = t::SessionSaveResult;
 }
@@ -1601,6 +1830,7 @@ pub struct SessionSetHidden;
 impl Method for SessionSetHidden {
     const NAME: &'static str = "session.set_hidden";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionSetHiddenParams;
     type Result = t::SessionSetHiddenResult;
 }
@@ -1608,6 +1838,7 @@ pub struct SessionStats;
 impl Method for SessionStats {
     const NAME: &'static str = "session.stats";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::SessionStatsParams;
     type Result = t::SessionStats;
 }
@@ -1615,6 +1846,7 @@ pub struct SessionStatus;
 impl Method for SessionStatus {
     const NAME: &'static str = "session.status";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionStatusParams;
     type Result = t::SessionStatusResult;
 }
@@ -1622,6 +1854,7 @@ pub struct SessionSteer;
 impl Method for SessionSteer {
     const NAME: &'static str = "session.steer";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalCorrectionParams;
     type Result = t::CanonicalCorrectionResult;
 }
@@ -1629,6 +1862,7 @@ pub struct SessionTitle;
 impl Method for SessionTitle {
     const NAME: &'static str = "session.title";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionTitleParams;
     type Result = t::SessionTitleResult;
 }
@@ -1636,6 +1870,7 @@ pub struct SessionTranscript;
 impl Method for SessionTranscript {
     const NAME: &'static str = "session.transcript";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::StoredTranscriptParams;
     type Result = t::StoredTranscriptResult;
 }
@@ -1643,6 +1878,7 @@ pub struct SessionUndo;
 impl Method for SessionUndo {
     const NAME: &'static str = "session.undo";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionUndoParams;
     type Result = t::SessionUndoResult;
 }
@@ -1650,6 +1886,7 @@ pub struct SessionUsage;
 impl Method for SessionUsage {
     const NAME: &'static str = "session.usage";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionUsageParams;
     type Result = t::SessionUsageResult;
 }
@@ -1657,6 +1894,7 @@ pub struct SessionWorkspaceMove;
 impl Method for SessionWorkspaceMove {
     const NAME: &'static str = "session.workspace.move";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionWorkspaceMoveParams;
     type Result = t::SessionWorkspaceMoveResult;
 }
@@ -1664,6 +1902,7 @@ pub struct SetupRuntimeCheck;
 impl Method for SetupRuntimeCheck {
     const NAME: &'static str = "setup.runtime_check";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SetupRuntimeCheckParams;
     type Result = t::SetupRuntimeCheckResult;
 }
@@ -1671,6 +1910,7 @@ pub struct SetupStatus;
 impl Method for SetupStatus {
     const NAME: &'static str = "setup.status";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::SetupStatusResult;
 }
@@ -1678,6 +1918,7 @@ pub struct SharedMetricsDesktopDaily;
 impl Method for SharedMetricsDesktopDaily {
     const NAME: &'static str = "shared_metrics.desktop_daily";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SharedMetricsDesktopDailyParams;
     type Result = t::SharedMetricsDesktopDailyResult;
 }
@@ -1685,6 +1926,7 @@ pub struct SharedMetricsDesktopDislike;
 impl Method for SharedMetricsDesktopDislike {
     const NAME: &'static str = "shared_metrics.desktop_dislike";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SharedMetricsDesktopDislikeParams;
     type Result = t::OkResult;
 }
@@ -1692,6 +1934,7 @@ pub struct SharedMetricsDesktopFeatureUse;
 impl Method for SharedMetricsDesktopFeatureUse {
     const NAME: &'static str = "shared_metrics.desktop_feature_use";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SharedMetricsDesktopFeatureUseParams;
     type Result = t::OkResult;
 }
@@ -1699,6 +1942,7 @@ pub struct SharedMetricsDesktopFriction;
 impl Method for SharedMetricsDesktopFriction {
     const NAME: &'static str = "shared_metrics.desktop_friction";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SharedMetricsDesktopFrictionParams;
     type Result = t::OkResult;
 }
@@ -1706,6 +1950,7 @@ pub struct SharedMetricsDesktopLongFrames;
 impl Method for SharedMetricsDesktopLongFrames {
     const NAME: &'static str = "shared_metrics.desktop_long_frames";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SharedMetricsDesktopLongFramesParams;
     type Result = t::SharedMetricsDesktopDailyResult;
 }
@@ -1713,6 +1958,7 @@ pub struct SharedMetricsDesktopOnboarding;
 impl Method for SharedMetricsDesktopOnboarding {
     const NAME: &'static str = "shared_metrics.desktop_onboarding";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SharedMetricsDesktopOnboardingParams;
     type Result = t::OkResult;
 }
@@ -1720,6 +1966,7 @@ pub struct SharedMetricsSet;
 impl Method for SharedMetricsSet {
     const NAME: &'static str = "shared_metrics.set";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SharedMetricsSetParams;
     type Result = t::SharedMetricsConsentResult;
 }
@@ -1727,6 +1974,7 @@ pub struct SharedMetricsSlashCommand;
 impl Method for SharedMetricsSlashCommand {
     const NAME: &'static str = "shared_metrics.slash_command";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SharedMetricsSlashCommandParams;
     type Result = t::SharedMetricsSlashCommandResult;
 }
@@ -1734,6 +1982,7 @@ pub struct SharedMetricsStartupLatency;
 impl Method for SharedMetricsStartupLatency {
     const NAME: &'static str = "shared_metrics.startup_latency";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SharedMetricsStartupLatencyParams;
     type Result = t::SharedMetricsStartupLatencyResult;
 }
@@ -1741,6 +1990,7 @@ pub struct SharedMetricsStatus;
 impl Method for SharedMetricsStatus {
     const NAME: &'static str = "shared_metrics.status";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::SharedMetricsConsentResult;
 }
@@ -1748,6 +1998,7 @@ pub struct SharedMetricsUpdateRun;
 impl Method for SharedMetricsUpdateRun {
     const NAME: &'static str = "shared_metrics.update_run";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SharedMetricsUpdateRunParams;
     type Result = t::SharedMetricsUpdateRunResult;
 }
@@ -1755,6 +2006,7 @@ pub struct ShellExec;
 impl Method for ShellExec {
     const NAME: &'static str = "shell.exec";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = true;
     type Params = t::CanonicalShellExecParams;
     type Result = t::ShellExecResult;
 }
@@ -1762,6 +2014,7 @@ pub struct SkillsManage;
 impl Method for SkillsManage {
     const NAME: &'static str = "skills.manage";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SkillsManageParams;
     type Result = t::SkillsManageResult;
 }
@@ -1769,6 +2022,7 @@ pub struct SkillsReload;
 impl Method for SkillsReload {
     const NAME: &'static str = "skills.reload";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SkillsReloadParams;
     type Result = t::SkillsReloadResult;
 }
@@ -1776,6 +2030,7 @@ pub struct SlashExec;
 impl Method for SlashExec {
     const NAME: &'static str = "slash.exec";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SlashExecParams;
     type Result = t::SlashExecResult;
 }
@@ -1783,6 +2038,7 @@ pub struct SpawnTreeList;
 impl Method for SpawnTreeList {
     const NAME: &'static str = "spawn_tree.list";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SpawnTreeListParams;
     type Result = t::SpawnTreeListResult;
 }
@@ -1790,6 +2046,7 @@ pub struct SpawnTreeLoad;
 impl Method for SpawnTreeLoad {
     const NAME: &'static str = "spawn_tree.load";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SpawnTreeLoadParams;
     type Result = t::SpawnTreeLoadResult;
 }
@@ -1797,6 +2054,7 @@ pub struct SpawnTreeSave;
 impl Method for SpawnTreeSave {
     const NAME: &'static str = "spawn_tree.save";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SpawnTreeSaveParams;
     type Result = t::SpawnTreeSaveResult;
 }
@@ -1804,6 +2062,7 @@ pub struct SubagentInterrupt;
 impl Method for SubagentInterrupt {
     const NAME: &'static str = "subagent.interrupt";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SubagentIdParams;
     type Result = t::SubagentInterruptResult;
 }
@@ -1811,6 +2070,7 @@ pub struct SubagentList;
 impl Method for SubagentList {
     const NAME: &'static str = "subagent.list";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SessionParams;
     type Result = t::SubagentListResult;
 }
@@ -1818,6 +2078,7 @@ pub struct SubagentRoster;
 impl Method for SubagentRoster {
     const NAME: &'static str = "subagent.roster";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::SubagentRosterResult;
 }
@@ -1825,6 +2086,7 @@ pub struct SubagentSteer;
 impl Method for SubagentSteer {
     const NAME: &'static str = "subagent.steer";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SubagentSteerParams;
     type Result = t::SubagentSteerResult;
 }
@@ -1832,6 +2094,7 @@ pub struct SubagentTail;
 impl Method for SubagentTail {
     const NAME: &'static str = "subagent.tail";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SubagentIdParams;
     type Result = t::SubagentTailResult;
 }
@@ -1839,6 +2102,7 @@ pub struct SubscriptionChange;
 impl Method for SubscriptionChange {
     const NAME: &'static str = "subscription.change";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SubscriptionChangeParams;
     type Result = t::BillingPendingChangeResult;
 }
@@ -1846,6 +2110,7 @@ pub struct SubscriptionPreview;
 impl Method for SubscriptionPreview {
     const NAME: &'static str = "subscription.preview";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SubscriptionPreviewParams;
     type Result = t::SubscriptionPreviewResult;
 }
@@ -1853,6 +2118,7 @@ pub struct SubscriptionResume;
 impl Method for SubscriptionResume {
     const NAME: &'static str = "subscription.resume";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::BillingPendingChangeResult;
 }
@@ -1860,6 +2126,7 @@ pub struct SubscriptionState;
 impl Method for SubscriptionState {
     const NAME: &'static str = "subscription.state";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::SubscriptionStateResult;
 }
@@ -1867,6 +2134,7 @@ pub struct SubscriptionUpgrade;
 impl Method for SubscriptionUpgrade {
     const NAME: &'static str = "subscription.upgrade";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SubscriptionUpgradeParams;
     type Result = t::SubscriptionUpgradeResult;
 }
@@ -1874,6 +2142,7 @@ pub struct SystemBattery;
 impl Method for SystemBattery {
     const NAME: &'static str = "system.battery";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::SystemBatteryParams;
     type Result = t::SystemBatteryResult;
 }
@@ -1881,6 +2150,7 @@ pub struct TerminalResize;
 impl Method for TerminalResize {
     const NAME: &'static str = "terminal.resize";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::TerminalResizeParams;
     type Result = t::TerminalResizeResult;
 }
@@ -1888,6 +2158,7 @@ pub struct ToolsConfigure;
 impl Method for ToolsConfigure {
     const NAME: &'static str = "tools.configure";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ToolsConfigureParams;
     type Result = t::ToolsConfigureResult;
 }
@@ -1895,6 +2166,7 @@ pub struct ToolsList;
 impl Method for ToolsList {
     const NAME: &'static str = "tools.list";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::SessionScoped;
     type Result = t::ToolsetsListResult;
 }
@@ -1902,6 +2174,7 @@ pub struct ToolsShow;
 impl Method for ToolsShow {
     const NAME: &'static str = "tools.show";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::SessionScoped;
     type Result = t::ToolsShowResult;
 }
@@ -1909,6 +2182,7 @@ pub struct ToolsetsList;
 impl Method for ToolsetsList {
     const NAME: &'static str = "toolsets.list";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = false;
     type Params = t::SessionScoped;
     type Result = t::ToolsetsListResult;
 }
@@ -1916,6 +2190,7 @@ pub struct UsageBars;
 impl Method for UsageBars {
     const NAME: &'static str = "usage.bars";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::UsageModel;
 }
@@ -1923,6 +2198,7 @@ pub struct VaultAdd;
 impl Method for VaultAdd {
     const NAME: &'static str = "vault.add";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::VaultAddParams;
     type Result = t::VaultAddResult;
 }
@@ -1930,6 +2206,7 @@ pub struct VaultList;
 impl Method for VaultList {
     const NAME: &'static str = "vault.list";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::VaultListResult;
 }
@@ -1937,6 +2214,7 @@ pub struct VaultLock;
 impl Method for VaultLock {
     const NAME: &'static str = "vault.lock";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::VaultLockParams;
     type Result = t::VaultLockResult;
 }
@@ -1944,6 +2222,7 @@ pub struct VaultPreviewFill;
 impl Method for VaultPreviewFill {
     const NAME: &'static str = "vault.preview.fill";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::VaultPreviewFillParams;
     type Result = t::VaultPreviewFillResult;
 }
@@ -1951,6 +2230,7 @@ pub struct VaultRemove;
 impl Method for VaultRemove {
     const NAME: &'static str = "vault.remove";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::VaultRemoveParams;
     type Result = t::VaultRemoveResult;
 }
@@ -1958,6 +2238,7 @@ pub struct VaultSourceSet;
 impl Method for VaultSourceSet {
     const NAME: &'static str = "vault.source.set";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::VaultSourceSetParams;
     type Result = t::VaultSourceSetResult;
 }
@@ -1965,6 +2246,7 @@ pub struct VaultSources;
 impl Method for VaultSources {
     const NAME: &'static str = "vault.sources";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::ProfileParams;
     type Result = t::VaultSourcesResult;
 }
@@ -1972,6 +2254,7 @@ pub struct VaultUnlock;
 impl Method for VaultUnlock {
     const NAME: &'static str = "vault.unlock";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::VaultUnlockParams;
     type Result = t::VaultUnlockResult;
 }
@@ -1979,6 +2262,7 @@ pub struct VerificationStatus;
 impl Method for VerificationStatus {
     const NAME: &'static str = "verification.status";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::VerificationStatusParams;
     type Result = t::VerificationStatusResult;
 }
@@ -1986,6 +2270,7 @@ pub struct VoiceRecord;
 impl Method for VoiceRecord {
     const NAME: &'static str = "voice.record";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::VoiceRecordParams;
     type Result = t::VoiceRecordResult;
 }
@@ -1993,6 +2278,7 @@ pub struct VoiceToggle;
 impl Method for VoiceToggle {
     const NAME: &'static str = "voice.toggle";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::VoiceToggleParams;
     type Result = t::VoiceToggleResult;
 }
@@ -2000,6 +2286,7 @@ pub struct VoiceTts;
 impl Method for VoiceTts {
     const NAME: &'static str = "voice.tts";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::VoiceTtsParams;
     type Result = t::VoiceTtsResult;
 }
@@ -2007,6 +2294,7 @@ pub struct WakeFeed;
 impl Method for WakeFeed {
     const NAME: &'static str = "wake.feed";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::WakeFeedParams;
     type Result = t::WakeFeedResult;
 }
@@ -2014,6 +2302,7 @@ pub struct WakePause;
 impl Method for WakePause {
     const NAME: &'static str = "wake.pause";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::WakeControlParams;
     type Result = t::WakePauseResult;
 }
@@ -2021,6 +2310,7 @@ pub struct WakeResume;
 impl Method for WakeResume {
     const NAME: &'static str = "wake.resume";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::WakeControlParams;
     type Result = t::WakeResumeResult;
 }
@@ -2028,6 +2318,7 @@ pub struct WakeStart;
 impl Method for WakeStart {
     const NAME: &'static str = "wake.start";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::WakeStartParams;
     type Result = t::WakeStartResult;
 }
@@ -2035,6 +2326,7 @@ pub struct WakeStatus;
 impl Method for WakeStatus {
     const NAME: &'static str = "wake.status";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::WakeStatusParams;
     type Result = t::WakeStatusResult;
 }
@@ -2042,6 +2334,7 @@ pub struct WakeStop;
 impl Method for WakeStop {
     const NAME: &'static str = "wake.stop";
     const CANONICAL: bool = false;
+    const TAKES_PROFILE: bool = true;
     type Params = t::WakeStopParams;
     type Result = t::WakeStopResult;
 }
@@ -2049,6 +2342,7 @@ pub struct WorkerAdopt;
 impl Method for WorkerAdopt {
     const NAME: &'static str = "worker.adopt";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::WorkerScopeParams;
     type Result = t::WorkerExecution;
 }
@@ -2056,6 +2350,7 @@ pub struct WorkerPersist;
 impl Method for WorkerPersist {
     const NAME: &'static str = "worker.persist";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::WorkerPersistParams;
     type Result = t::WorkerPersistResult;
 }
@@ -2063,6 +2358,7 @@ pub struct WorkerRegister;
 impl Method for WorkerRegister {
     const NAME: &'static str = "worker.register";
     const CANONICAL: bool = true;
+    const TAKES_PROFILE: bool = false;
     type Params = t::WorkerRegisterParams;
     type Result = t::WorkerExecution;
 }

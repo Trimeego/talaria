@@ -257,3 +257,44 @@ async fn generated_null_defaults_are_not_sent() {
     gw.reply_error(&id, 4001, "stop here");
     let _ = call.await;
 }
+
+#[tokio::test]
+async fn a_profile_connection_stamps_its_profile_on_calls_that_take_one() {
+    use talaria_protocol::{
+        methods::{ClientCapabilities, SessionList},
+        types::CanonicalListParams,
+    };
+    let (client, mut gw) = connect();
+    let (rpc, _rx) = Rpc::start_for(client, Some("work".into()));
+    let list: CanonicalListParams = serde_json::from_value(json!({})).unwrap();
+    let call = tokio::spawn({
+        let r = rpc.clone();
+        async move { r.call::<SessionList>(&list).await }
+    });
+    let (id, sent) = gw.expect_call("session.list").await;
+    assert_eq!(sent["profile"], "work", "{sent}");
+    gw.reply_error(&id, 4001, "stop");
+    let _ = call.await;
+
+    // Another profile named by the caller is left alone, so the gateway refuses it.
+    let other: CanonicalListParams = serde_json::from_value(json!({"profile": "home"})).unwrap();
+    let call = tokio::spawn({
+        let r = rpc.clone();
+        async move { r.call::<SessionList>(&other).await }
+    });
+    let (id, sent) = gw.expect_call("session.list").await;
+    assert_eq!(sent["profile"], "home");
+    gw.reply_error(&id, 4001, "profile_mismatch");
+    let _ = call.await;
+
+    // A method with no profile field gets none (the gateway rejects unknown fields).
+    let caps = serde_json::from_value(json!({})).unwrap();
+    let call = tokio::spawn({
+        let r = rpc.clone();
+        async move { r.call::<ClientCapabilities>(&caps).await }
+    });
+    let (id, sent) = gw.expect_call("client.capabilities").await;
+    assert!(sent.get("profile").is_none(), "{sent}");
+    gw.reply_error(&id, 4001, "stop");
+    let _ = call.await;
+}

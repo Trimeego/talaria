@@ -149,3 +149,99 @@ async fn wait_connected(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
 
 #[allow(dead_code)]
 fn _unused(_: Value) {}
+
+/// Two profiles in one Hermes home: each has its own gateway, lists only its own sessions, and refuses a
+/// call that names the other profile. This is the M2 criterion "switching profiles never shows another
+/// profile's sessions or sends to the wrong gateway", run against the real thing.
+///
+/// Needs a second profile in the prepared home: `HERMES_HOME=<tmp> hermes profile create work --no-alias`.
+#[tokio::test]
+#[ignore = "needs hermes, python3 and a prepared temp HERMES_HOME with a `work` profile"]
+async fn profiles_are_isolated_on_real_gateways() {
+    use talaria_protocol::{methods::SessionList, types::CanonicalListParams};
+
+    let home = home();
+    let connect = |profile: Option<&str>| {
+        let attacher = LocalAttacher {
+            env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
+            timeout: Duration::from_secs(90),
+            profile: profile.map(str::to_owned),
+            ..LocalAttacher::default()
+        };
+        let cfg = SupervisorConfig {
+            profile: profile.map(str::to_owned),
+            ..SupervisorConfig::default()
+        };
+        Supervisor::spawn(WsConnector { attacher }, cfg)
+    };
+    let (default_sup, mut default_rx) = connect(None);
+    wait_connected(&mut default_rx).await;
+    let (work_sup, mut work_rx) = connect(Some("work"));
+    wait_connected(&mut work_rx).await;
+
+    let create: CanonicalCreateParams = serde_json::from_value(json!({})).unwrap();
+    let d = default_sup
+        .call::<SessionCreate>(&create)
+        .await
+        .expect("create in default");
+    let w = work_sup
+        .call::<SessionCreate>(&create)
+        .await
+        .expect("create in work");
+
+    let default_ids = list_ids(&default_sup).await;
+    let work_ids = list_ids(&work_sup).await;
+    assert!(
+        default_ids.contains(&d.session_id),
+        "default lists its own session"
+    );
+    assert!(
+        work_ids.contains(&w.session_id),
+        "work lists its own session"
+    );
+    assert!(
+        !default_ids.contains(&w.session_id),
+        "default shows work's session"
+    );
+    assert!(
+        !work_ids.contains(&d.session_id),
+        "work shows default's session"
+    );
+
+    // A call that names the other profile is refused, not served.
+    let other: CanonicalListParams =
+        serde_json::from_value(json!({"limit": 5, "profile": "default"})).unwrap();
+    let err = work_sup
+        .call::<SessionList>(&other)
+        .await
+        .expect_err("must be refused");
+    assert!(err.to_string().contains("profile_mismatch"), "{err}");
+
+    default_sup.shutdown();
+    work_sup.shutdown();
+    for profile in [None, Some("work")] {
+        let mut cmd = tokio::process::Command::new("hermes");
+        if let Some(p) = profile {
+            cmd.args(["-p", p]);
+        }
+        let _ = cmd
+            .args(["gateway", "stop"])
+            .env("HERMES_HOME", &home)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .await;
+    }
+}
+
+async fn list_ids(sup: &Supervisor) -> Vec<String> {
+    use talaria_protocol::{methods::SessionList, types::CanonicalListParams};
+    let mut all = Vec::new();
+    for scope in ["live", "stored"] {
+        let p: CanonicalListParams =
+            serde_json::from_value(json!({"limit": 200, "scope": scope})).unwrap();
+        let l = sup.call::<SessionList>(&p).await.expect("list");
+        all.extend(l.sessions.into_iter().map(|r| r.session_id));
+    }
+    all
+}

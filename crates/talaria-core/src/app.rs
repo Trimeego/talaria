@@ -68,8 +68,55 @@ pub enum Section {
     Recents,
 }
 
-#[derive(Debug, Default)]
+/// The profile every connection and state belongs to unless another is named.
+pub const DEFAULT_PROFILE: &str = "default";
+
+/// One Hermes profile, as `profiles.list` reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileInfo {
+    pub name: String,
+    pub is_default: bool,
+    pub model: Option<String>,
+    pub provider: Option<String>,
+}
+
+/// Reads a `profiles.list` result. Rows without a usable name are skipped; the default profile is
+/// first, the rest in name order, so the switcher is stable.
+pub fn parse_profiles(result: &serde_json::Value) -> Vec<ProfileInfo> {
+    let mut out: Vec<ProfileInfo> = result
+        .get("profiles")
+        .and_then(|p| p.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let name = r.get("name")?.as_str()?.to_owned();
+            crate::is_plain_profile_name(&name).then(|| ProfileInfo {
+                is_default: r
+                    .get("is_default")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(name == DEFAULT_PROFILE),
+                model: r
+                    .get("model")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+                provider: r
+                    .get("provider")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
+                name,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| b.is_default.cmp(&a.is_default).then(a.name.cmp(&b.name)));
+    out
+}
+
+#[derive(Debug)]
 pub struct AppState {
+    /// The profile this state belongs to. Its gateway connection is the only one it talks to.
+    pub profile: String,
     pub conn: Option<ConnState>,
     /// Sidebar order: pinned first, then most recently active.
     pub sessions: Vec<SessionRow>,
@@ -85,9 +132,30 @@ pub struct AppState {
     list_generation: u64,
 }
 
+impl Default for AppState {
+    fn default() -> Self {
+        Self::for_profile(DEFAULT_PROFILE)
+    }
+}
+
 impl AppState {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn for_profile(profile: &str) -> Self {
+        Self {
+            profile: profile.to_owned(),
+            conn: None,
+            sessions: Vec::new(),
+            scheduled: Vec::new(),
+            archived: Vec::new(),
+            show_archived: false,
+            open: HashMap::new(),
+            selected: None,
+            drafts: HashMap::new(),
+            list_generation: 0,
+        }
     }
 
     /// Starts a list refresh and returns its generation. Only the newest refresh's result is applied.
@@ -192,12 +260,21 @@ impl AppState {
 
     pub fn persisted(&self) -> crate::store::Persisted {
         crate::store::Persisted {
-            unsent: self.unsent_intents().iter().map(Into::into).collect(),
+            unsent: self
+                .unsent_intents()
+                .iter()
+                .map(|i| {
+                    let mut r = crate::store::IntentRecord::from(i);
+                    r.profile = self.profile.clone();
+                    r
+                })
+                .collect(),
             drafts: self
                 .drafts
                 .iter()
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect(),
+            active_profile: None,
         }
     }
 
@@ -209,6 +286,13 @@ impl AppState {
             None if row.running => Activity::Working,
             None => Activity::Idle,
         }
+    }
+
+    /// Whether any session here is waiting on an approval or a question.
+    pub fn needs_you(&self) -> bool {
+        self.sessions
+            .iter()
+            .any(|r| self.activity_of(r) == Activity::NeedsInput)
     }
 
     /// The sidebar, grouped: sessions that need the user first, then pinned, then the rest.
@@ -294,6 +378,32 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn profiles_list_default_first_and_skips_unsafe_names() {
+        let v = serde_json::json!({"profiles": [
+            {"name": "work", "is_default": false, "model": "m1", "provider": ""},
+            {"name": "default", "is_default": true, "model": "m0", "provider": "p"},
+            {"name": "x; rm -rf /", "is_default": false},
+            {"nope": 1},
+            {"name": "a", "is_default": false}
+        ]});
+        let p = parse_profiles(&v);
+        let names: Vec<_> = p.iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(names, ["default", "a", "work"]);
+        assert_eq!(p[0].model.as_deref(), Some("m0"));
+        assert_eq!(p[2].provider, None, "an empty provider is none");
+        assert!(parse_profiles(&serde_json::json!({})).is_empty());
+    }
+
+    #[test]
+    fn persisted_intents_carry_their_profile() {
+        let mut a = AppState::for_profile("work");
+        a.session_mut("s1").submit("hi", false);
+        let p = a.persisted();
+        assert_eq!(p.unsent.len(), 1);
+        assert_eq!(p.unsent[0].profile, "work");
+    }
+
     use serde_json::json;
 
     use super::*;

@@ -32,10 +32,14 @@ fn main() {
         open_main_window(cx, model.clone());
         cx.spawn(async move |cx| {
             while let Some(update) = ui_rx.recv().await {
-                if model
-                    .update(cx, |m, cx| m.update_state(cx, |s| update.apply(s)))
-                    .is_err()
-                {
+                let done = model.update(cx, |m, cx| match update {
+                    backend::UiUpdate::State { profile, apply } => {
+                        m.update_profile(&profile, cx, apply)
+                    }
+                    backend::UiUpdate::Profiles(list) => m.set_profiles(list, cx),
+                    backend::UiUpdate::Show(name) => m.switch_profile(&name, cx),
+                });
+                if done.is_err() {
                     break; // the app is closing
                 }
             }

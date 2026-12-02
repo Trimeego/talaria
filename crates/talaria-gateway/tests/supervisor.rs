@@ -16,6 +16,7 @@ fn cfg() -> SupervisorConfig {
         backoff_initial: Duration::from_millis(5),
         backoff_max: Duration::from_millis(20),
         step_timeout: Duration::from_secs(2),
+        profile: None,
     }
 }
 

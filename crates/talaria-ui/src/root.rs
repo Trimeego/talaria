@@ -471,6 +471,24 @@ impl Root {
             state.sidebar_sections()
         };
         let model = self.model.clone();
+        // One chip per profile when there is more than one; a dot marks one that needs the user.
+        let chips: Vec<(String, bool, bool)> = {
+            let m = self.model.read(cx);
+            if m.profiles.len() > 1 {
+                m.profiles
+                    .iter()
+                    .map(|p| {
+                        (
+                            p.name.clone(),
+                            p.name == m.state.profile,
+                            m.parked_needs_you(&p.name),
+                        )
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            }
+        };
         let mut list = div().id("session-list").flex_1().overflow_y_scroll();
         for (section, rows) in sections {
             let (title, color) = match section {
@@ -664,6 +682,36 @@ impl Root {
                             }),
                     ),
             )
+            .when(!chips.is_empty(), |d| {
+                d.child(div().flex().flex_wrap().gap_1().px_3().pb_2().children(
+                    chips.into_iter().map(|(name, active, needs)| {
+                        let m = model.clone();
+                        let target = name.clone();
+                        div()
+                            .id(SharedString::from(format!("profile-{name}")))
+                            .cursor_pointer()
+                            .flex()
+                            .gap_1()
+                            .items_center()
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .text_xs()
+                            .when(active, |d| d.bg(THEME.panel).text_color(THEME.text))
+                            .when(!active, |d| {
+                                d.text_color(THEME.muted)
+                                    .hover(|d| d.text_color(THEME.text))
+                            })
+                            .when(needs, |d| {
+                                d.child(div().size(px(6.)).rounded_full().bg(THEME.accent))
+                            })
+                            .child(name)
+                            .on_click(move |_, _, cx| {
+                                m.update(cx, |m, cx| m.switch_profile(&target, cx))
+                            })
+                    }),
+                ))
+            })
             .child(list)
             .child(
                 div()

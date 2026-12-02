@@ -16,7 +16,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::{
     attach::{AttachError, AttachMode},
-    connection::{establish, Connected},
+    connection::{establish_for, Connected},
     connector::Connector,
     cursor::{Cursors, Observed},
     error::GatewayError,
@@ -28,6 +28,8 @@ pub struct SupervisorConfig {
     pub backoff_initial: Duration,
     pub backoff_max: Duration,
     pub step_timeout: Duration,
+    /// The profile this supervisor's gateway serves; `None` is the default profile.
+    pub profile: Option<String>,
 }
 
 impl Default for SupervisorConfig {
@@ -36,6 +38,7 @@ impl Default for SupervisorConfig {
             backoff_initial: Duration::from_millis(500),
             backoff_max: Duration::from_secs(30),
             step_timeout: Duration::from_secs(20),
+            profile: None,
         }
     }
 }
@@ -210,7 +213,7 @@ async fn run<C: Connector>(
         attempt += 1;
         let _ = msg_tx.send(Msg::State(ConnState::Connecting { attempt }));
         let connected = match connector.connect(mode).await {
-            Ok(t) => establish(t, cfg.step_timeout).await,
+            Ok(t) => establish_for(t, cfg.step_timeout, cfg.profile.clone()).await,
             Err(e) => Err(e),
         };
         match connected {

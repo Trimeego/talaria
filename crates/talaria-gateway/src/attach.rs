@@ -127,6 +127,16 @@ pub trait Attacher: Send + Sync + 'static {
     ) -> impl Future<Output = Result<AttachInfo, AttachError>> + Send;
 }
 
+/// Letters, digits, `.`, `_` and `-`: what Hermes allows in a profile name, and safe in a shell command.
+pub fn is_plain_profile_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
 /// Runs `hermes gateway attach` through the user's login shell so a uv or package-manager install is found.
 #[derive(Debug, Clone)]
 pub struct LocalAttacher {
@@ -135,6 +145,8 @@ pub struct LocalAttacher {
     pub timeout: Duration,
     /// Extra environment for the attach command, e.g. a `HERMES_HOME` for an isolated test gateway.
     pub env: Vec<(String, String)>,
+    /// A named profile (`hermes -p NAME ...`); `None` is the default profile.
+    pub profile: Option<String>,
 }
 
 impl Default for LocalAttacher {
@@ -144,6 +156,7 @@ impl Default for LocalAttacher {
             shell: std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into()),
             timeout: Duration::from_secs(30),
             env: Vec::new(),
+            profile: None,
         }
     }
 }
@@ -154,8 +167,15 @@ impl LocalAttacher {
             AttachMode::Start => "--start",
             AttachMode::Recover => "--recover",
         };
+        // The name reaches a shell, so only a plain profile name is let through.
+        let profile = self
+            .profile
+            .as_deref()
+            .filter(|p| is_plain_profile_name(p))
+            .map(|p| format!(" -p {p}"))
+            .unwrap_or_default();
         format!(
-            "{} gateway attach --json {flag} --timeout {}",
+            "{}{profile} gateway attach --json {flag} --timeout {}",
             self.hermes,
             self.timeout.as_secs()
         )
@@ -164,6 +184,17 @@ impl LocalAttacher {
 
 impl Attacher for LocalAttacher {
     async fn attach(&self, mode: AttachMode) -> Result<AttachInfo, AttachError> {
+        // Never fall back to the default profile: that would be the wrong gateway.
+        if self
+            .profile
+            .as_deref()
+            .is_some_and(|p| !is_plain_profile_name(p))
+        {
+            return Err(AttachError::Refused {
+                message: "That profile name is not valid.".into(),
+                exit_code: None,
+            });
+        }
         let child = Command::new(&self.shell)
             .args(["-l", "-c", &self.command_line(mode)])
             .envs(self.env.iter().map(|(k, v)| (k, v)))
@@ -243,5 +274,22 @@ mod tests {
         assert!(a.command_line(AttachMode::Start).contains("--start"));
         assert!(a.command_line(AttachMode::Recover).contains("--recover"));
         assert!(!a.command_line(AttachMode::Recover).contains("--start"));
+    }
+
+    #[test]
+    fn a_profile_selects_its_gateway_and_only_a_plain_name_reaches_the_shell() {
+        let mut a = LocalAttacher::default();
+        assert!(!a.command_line(AttachMode::Start).contains(" -p "));
+        a.profile = Some("work".into());
+        assert!(a
+            .command_line(AttachMode::Start)
+            .starts_with("hermes -p work gateway attach"));
+        for bad in ["a b", "x;rm -rf /", "$(id)", "-p", "", "a\nb"] {
+            a.profile = Some(bad.into());
+            assert!(
+                !a.command_line(AttachMode::Start).contains(" -p "),
+                "{bad:?}"
+            );
+        }
     }
 }
