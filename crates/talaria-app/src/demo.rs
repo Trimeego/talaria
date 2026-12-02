@@ -362,6 +362,7 @@ fn demo_manage(s: &mut talaria_core::app::AppState) {
     }
     s.manage.cron = Load::Ready(jobs);
     s.manage.skills = Load::Ready(manage::skills_from(&fixture("skills_list.json")));
+    s.manage.commands = Load::Ready(manage::commands_from(&fixture("commands_catalog.json")));
     s.manage.toolsets =
         manage::toolsets_from(&fixture("tools_list.json")).map_or_else(Load::Failed, Load::Ready);
     s.manage.mcp = manage::mcp_from(

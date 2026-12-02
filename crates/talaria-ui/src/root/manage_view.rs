@@ -69,7 +69,7 @@ impl Root {
             .border_color(THEME.border)
             .flex()
             .flex_col()
-            .children(Panel::ALL.into_iter().map(|p| {
+            .children(Panel::NAV.into_iter().map(|p| {
                 let active = current == Some(p);
                 let model = self.model.clone();
                 div()
@@ -115,6 +115,7 @@ impl Root {
             Panel::Skills => self.skills_view(cx),
             Panel::Tools => self.tools_view(cx),
             Panel::Mcp => self.mcp_view(cx),
+            Panel::Commands => self.commands_view(cx),
         };
         div()
             .flex_1()
@@ -661,6 +662,87 @@ impl Root {
             .gap_3()
             .child(muted(
                 "Servers that give this profile's agent more tools. Secrets are never shown.",
+            ))
+            .child(body)
+            .into_any_element()
+    }
+
+    fn commands_view(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let manage = self.model.read(cx).state.manage.clone();
+        let skills_model = self.model.clone();
+        let body = loaded(&manage.commands, "commands", |c| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .children(c.categories.iter().map(|(cat, pairs)| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .pb_1()
+                                .text_xs()
+                                .text_color(THEME.muted)
+                                .child(cat.to_uppercase()),
+                        )
+                        .children(pairs.iter().map(|(cmd, desc)| {
+                            let root = cx.entity();
+                            // What goes in the box: the command's name, ready for its argument.
+                            let name = cmd.split_whitespace().next().unwrap_or(cmd).to_owned();
+                            div()
+                                .id(SharedString::from(format!("cmd-{cat}-{cmd}")))
+                                .cursor_pointer()
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .flex()
+                                .gap_3()
+                                .hover(|d| d.bg(THEME.panel))
+                                .child(
+                                    div()
+                                        .w(px(220.))
+                                        .flex_none()
+                                        .text_sm()
+                                        .font_family(crate::theme::MONO)
+                                        .child(cmd.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .text_sm()
+                                        .text_color(THEME.muted)
+                                        .child(desc.clone()),
+                                )
+                                .on_click(move |_, _, cx| {
+                                    let name = name.clone();
+                                    root.update(cx, |this, cx| {
+                                        this.use_skill(name.trim_start_matches('/'), cx)
+                                    });
+                                })
+                        }))
+                }))
+                .child(
+                    link(
+                        "cmd-skills",
+                        format!("{} skills are commands too: see Skills", c.skill_count),
+                        THEME.link,
+                    )
+                    .on_click(move |_, _, cx| {
+                        skills_model
+                            .read(cx)
+                            .dispatch(Action::ShowPanel(Some(Panel::Skills)))
+                    }),
+                )
+                .into_any_element()
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(muted(
+                "Every command Hermes offers here. Click one to put it in the message box. Commands that only \
+                 make sense in a terminal are left out.",
             ))
             .child(body)
             .into_any_element()

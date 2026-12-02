@@ -277,10 +277,59 @@ pub async fn complete(
 pub fn accept(typed: &str, c: &Completions, item: &Candidate) -> String {
     let keep: String = typed.chars().take(c.replace_from).collect();
     let mut out = format!("{keep}{}", item.text);
-    if !out.ends_with(char::is_whitespace) {
+    // `@file:` and `src/` continue: leave the cursor in them so the next completion narrows.
+    let continues = item.text.ends_with(':') || item.text.ends_with('/');
+    if !out.ends_with(char::is_whitespace) && !continues {
         out.push(' ');
     }
     out
+}
+
+/// The `@` reference being typed at the end of `text` (`@file:src/ma`), if any.
+pub fn at_token(text: &str) -> Option<&str> {
+    if text.ends_with(char::is_whitespace) || text.starts_with('/') {
+        return None;
+    }
+    let start = text
+        .char_indices()
+        .rev()
+        .find(|(_, c)| c.is_whitespace())
+        .map_or(0, |(i, c)| i + c.len_utf8());
+    let tok = &text[start..];
+    tok.starts_with('@').then_some(tok)
+}
+
+/// Whether the composer should ask for completions: a `/command`, or an `@` reference.
+pub fn wants_completion(text: &str) -> bool {
+    completing(text) || at_token(text).is_some()
+}
+
+/// Completions for whatever is being typed: `complete.slash` for a command, `complete.path` for an
+/// `@` reference (files and folders under the session's folder, `@diff`, `@url:` and the like).
+pub async fn complete_any(
+    sup: &Supervisor,
+    session_id: Option<&str>,
+    text: &str,
+) -> Result<Completions, GatewayError> {
+    if completing(text) {
+        return complete(sup, session_id, text).await;
+    }
+    let Some(word) = at_token(text) else {
+        return Ok(Completions::default());
+    };
+    let r = sup
+        .call::<talaria_protocol::methods::CompletePath>(
+            &talaria_protocol::types::CompletePathParams {
+                word: Some(word.to_owned()),
+                session_id: session_id.map(str::to_owned),
+                ..Default::default()
+            },
+        )
+        .await?;
+    Ok(Completions {
+        items: r.items.into_iter().map(Into::into).collect(),
+        replace_from: text.chars().count() - word.chars().count(),
+    })
 }
 
 /// Whether to ask for completions: a `/command` being typed, or its first argument word (`/model hi`).
@@ -293,6 +342,40 @@ mod tests {
     use serde_json::{json, Value};
 
     use super::*;
+
+    #[test]
+    fn an_at_reference_at_the_end_is_completed_and_continues_when_it_is_a_prefix() {
+        assert_eq!(at_token("look at @sr"), Some("@sr"));
+        assert_eq!(at_token("@file:src/ma"), Some("@file:src/ma"));
+        assert_eq!(at_token("mail me@x.com "), None, "finished word");
+        assert_eq!(at_token("no reference"), None);
+        assert_eq!(
+            at_token("/model @x"),
+            None,
+            "commands complete their own way"
+        );
+        assert_eq!(at_token("héllo @é"), Some("@é"));
+        let c = Completions {
+            items: vec![],
+            replace_from: 8,
+        };
+        let item = |t: &str| Candidate {
+            text: t.into(),
+            display: t.into(),
+            meta: String::new(),
+            kind: None,
+        };
+        assert_eq!(accept("look at @fi", &c, &item("@file:")), "look at @file:");
+        assert_eq!(
+            accept("look at @sr", &c, &item("@folder:src/")),
+            "look at @folder:src/"
+        );
+        assert_eq!(
+            accept("look at @sl", &c, &item("@file:src/slash.rs")),
+            "look at @file:src/slash.rs "
+        );
+        assert!(wants_completion("see @") && wants_completion("/mo") && !wants_completion("hi"));
+    }
 
     #[test]
     fn only_a_leading_bare_name_is_a_command() {

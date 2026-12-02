@@ -13,6 +13,8 @@ use crate::app::SessionRow;
 /// Which screen replaces the conversation. `None` in [`Manage::panel`] is the conversation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Panel {
+    /// Every slash command, by category (what `/help` opens).
+    Commands,
     Scheduled,
     Inbox,
     Skills,
@@ -21,7 +23,18 @@ pub enum Panel {
 }
 
 impl Panel {
-    pub const ALL: [Panel; 5] = [
+    /// Every screen, as the palette lists them.
+    pub const ALL: [Panel; 6] = [
+        Panel::Inbox,
+        Panel::Scheduled,
+        Panel::Skills,
+        Panel::Tools,
+        Panel::Mcp,
+        Panel::Commands,
+    ];
+
+    /// The screens listed under the sidebar (Commands is reached by `/help` and the palette).
+    pub const NAV: [Panel; 5] = [
         Panel::Inbox,
         Panel::Scheduled,
         Panel::Skills,
@@ -36,6 +49,7 @@ impl Panel {
             Panel::Skills => "Skills",
             Panel::Tools => "Tools",
             Panel::Mcp => "MCP servers",
+            Panel::Commands => "Commands",
         }
     }
 }
@@ -109,6 +123,7 @@ pub struct Manage {
     pub skills: Load<Vec<(String, Vec<String>)>>,
     pub toolsets: Load<Vec<ToolsetRow>>,
     pub mcp: Load<Vec<McpServer>>,
+    pub commands: Load<Commands>,
     /// Rows with a request in flight, by key ("cron:<id>", "toolset:<name>", "mcp:<name>").
     pub busy: BTreeSet<String>,
     /// A line of outcome under a row (an MCP test result, a refused change), by the same key.
@@ -116,6 +131,54 @@ pub struct Manage {
     /// The Inbox's previous "seen" time while the Inbox is open, so runs that were new on arrival keep
     /// their marker for the visit.
     pub inbox_prev: Option<f64>,
+}
+
+/// `commands.catalog`, as Talaria can use it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Commands {
+    /// Category name, then (command with its usage, description) pairs.
+    pub categories: Vec<(String, Vec<(String, String)>)>,
+    pub skill_count: usize,
+}
+
+/// Categories that are about the terminal itself, not the conversation.
+const TERMINAL_CATEGORIES: &[&str] = &["Exit", "TUI"];
+
+/// `commands.catalog`: categories in the gateway's order, without terminal-only commands.
+pub fn commands_from(v: &Value) -> Commands {
+    let categories = v
+        .get("categories")
+        .and_then(Value::as_array)
+        .map(|cats| {
+            cats.iter()
+                .filter_map(|c| {
+                    let name = c.get("name")?.as_str()?.to_owned();
+                    if TERMINAL_CATEGORIES.contains(&name.as_str()) {
+                        return None;
+                    }
+                    let pairs: Vec<(String, String)> = c
+                        .get("pairs")?
+                        .as_array()?
+                        .iter()
+                        .filter_map(|p| {
+                            let cmd = p.get(0)?.as_str()?.to_owned();
+                            let desc = p.get(1).and_then(Value::as_str).unwrap_or("").to_owned();
+                            let bare = cmd.trim_start_matches('/');
+                            let name = bare.split_whitespace().next().unwrap_or(bare);
+                            talaria_gateway::slash::not_in_talaria(name)
+                                .is_none()
+                                .then_some((cmd, desc))
+                        })
+                        .collect();
+                    (!pairs.is_empty()).then_some((name, pairs))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Commands {
+        categories,
+        skill_count: v.get("skill_count").and_then(Value::as_u64).unwrap_or(0) as usize,
+    }
 }
 
 /// `skills.manage list`: categories in name order, skills sorted within each.
@@ -292,6 +355,21 @@ mod tests {
             cron_from(&serde_json::json!({ "error": "no store" })).unwrap_err(),
             "no store"
         );
+    }
+
+    #[test]
+    fn the_command_catalog_drops_terminal_only_commands() {
+        let c = commands_from(&fixture("commands_catalog.json"));
+        let names: Vec<&str> = c.categories.iter().map(|(n, _)| n.as_str()).collect();
+        assert!(names.contains(&"Session") && !names.contains(&"Exit") && !names.contains(&"TUI"));
+        let all: Vec<&str> = c
+            .categories
+            .iter()
+            .flat_map(|(_, p)| p.iter().map(|(cmd, _)| cmd.as_str()))
+            .collect();
+        assert!(all.contains(&"/new"));
+        assert!(!all.contains(&"/clear"), "terminal-only");
+        assert!(c.skill_count > 10);
     }
 
     #[test]

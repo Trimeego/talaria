@@ -651,10 +651,33 @@ async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
         Panel::Skills => s.manage.skills.reloading(),
         Panel::Tools => s.manage.toolsets.reloading(),
         Panel::Mcp => s.manage.mcp.reloading(),
+        Panel::Commands => s.manage.commands.reloading(),
         Panel::Inbox => {}
     }));
     match panel {
         Panel::Inbox => refresh_list(sup, ui).await,
+        Panel::Commands => {
+            // Bound to the open session when there is one, so its project's skills and plugins count.
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let _ = ui.send(UiUpdate::new(move |s| {
+                let _ = tx.send(s.selected.clone());
+            }));
+            let session = rx.await.ok().flatten();
+            let r = manage_call(
+                sup,
+                "commands.catalog",
+                // Absent, not null, when no session is open: some handlers refuse explicit nulls.
+                match session {
+                    Some(id) => serde_json::json!({ "session_id": id }),
+                    None => serde_json::json!({}),
+                },
+            )
+            .await
+            .map(|v| manage::commands_from(&v));
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.manage.commands = r.map_or_else(manage::Load::Failed, manage::Load::Ready)
+            }));
+        }
         Panel::Scheduled => {
             let r = manage_call(
                 sup,
@@ -881,7 +904,7 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             seq,
         } => {
             if let Ok(completions) =
-                talaria_gateway::slash::complete(sup, Some(&session_id), &text).await
+                talaria_gateway::slash::complete_any(sup, Some(&session_id), &text).await
             {
                 let menu = talaria_core::app::SlashMenu {
                     session_id,

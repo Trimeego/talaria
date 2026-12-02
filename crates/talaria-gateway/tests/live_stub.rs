@@ -867,3 +867,80 @@ async fn a_cron_run_appears_in_the_session_list() {
         "no cron session appeared in any list within 3 minutes"
     );
 }
+
+#[tokio::test]
+#[ignore = "needs hermes and a prepared HERMES_HOME (TALARIA_TEST_HERMES_HOME)"]
+async fn catalog_and_path_completion_on_a_real_gateway() {
+    let home = home();
+    let attacher = LocalAttacher {
+        env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
+        timeout: Duration::from_secs(90),
+        ..LocalAttacher::default()
+    };
+    let (sup, mut rx) = Supervisor::spawn(WsConnector { attacher }, SupervisorConfig::default());
+    wait_connected(&mut rx).await;
+    let rpc = sup.rpc().expect("connected");
+    let t = Duration::from_secs(60);
+    let cwd = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let params: CanonicalCreateParams =
+        serde_json::from_value(json!({ "cwd": cwd, "cwd_explicit": true })).unwrap();
+    let sid = sup
+        .call::<SessionCreate>(&params)
+        .await
+        .expect("create")
+        .session_id;
+    sup.open_session(&sid).await.expect("open");
+    let call = |m: &'static str, p: Value| {
+        let rpc = rpc.clone();
+        async move {
+            rpc.call_raw(m, p, t)
+                .await
+                .unwrap_or_else(|e| json!({ "rpc_error": e.to_string() }))
+        }
+    };
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/live");
+    let save = |name: &str, v: &Value| {
+        std::fs::write(
+            fixtures.join(name),
+            serde_json::to_string_pretty(v).unwrap(),
+        )
+        .unwrap();
+    };
+    save(
+        "commands_catalog.json",
+        &call("commands.catalog", json!({ "session_id": sid })).await,
+    );
+    let mut paths = serde_json::Map::new();
+    for word in ["@", "@sr", "@file:", "@file:sr", "src/", "Cargo"] {
+        paths.insert(
+            word.into(),
+            call("complete.path", json!({ "session_id": sid, "word": word })).await,
+        );
+    }
+    save("complete_path.json", &Value::Object(paths));
+    save(
+        "slash_help.json",
+        &call(
+            "slash.exec",
+            json!({ "session_id": sid, "command": "help" }),
+        )
+        .await,
+    );
+    // Through the typed helpers Talaria uses.
+    let c = talaria_gateway::slash::complete_any(&sup, Some(&sid), "explain @file:sr")
+        .await
+        .expect("complete.path");
+    assert_eq!(c.replace_from, "explain ".len());
+    assert!(
+        c.items.iter().any(|i| i.text.starts_with("@file:src/")),
+        "{c:?}"
+    );
+    let next = talaria_gateway::slash::accept("explain @file:sr", &c, &c.items[0]);
+    assert!(next.starts_with("explain @"));
+    let bare = call("commands.catalog", json!({})).await;
+    assert!(
+        bare.get("categories").is_some(),
+        "catalog without a session: {bare}"
+    );
+    sup.shutdown();
+}

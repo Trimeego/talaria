@@ -1,0 +1,296 @@
+{
+  "@": {
+    "items": [
+      {
+        "display": "@diff",
+        "meta": "git diff",
+        "text": "@diff"
+      },
+      {
+        "display": "@staged",
+        "meta": "staged diff",
+        "text": "@staged"
+      },
+      {
+        "display": "@file:",
+        "meta": "attach file",
+        "text": "@file:"
+      },
+      {
+        "display": "@folder:",
+        "meta": "attach folder",
+        "text": "@folder:"
+      },
+      {
+        "display": "@url:",
+        "meta": "fetch url",
+        "text": "@url:"
+      },
+      {
+        "display": "@git:",
+        "meta": "git log",
+        "text": "@git:"
+      },
+      {
+        "display": "@default",
+        "meta": "agent profile",
+        "text": "@default"
+      },
+      {
+        "display": "@work",
+        "meta": "agent profile",
+        "text": "@work"
+      },
+      {
+        "display": "@hermes",
+        "meta": "agent profile (primary)",
+        "text": "@hermes"
+      }
+    ]
+  },
+  "@file:": {
+    "items": [
+      {
+        "display": "Cargo.toml",
+        "meta": "",
+        "text": "@file:Cargo.toml"
+      }
+    ]
+  },
+  "@file:sr": {
+    "items": [
+      {
+        "display": "src/",
+        "meta": "dir",
+        "text": "@folder:src/"
+      },
+      {
+        "display": "slash.rs",
+        "meta": "src",
+        "text": "@file:src/slash.rs"
+      },
+      {
+        "display": "slash.rs",
+        "meta": "tests",
+        "text": "@file:tests/slash.rs"
+      },
+      {
+        "display": "cursor.rs",
+        "meta": "src",
+        "text": "@file:src/cursor.rs"
+      },
+      {
+        "display": "testing.rs",
+        "meta": "src",
+        "text": "@file:src/testing.rs"
+      },
+      {
+        "display": "transport.rs",
+        "meta": "src",
+        "text": "@file:src/transport.rs"
+      },
+      {
+        "display": "live_stub.rs",
+        "meta": "tests",
+        "text": "@file:tests/live_stub.rs"
+      },
+      {
+        "display": "supervisor.rs",
+        "meta": "src",
+        "text": "@file:src/supervisor.rs"
+      },
+      {
+        "display": "supervisor.rs",
+        "meta": "tests",
+        "text": "@file:tests/supervisor.rs"
+      },
+      {
+        "display": "real_frames.rs",
+        "meta": "tests",
+        "text": "@file:tests/real_frames.rs"
+      },
+      {
+        "display": "skills_reload.json",
+        "meta": "tests/fixtures/live",
+        "text": "@file:tests/fixtures/live/skills_reload.json"
+      },
+      {
+        "display": "mcp_servers_list.json",
+        "meta": "tests/fixtures/live",
+        "text": "@file:tests/fixtures/live/mcp_servers_list.json"
+      },
+      {
+        "display": "mcp_servers_status.json",
+        "meta": "tests/fixtures/live",
+        "text": "@file:tests/fixtures/live/mcp_servers_status.json"
+      },
+      {
+        "display": "tools_configure_enable.json",
+        "meta": "tests/fixtures/live",
+        "text": "@file:tests/fixtures/live/tools_configure_enable.json"
+      },
+      {
+        "display": "tools_configure_disable.json",
+        "meta": "tests/fixtures/live",
+        "text": "@file:tests/fixtures/live/tools_configure_disable.json"
+      }
+    ]
+  },
+  "@sr": {
+    "items": [
+      {
+        "display": "src/",
+        "meta": "dir",
+        "text": "@folder:src/"
+      },
+      {
+        "display": "slash.rs",
+        "meta": "src",
+        "text": "@file:src/slash.rs"
+      },
+      {
+        "display": "slash.rs",
+        "meta": "tests",
+        "text": "@file:tests/slash.rs"
+      },
+      {
+        "display": "cursor.rs",
+        "meta": "src",
+        "text": "@file:src/cursor.rs"
+      },
+      {
+        "display": "testing.rs",
+        "meta": "src",
+        "text": "@file:src/testing.rs"
+      },
+      {
+        "display": "transport.rs",
+        "meta": "src",
+        "text": "@file:src/transport.rs"
+      },
+      {
+        "display": "live_stub.rs",
+        "meta": "tests",
+        "text": "@file:tests/live_stub.rs"
+      },
+      {
+        "display": "supervisor.rs",
+        "meta": "src",
+        "text": "@file:src/supervisor.rs"
+      },
+      {
+        "display": "supervisor.rs",
+        "meta": "tests",
+        "text": "@file:tests/supervisor.rs"
+      },
+      {
+        "display": "real_frames.rs",
+        "meta": "tests",
+        "text": "@file:tests/real_frames.rs"
+      },
+      {
+        "display": "skills_reload.json",
+        "meta": "tests/fixtures/live",
+        "text": "@file:tests/fixtures/live/skills_reload.json"
+      },
+      {
+        "display": "mcp_servers_list.json",
+        "meta": "tests/fixtures/live",
+        "text": "@file:tests/fixtures/live/mcp_servers_list.json"
+      },
+      {
+        "display": "mcp_servers_status.json",
+        "meta": "tests/fixtures/live",
+        "text": "@file:tests/fixtures/live/mcp_servers_status.json"
+      },
+      {
+        "display": "tools_configure_enable.json",
+        "meta": "tests/fixtures/live",
+        "text": "@file:tests/fixtures/live/tools_configure_enable.json"
+      },
+      {
+        "display": "tools_configure_disable.json",
+        "meta": "tests/fixtures/live",
+        "text": "@file:tests/fixtures/live/tools_configure_disable.json"
+      }
+    ]
+  },
+  "Cargo": {
+    "items": [
+      {
+        "display": "Cargo.toml",
+        "meta": "",
+        "text": "Cargo.toml"
+      }
+    ]
+  },
+  "src/": {
+    "items": [
+      {
+        "display": "attach.rs",
+        "meta": "",
+        "text": "src/attach.rs"
+      },
+      {
+        "display": "connection.rs",
+        "meta": "",
+        "text": "src/connection.rs"
+      },
+      {
+        "display": "connector.rs",
+        "meta": "",
+        "text": "src/connector.rs"
+      },
+      {
+        "display": "cursor.rs",
+        "meta": "",
+        "text": "src/cursor.rs"
+      },
+      {
+        "display": "error.rs",
+        "meta": "",
+        "text": "src/error.rs"
+      },
+      {
+        "display": "lib.rs",
+        "meta": "",
+        "text": "src/lib.rs"
+      },
+      {
+        "display": "mutate.rs",
+        "meta": "",
+        "text": "src/mutate.rs"
+      },
+      {
+        "display": "prompt.rs",
+        "meta": "",
+        "text": "src/prompt.rs"
+      },
+      {
+        "display": "rpc.rs",
+        "meta": "",
+        "text": "src/rpc.rs"
+      },
+      {
+        "display": "slash.rs",
+        "meta": "",
+        "text": "src/slash.rs"
+      },
+      {
+        "display": "supervisor.rs",
+        "meta": "",
+        "text": "src/supervisor.rs"
+      },
+      {
+        "display": "testing.rs",
+        "meta": "",
+        "text": "src/testing.rs"
+      },
+      {
+        "display": "transport.rs",
+        "meta": "",
+        "text": "src/transport.rs"
+      }
+    ]
+  }
+}

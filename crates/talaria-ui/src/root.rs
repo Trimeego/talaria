@@ -294,7 +294,7 @@ impl Root {
             return Vec::new();
         };
         let typed = self.composer.read(cx).text();
-        if !talaria_gateway::slash::completing(typed)
+        if !talaria_gateway::slash::wants_completion(typed)
             || !typed.starts_with(&menu.text)
             || self.slash_dismissed.as_deref() == Some(typed)
         {
@@ -317,7 +317,7 @@ impl Root {
         };
         if self.slash_dismissed.as_deref() != Some(text) {
             self.slash_dismissed = None;
-            if talaria_gateway::slash::completing(text) {
+            if talaria_gateway::slash::wants_completion(text) {
                 self.slash_seq += 1;
                 self.slash_sel = 0;
                 self.model.read(cx).dispatch(Action::Complete {
@@ -379,6 +379,12 @@ impl Root {
             }
             Some(p) if matches!(p.name.as_str(), "new" | "reset") && p.arg.is_empty() => {
                 model.read(cx).dispatch(Action::NewSession { cwd: None });
+            }
+            // The gateway's /help text is written for chat apps; the Commands screen is ours.
+            Some(p) if matches!(p.name.as_str(), "help" | "commands") && p.arg.is_empty() => {
+                model.read(cx).dispatch(Action::ShowPanel(Some(
+                    talaria_core::manage::Panel::Commands,
+                )));
             }
             Some(_) => model.read(cx).dispatch(Action::Slash {
                 session_id: session_id.clone(),
