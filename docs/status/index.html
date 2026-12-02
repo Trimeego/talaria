@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Talaria: screens, observations and status</title>
+<style>
+:root{--bg:#0b1020;--panel:#121a30;--line:#25304f;--text:#e6eaf5;--muted:#93a0bd;--ok:#3fb97a;--warn:#e8a33d;--bad:#e5534b;--accent:#ff6b2c}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 -apple-system,system-ui,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:32px 24px 80px}h1{margin:0 0 4px;font-size:26px}h2{margin:40px 0 12px;font-size:19px;border-bottom:1px solid var(--line);padding-bottom:6px}
+.sub{color:var(--muted)}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:20px}
+figure{margin:0;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}figure img{display:block;width:100%}figcaption{padding:12px 14px;font-size:14px}
+figcaption b{display:block;margin-bottom:4px}.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-weight:600;font-size:13px}
+.tag{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;font-weight:600}.done{background:#173a2a;color:var(--ok)}.part{background:#3a2d12;color:var(--warn)}.todo{background:#2a2f45;color:var(--muted)}.gap{background:#3b1a18;color:var(--bad)}
+ul{margin:6px 0;padding-left:20px}li{margin:3px 0}code{background:#0a0f1e;padding:1px 5px;border-radius:4px;font-size:13px}.note{color:var(--muted);font-size:13px}
+</style></head><body><main>
+<h1>Talaria</h1>
+<div class="sub">Native macOS client for Hermes Agent (Rust + gpui). Updated after each major feature step. Last update: 2026-12-01, commit <code>2731e4a</code>, milestone M1 (local chat core).</div>
+<p class="note">Screens are captured from the real window in demo mode (<code>TALARIA_DEMO=1</code>): canned sessions through the real reducers, not a live gateway.</p>
+
+<h2>Current screens</h2>
+<div class="grid">
+<figure><img src="session.png" alt="Session view"><figcaption><b>1. Session view (needs input)</b>Sidebar sections, header with model and folder, a failed tool row expanded (arguments, output, duration), a running tool row, a queued message, and the approval card docked above the composer with ⌘1/⌘2/⌘3.</figcaption></figure>
+<figure><img src="archived.png" alt="Archived view"><figcaption><b>2. Archived view</b>Opened from "Archived (n)" at the foot of the sidebar. Each row has Restore; clicking a row opens it. "Back to sessions" returns. (The sidebar's session view with Needs you / Pinned / Recents groups is the first screen's left column.)</figcaption></figure>
+</div>
+
+<h2>Status</h2>
+<table><tr><th>Area</th><th>State</th><th>Notes</th></tr>
+<tr><td>Protocol, gateway, reconnect and replay</td><td><span class="tag done">done</span></td><td>Verified live for connect, list, resume.</td></tr>
+<tr><td>Transcript, markdown, tool rows, reasoning</td><td><span class="tag done">done</span></td><td>Seen in screenshots.</td></tr>
+<tr><td>Composer (selection, undo, IME)</td><td><span class="tag part">built, untested live</span></td><td>No GUI input automation available.</td></tr>
+<tr><td>Sidebar sections, scheduled filter</td><td><span class="tag done">done</span></td><td>Cron/acp/kanban etc. hidden from Recents.</td></tr>
+<tr><td>Recents = live + stored history</td><td><span class="tag done">done</span></td><td>New: the gateway keeps these apart; they do not overlap (probed against the real gateway).</td></tr>
+<tr><td>Archived view with Restore</td><td><span class="tag done">done</span></td><td>New. Archived = rows only <code>include_hidden</code> returns. Probe found exactly one such row, shown as a "gui" session.</td></tr>
+<tr><td>Rename, Pin, Archive undo, folder choice</td><td><span class="tag part">built, untested live</span></td><td></td></tr>
+<tr><td>Approve/clarify against a real gateway</td><td><span class="tag part">modelled</span></td><td>Shapes taken from upstream, not captured.</td></tr>
+<tr><td>Integration test with temp HERMES_HOME</td><td><span class="tag todo">next</span></td><td>Would capture real approval/clarify frames.</td></tr>
+<tr><td>CI, bundle, ad-hoc signing</td><td><span class="tag todo">todo</span></td><td>Menu bar shows "talaria" until bundled.</td></tr>
+<tr><td>Steer, image attach, syntax highlighting</td><td><span class="tag todo">M2</span></td><td></td></tr>
+</table>
+
+<h2>Observations and suggestions</h2>
+<div class="grid">
+<div class="card"><b>Observations</b><ul>
+<li>Colour meaning holds: orange only for "needs you", blue for working, red for failure, green for connected.</li>
+<li>Archived listing is a "hidden" listing, not a flag: a session can be hidden for reasons other than archiving. Label may need softening if other causes appear.</li>
+<li>Stored sessions list a message count of 0 and resume with 0 messages in the probe; the transcript only fills after the session is opened. Count in the row is not trustworthy.</li>
+<li>Archived title truncation needed <code>min_w_0</code> on the flex child; worth checking the same on other rows.</li>
+</ul></div>
+<div class="card"><b>Suggestions</b><ul>
+<li>Show the archived count only when above zero, and put the toggle in the sidebar header rather than the footer.</li>
+<li>Add copy controls to user messages, tool output and reasoning rows.</li>
+<li>Selection across transcript blocks.</li>
+<li>Do the temp-gateway integration test before more UI: it turns the "modelled" rows above into verified ones.</li>
+<li>Bundle the app so the menu bar shows "Talaria" and ⌘ shortcuts behave natively.</li>
+</ul></div>
+</div>
+</main></body></html>
