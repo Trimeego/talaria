@@ -17,6 +17,8 @@ pub struct ProjectSession {
     pub title: String,
     pub preview: Option<String>,
     pub last_active: f64,
+    /// The model it uses, as Hermes names it.
+    pub model: Option<String>,
 }
 
 /// One project in the overview.
@@ -106,6 +108,7 @@ fn session(v: &Value) -> Option<ProjectSession> {
         title: s(v, "title").unwrap_or_default(),
         preview: s(v, "preview"),
         last_active: f(v, "last_active").max(f(v, "started_at")),
+        model: s(v, "model"),
     })
 }
 

@@ -31,6 +31,8 @@ struct Line<'a> {
     indent: f32,
     /// The session's list row, for its hover actions (pin, rename, archive…).
     row: Option<&'a SessionRow>,
+    /// The model it uses, for the icon the user chose for it.
+    model: Option<&'a str>,
 }
 
 impl<'a> Line<'a> {
@@ -42,6 +44,7 @@ impl<'a> Line<'a> {
             activity,
             indent: 0.,
             row: Some(r),
+            model: r.model.as_deref(),
         }
     }
 }
@@ -74,7 +77,9 @@ impl Render for Tip {
     }
 }
 
-fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut gpui::App) -> AnyView + 'static {
+pub(super) fn tip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut gpui::App) -> AnyView + 'static {
     let text = text.into();
     move |_, cx| cx.new(|_| Tip(text.clone())).into()
 }
@@ -341,6 +346,17 @@ impl Root {
                 list = list
                     .child(div().my_1().h(px(1.)).bg(THEME.border))
                     .child(
+                        item("model-icons", "Model icons…".into(), None).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.title_menu = None;
+                                this.model
+                                    .read(cx)
+                                    .dispatch(Action::ShowPanel(Some(Panel::ModelIcons)));
+                                cx.notify();
+                            },
+                        )),
+                    )
+                    .child(
                         item("palette", "Command palette  ⌘K".into(), None).on_click(cx.listener(
                             |this, _, window, cx| {
                                 this.title_menu = None;
@@ -393,7 +409,15 @@ impl Root {
             activity,
             indent,
             row,
+            model,
         } = line;
+        let model_icon = self
+            .model
+            .read(cx)
+            .model_icons
+            .icon_for(model)
+            .filter(|i| crate::icons::is_icon(i))
+            .map(str::to_owned);
         let selected = self.model.read(cx).state.selected.as_deref() == Some(id);
         let actions = row.map(|r| self.row_actions(r, cx));
         let model = self.model.clone();
@@ -438,11 +462,20 @@ impl Root {
                     .flex_col()
                     .child(
                         div()
-                            .truncate()
-                            .text_sm()
-                            .text_color(THEME.text)
-                            .when(loud, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .child(title),
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .when_some(model_icon, |d, name| d.child(icon(&name, 12., THEME.muted)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .text_color(THEME.text)
+                                    .when(loud, |d| d.font_weight(FontWeight::SEMIBOLD))
+                                    .child(title),
+                            ),
                     )
                     .when(!subtitle.is_empty(), |d| {
                         d.child(
@@ -479,6 +512,10 @@ impl Root {
             .find(|r| r.session_id == s.id)
             .cloned();
         let preview = s.preview.clone();
+        let model = s
+            .model
+            .clone()
+            .or_else(|| row.as_ref().and_then(|r| r.model.clone()));
         self.session_line(
             Line {
                 id: &s.id,
@@ -487,6 +524,7 @@ impl Root {
                 activity,
                 indent,
                 row: row.as_ref(),
+                model: model.as_deref(),
             },
             cx,
         )

@@ -10,6 +10,7 @@ pub mod highlight;
 pub mod machines;
 pub mod manage;
 pub mod markdown;
+pub mod model_icons;
 pub mod palette;
 pub mod projects;
 pub mod session;

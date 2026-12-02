@@ -182,6 +182,10 @@ fn main() {
                                 m.view = v;
                                 cx.notify();
                             }
+                            backend::UiUpdate::ModelIcons(icons) => {
+                                m.model_icons = icons;
+                                cx.notify();
+                            }
                             backend::UiUpdate::Machines(hosts, suggestions) => {
                                 m.set_machines(hosts, suggestions, cx)
                             }

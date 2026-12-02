@@ -60,7 +60,32 @@ icons!(
     "layout-dashboard",
     "ellipsis",
     "bot",
+    // Model makers' logos (Lobe Icons, MIT, `assets/icons/LICENSE-lobe-icons`).
+    "logo-claude",
+    "logo-openai",
+    "logo-gemini",
+    "logo-kimi",
+    "logo-qwen",
+    "logo-deepseek",
+    "logo-grok",
+    "logo-mistral",
+    "logo-minimax",
+    "logo-zhipu",
+    "logo-zai",
+    "logo-meta",
+    "logo-nvidia",
+    "logo-nousresearch",
+    "logo-ollama",
+    "logo-lmstudio",
+    "logo-openrouter",
+    "logo-cohere",
+    "logo-perplexity",
 );
+
+/// Whether an icon name is bundled (a saved choice this build does not know draws nothing).
+pub fn is_icon(name: &str) -> bool {
+    ICONS.iter().any(|(k, _)| *k == name)
+}
 
 /// The app's assets: `icons/<name>.svg`.
 pub struct Assets;
@@ -149,6 +174,13 @@ mod tests {
                 "{lucide} is not bundled"
             );
         }
+        for logo in talaria_core::model_icons::LOGOS {
+            assert!(is_icon(logo), "{logo} is not bundled");
+        }
+        for f in talaria_core::model_icons::FAMILIES {
+            assert!(is_icon(f.logo), "{} is not bundled", f.logo);
+        }
+        assert!(!is_icon("logo-nope"));
         assert_eq!(project_icon(Some("beaker")), "flask-conical");
         assert_eq!(project_icon(Some("no-such-codicon")), "folder");
         assert_eq!(project_icon(None), "folder");

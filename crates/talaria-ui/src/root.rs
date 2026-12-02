@@ -90,6 +90,8 @@ pub struct Root {
     cron_prompt: Entity<Composer>,
     /// A management row ("cron:<id>", "mcp:<name>") whose Remove awaits a second click.
     confirm_remove: Option<String>,
+    /// The Model icons screen's open picker: `f:<family>` or `m:<model>`.
+    model_icon_pick: Option<String>,
     /// The command palette, when open, and its query box and highlighted row.
     palette: Option<palette_view::PaletteMode>,
     palette_box: Entity<Composer>,
@@ -387,6 +389,7 @@ impl Root {
             cron_schedule,
             cron_prompt,
             confirm_remove: None,
+            model_icon_pick: std::env::var("TALARIA_DEMO_PICK").ok(),
             // `TALARIA_DEMO=palette` opens it, for looking at it.
             palette: std::env::var("TALARIA_DEMO")
                 .is_ok_and(|v| v == "palette")

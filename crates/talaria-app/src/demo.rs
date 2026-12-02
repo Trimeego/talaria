@@ -30,10 +30,17 @@ fn ev(session: &str, kind: &str, payload: Value) -> Msg {
 }
 
 fn row(id: &str, title: &str, preview: &str, active: f64, pinned: bool, running: bool) -> Value {
+    // A few model families, so model icons have something to show.
+    let model = match id {
+        "work" | "plan" => "kimi-k3",
+        "refac" => "qwen/qwen3.8-27b",
+        "bad" => "claude-haiku-5-5",
+        _ => "claude-sonnet-5-5",
+    };
     json!({
         "session_id": id, "id": id, "title": title, "source": "tui", "started_at": 1.0,
         "message_count": 6, "running": running, "last_active_at": active, "pinned": pinned,
-        "preview": preview, "model": "claude-sonnet-5-5", "cwd": "/Users/demo/code/uploader"
+        "preview": preview, "model": model, "cwd": "/Users/demo/code/uploader"
     })
 }
 
@@ -137,6 +144,12 @@ fn demo_terminals() -> talaria_rex::Terminals {
 
 pub fn run(ui: UnboundedSender<UiUpdate>) {
     let mode = std::env::var("TALARIA_DEMO").unwrap_or_default();
+    // Model icons as a user might set them: Claude and Kimi logos, and one Claude model of its own.
+    let mut icons = talaria_core::model_icons::ModelIcons::default();
+    icons.set_family("claude", Some("logo-claude"));
+    icons.set_family("kimi", Some("logo-kimi"));
+    icons.set_model("claude-haiku-5-5", Some("zap"));
+    let _ = ui.send(UiUpdate::ModelIcons(icons));
     let focus = match mode.as_str() {
         "archived" => Some(talaria_core::projects::Focus::Archived),
         "projects" | "project" => Some(talaria_core::projects::Focus::Projects),
@@ -534,6 +547,7 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
         match std::env::var("TALARIA_DEMO").as_deref() {
             Ok("manage") => s.show_panel(Some(talaria_core::manage::Panel::Scheduled)),
             Ok("machines") => s.show_panel(Some(talaria_core::manage::Panel::Machines)),
+            Ok("model-icons") => s.show_panel(Some(talaria_core::manage::Panel::ModelIcons)),
             _ => {}
         }
     }));

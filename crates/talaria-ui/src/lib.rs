@@ -160,6 +160,8 @@ pub enum Action {
     /// Fold or unfold the sidebar's Manage group; remembered across launches.
     /// The window layout or the sidebar's grouping changed (remembered across launches).
     SetView(talaria_core::projects::ViewPrefs),
+    /// The icons chosen for models changed (remembered across launches).
+    SetModelIcons(talaria_core::model_icons::ModelIcons),
     /// Re-read this profile's projects.
     LoadProjects,
     /// Navigate the sidebar into a project (None: back to all projects) and load its listing.
@@ -246,6 +248,8 @@ pub struct Model {
     pub ssh_suggestions: Vec<String>,
     /// The window layout and the sidebar's grouping.
     pub view: talaria_core::projects::ViewPrefs,
+    /// Icons the user chose for models (the app's, for every profile).
+    pub model_icons: talaria_core::model_icons::ModelIcons,
     /// This Mac's terminals, Rex's and Talaria's own (shown in projects of local profiles).
     pub rex: talaria_core::terminals::RexView,
     /// The block id of the Talaria terminal in the main pane (shown while no session is selected).
@@ -265,6 +269,7 @@ impl Model {
             machines: Vec::new(),
             ssh_suggestions: Vec::new(),
             view: Default::default(),
+            model_icons: Default::default(),
             rex: Default::default(),
             terminal: None,
             actions,
@@ -330,6 +335,17 @@ impl Model {
 
     /// Mutates the on-screen profile's state and redraws.
     /// Changes the layout or the sidebar's grouping, and remembers it.
+    /// Changes the model icons, redraws and saves them.
+    pub fn set_model_icons(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut talaria_core::model_icons::ModelIcons),
+    ) {
+        f(&mut self.model_icons);
+        cx.notify();
+        self.dispatch(Action::SetModelIcons(self.model_icons.clone()));
+    }
+
     pub fn set_view(
         &mut self,
         cx: &mut Context<Self>,

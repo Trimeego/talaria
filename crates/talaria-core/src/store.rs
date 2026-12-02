@@ -88,6 +88,12 @@ pub struct Persisted {
     /// The Rex session Talaria opens each project's terminals in, by `terminals::session_key`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub rex_sessions: BTreeMap<String, String>,
+    /// Icons the user chose for models and families (shown on their sessions in the sidebar).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::model_icons::ModelIcons::is_empty"
+    )]
+    pub model_icons: crate::model_icons::ModelIcons,
 }
 
 impl Persisted {

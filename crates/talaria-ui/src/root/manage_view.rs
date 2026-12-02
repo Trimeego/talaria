@@ -68,6 +68,7 @@ impl Root {
             Panel::Mcp => self.mcp_view(cx),
             Panel::Commands => self.commands_view(cx),
             Panel::Machines => self.machines_view(cx),
+            Panel::ModelIcons => self.model_icons_view(cx),
         };
         div()
             .flex_1()
@@ -90,11 +91,12 @@ impl Root {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(panel.label()),
                     )
-                    .child(
-                        link("manage-reload", "Reload", THEME.muted).on_click(move |_, _, cx| {
-                            m_reload.read(cx).dispatch(Action::ReloadPanel)
-                        }),
-                    )
+                    // Model icons are the app's own: nothing to reload.
+                    .when(panel != Panel::ModelIcons, |d| {
+                        d.child(link("manage-reload", "Reload", THEME.muted).on_click(
+                            move |_, _, cx| m_reload.read(cx).dispatch(Action::ReloadPanel),
+                        ))
+                    })
                     .child(
                         link("manage-close", "Back to conversation", THEME.link).on_click(
                             move |_, _, cx| m_close.read(cx).dispatch(Action::ShowPanel(None)),
@@ -627,6 +629,211 @@ impl Root {
             .into_any_element()
     }
 
+    /// Model icons: each family seen in the sessions, with its models beneath; a choice shows beside
+    /// those sessions in the sidebar.
+    fn model_icons_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use crate::icons::{icon, is_icon};
+        use talaria_core::model_icons::{family_label, grouped, suggested_logo};
+        let (groups, icons) = {
+            let m = self.model.read(cx);
+            let st = &m.state;
+            let mut seen: Vec<String> =
+                st.sessions.iter().filter_map(|r| r.model.clone()).collect();
+            for p in st.projects.iter().flatten() {
+                seen.extend(p.preview.iter().filter_map(|s| s.model.clone()));
+            }
+            if let Some(d) = &st.project_detail {
+                for lane in d.repos.iter().flat_map(|r| &r.lanes) {
+                    seen.extend(lane.sessions.iter().filter_map(|s| s.model.clone()));
+                }
+            }
+            seen.extend(m.profiles.iter().filter_map(|p| p.model.clone()));
+            (
+                grouped(seen.iter().map(String::as_str), &m.model_icons),
+                m.model_icons.clone(),
+            )
+        };
+        let mut list = div().flex().flex_col().gap_2().child(muted(
+            "Pick an icon for a model family or for one model. It shows beside those sessions in the \
+             sidebar; a model's own icon wins over its family's.",
+        ));
+        if groups.is_empty() {
+            return list
+                .child(muted("No sessions name their model yet."))
+                .into_any_element();
+        }
+        let pick = self.model_icon_pick.clone();
+        // The chosen icon, or an empty square of the same size.
+        let swatch = |name: Option<&str>| match name.filter(|n| is_icon(n)) {
+            Some(n) => div()
+                .size(px(16.))
+                .flex_none()
+                .child(icon(n, 16., THEME.text)),
+            None => div()
+                .size(px(16.))
+                .flex_none()
+                .rounded_sm()
+                .border_1()
+                .border_color(THEME.border),
+        };
+        for (fam, models) in groups {
+            let fkey = format!("f:{fam}");
+            let label = family_label(&fam);
+            let chosen = icons.families.get(&fam).map(String::as_str);
+            let mut b = row_box().child(
+                self.icon_line(
+                    &fkey,
+                    swatch(chosen),
+                    div()
+                        .flex()
+                        .gap_2()
+                        .items_baseline()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(label.clone()))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(THEME.muted)
+                                .child(format!("All {label} models")),
+                        ),
+                    chosen.is_some(),
+                    cx,
+                ),
+            );
+            if pick.as_deref() == Some(fkey.as_str()) {
+                b = b.child(self.icon_picker(&fkey, suggested_logo(&fam), cx));
+            }
+            for model in models {
+                let mkey = format!("m:{model}");
+                let own = icons.models.get(&model).map(String::as_str);
+                b =
+                    b.child(
+                        div().pl_6().child(
+                            self.icon_line(
+                                &mkey,
+                                swatch(own.or(chosen)),
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .items_baseline()
+                                    .child(div().text_sm().child(model.clone()))
+                                    .when(own.is_none(), |d| {
+                                        d.child(div().text_xs().text_color(THEME.muted).child(
+                                            if chosen.is_some() { "family icon" } else { "" },
+                                        ))
+                                    }),
+                                own.is_some(),
+                                cx,
+                            ),
+                        ),
+                    );
+                if pick.as_deref() == Some(mkey.as_str()) {
+                    b = b.child(div().pl_6().child(self.icon_picker(
+                        &mkey,
+                        suggested_logo(&fam),
+                        cx,
+                    )));
+                }
+            }
+            list = list.child(b);
+        }
+        list.into_any_element()
+    }
+
+    /// One family or model line: its icon, its name, and Choose… / Clear.
+    fn icon_line(
+        &self,
+        key: &str,
+        swatch: gpui::Div,
+        name: gpui::Div,
+        set: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let (open_key, clear_key) = (key.to_owned(), key.to_owned());
+        let open = self.model_icon_pick.as_deref() == Some(key);
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .py_1()
+            .child(swatch)
+            .child(div().flex_1().min_w_0().child(name))
+            .when(set, |d| {
+                d.child(
+                    link(format!("mi-clear-{key}"), "Clear", THEME.muted).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.model_icon_pick = None;
+                            set_icon(this, &clear_key, None, cx);
+                        },
+                    )),
+                )
+            })
+            .child(
+                link(
+                    format!("mi-open-{key}"),
+                    if open { "Done" } else { "Choose…" },
+                    THEME.link,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.model_icon_pick = if this.model_icon_pick.as_deref() == Some(&open_key) {
+                        None
+                    } else {
+                        Some(open_key.clone())
+                    };
+                    cx.notify();
+                })),
+            )
+    }
+
+    /// The icon grid: makers' logos (the family's own first), then the project icons.
+    fn icon_picker(
+        &self,
+        key: &str,
+        first: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        use crate::icons::{icon, PROJECT_ICONS};
+        use talaria_core::model_icons::LOGOS;
+        let mut logos: Vec<&'static str> = first.into_iter().collect();
+        logos.extend(LOGOS.iter().copied().filter(|l| Some(*l) != first));
+        let cell = |name: &'static str, cx: &mut Context<Self>| {
+            let key = key.to_owned();
+            div()
+                .id(SharedString::from(format!("mi-{key}-{name}")))
+                .size(px(28.))
+                .rounded_md()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|d| d.bg(THEME.panel))
+                .child(icon(name, 16., THEME.text))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.model_icon_pick = None;
+                    set_icon(this, &key, Some(name), cx);
+                }))
+                .tooltip(super::sidebar_view::tip(
+                    name.strip_prefix("logo-").unwrap_or(name).to_owned(),
+                ))
+        };
+        let grid = |cells: Vec<gpui::Stateful<gpui::Div>>| {
+            div().flex().flex_wrap().gap_1().children(cells)
+        };
+        let logo_cells: Vec<_> = logos.into_iter().map(|n| cell(n, cx)).collect();
+        let other_cells: Vec<_> = PROJECT_ICONS.iter().map(|(_, n)| cell(n, cx)).collect();
+        div()
+            .mt_1()
+            .p_2()
+            .rounded_md()
+            .bg(THEME.panel)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_xs().text_color(THEME.muted).child("Logos"))
+            .child(grid(logo_cells))
+            .child(div().text_xs().text_color(THEME.muted).child("Icons"))
+            .child(grid(other_cells))
+    }
+
     fn machines_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         use talaria_core::machines::{key, Health, LOCAL_NAME};
         let (hosts, suggestions, local_health) = {
@@ -1048,4 +1255,20 @@ fn field(label: &str, input: gpui::Entity<crate::composer::Composer>) -> gpui::D
                 .text_sm()
                 .child(input),
         )
+}
+
+/// Sets or clears the icon for a picker key (`f:<family>` or `m:<model>`).
+fn set_icon(this: &mut Root, key: &str, icon: Option<&str>, cx: &mut Context<Root>) {
+    let key = key.to_owned();
+    let icon = icon.map(str::to_owned);
+    this.model.update(cx, |m, cx| {
+        m.set_model_icons(cx, |i| {
+            if let Some(f) = key.strip_prefix("f:") {
+                i.set_family(f, icon.as_deref());
+            } else if let Some(model) = key.strip_prefix("m:") {
+                i.set_model(model, icon.as_deref());
+            }
+        })
+    });
+    cx.notify();
 }

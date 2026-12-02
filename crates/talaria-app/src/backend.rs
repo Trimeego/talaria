@@ -43,6 +43,8 @@ pub enum UiUpdate {
     Profiles(Option<String>, Vec<ProfileInfo>),
     /// The window layout and sidebar grouping saved by the last run.
     View(talaria_core::projects::ViewPrefs),
+    /// The saved model icons, at launch.
+    ModelIcons(talaria_core::model_icons::ModelIcons),
     /// The SSH remotes, and the hosts `~/.ssh/config` names (suggestions for adding one).
     Machines(Vec<SshHost>, Vec<String>),
     /// Show this profile (restored from the last run).
@@ -102,6 +104,7 @@ enum PersistMsg {
     Active(String),
     View(talaria_core::projects::ViewPrefs),
     RexSession(String, String),
+    ModelIcons(talaria_core::model_icons::ModelIcons),
 }
 
 static PERSIST: std::sync::OnceLock<UnboundedSender<PersistMsg>> = std::sync::OnceLock::new();
@@ -379,6 +382,8 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
     let first_active = saved.active_profile.clone();
     let mut view = saved.view;
     let mut rex_sessions = saved.rex_sessions.clone();
+    let mut model_icons = saved.model_icons.clone();
+    let _ = ui.send(UiUpdate::ModelIcons(model_icons.clone()));
     start_rex(ui.clone(), saved.rex_sessions.clone());
     start_embedded(ui.clone());
     let _ = ui.send(UiUpdate::View(view));
@@ -401,12 +406,14 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                     PersistMsg::RexSession(k, s) => {
                         rex_sessions.insert(k, s);
                     }
+                    PersistMsg::ModelIcons(icons) => model_icons = icons,
                 }
             }
             let mut merged = Persisted {
                 active_profile: active.clone(),
                 view,
                 rex_sessions: rex_sessions.clone(),
+                model_icons: model_icons.clone(),
                 ..Persisted::default()
             };
             merged.unsent = unsent_by.values().flatten().cloned().collect();
@@ -524,6 +531,12 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
             Action::SetView(v) => {
                 if let Some(tx) = PERSIST.get() {
                     let _ = tx.send(PersistMsg::View(v));
+                }
+                continue;
+            }
+            Action::SetModelIcons(icons) => {
+                if let Some(tx) = PERSIST.get() {
+                    let _ = tx.send(PersistMsg::ModelIcons(icons));
                 }
                 continue;
             }
@@ -1319,11 +1332,12 @@ async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
         Panel::Tools => s.manage.toolsets.reloading(),
         Panel::Mcp => s.manage.mcp.reloading(),
         Panel::Commands => s.manage.commands.reloading(),
-        Panel::Inbox | Panel::Machines => {}
+        Panel::Inbox | Panel::Machines | Panel::ModelIcons => {}
     }));
     match panel {
         Panel::Inbox => refresh_list(sup, ui).await,
         Panel::Machines => {} // the remotes list is the app's, sent from the dispatch loop
+        Panel::ModelIcons => {} // the app's own choices, already in the UI
         Panel::Commands => {
             // Bound to the open session when there is one, so its project's skills and plugins count.
             let (tx, rx) = tokio::sync::oneshot::channel();
@@ -1491,6 +1505,7 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         | Action::AddRemote(_)
         | Action::RemoveRemote(_)
         | Action::SetView(_)
+        | Action::SetModelIcons(_)
         | Action::NewTerminal { .. }
         | Action::CloseTerminal(_)
         | Action::FocusTerminal(_) => {}

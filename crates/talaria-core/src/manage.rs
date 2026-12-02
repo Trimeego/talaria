@@ -22,17 +22,20 @@ pub enum Panel {
     Skills,
     Tools,
     Mcp,
+    /// Icons for models and model families (the app's, not a profile's).
+    ModelIcons,
 }
 
 impl Panel {
     /// Every screen, as the palette lists them.
-    pub const ALL: [Panel; 7] = [
+    pub const ALL: [Panel; 8] = [
         Panel::Inbox,
         Panel::Scheduled,
         Panel::Skills,
         Panel::Tools,
         Panel::Mcp,
         Panel::Machines,
+        Panel::ModelIcons,
         Panel::Commands,
     ];
 
@@ -55,6 +58,7 @@ impl Panel {
             Panel::Mcp => "MCP servers",
             Panel::Commands => "Commands",
             Panel::Machines => "Machines",
+            Panel::ModelIcons => "Model icons",
         }
     }
 }
