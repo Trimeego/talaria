@@ -35,3 +35,14 @@ Native Rust (gpui) macOS client for Hermes Agent. Requirements: the Talaria TRD 
 ## Decisions
 
 ADRs live in `docs/decisions/`. Write one for every choice the TRD leaves open.
+
+## UI principles
+
+From the usability review of a856b34 (standing unless the user says otherwise). Keep: no default on approvals,
+plain-word delivery states, drafts per session, scroll-follow only at the bottom, views only dispatch `Action`s.
+Do: selectable/copyable transcript and code blocks (never clip); native Mac behavior (menu bar, ⌘Q/⌘W/⌘N/⌘,,
+selection/undo/word-jump/IME in text fields); sidebar shows Needs input / Failed / Running distinctly; one meaning per
+colour (accent is not for everything); legible tool rows (args, output, duration, failed, expandable) and kept
+reasoning; show model and cwd, folder choice on New, Rename UI; row actions take no layout space, destructive
+confirms expire, Archive undoable with a view; prompts can't be scrolled out of sight and show their ⌘ labels;
+cap reading width and make connection state visible.

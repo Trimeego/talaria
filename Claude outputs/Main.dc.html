@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Talaria usability review: summary</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&amp;family=Playfair+Display:wght@700;800&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#3D619C}a:hover{color:#345487}
+</style>
+</helmet>
+<div style="width: 1440px; height: 980px; box-sizing: border-box; display: flex; background: #FFFFFF; font-family: 'Open Sans', Arial, sans-serif; color: #1A2740">
+<div style="width: 8px; background: #3D619C; flex-shrink: 0"></div>
+<div style="flex: 1; padding: 64px 72px; display: flex; flex-direction: column; gap: 40px; min-width: 0">
+<div style="display: flex; flex-direction: column; gap: 14px; max-width: 980px">
+<div style="font-size: 12px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; color: #3D619C">Usability review · Talaria at a856b34 · M1 local chat core</div>
+<h1 style="margin: 0; font-family: 'Playfair Display', Georgia, serif; font-size: 48px; line-height: 1.1; font-weight: 700; letter-spacing: -0.01em; color: #263C61">Make the agent legible, the keyboard enough, and the Mac feel native.</h1>
+<p style="margin: 0; font-size: 20px; line-height: 1.65; color: #4B5566; max-width: 60ch">The foundations are unusually sound for nine commits. The gaps are mostly the things a native Mac app is expected to do for free, plus how much of the agent's state reaches the screen.</p>
+</div>
+<div style="display: flex; gap: 48px; flex: 1; min-height: 0">
+<div style="width: 400px; flex-shrink: 0; display: flex; flex-direction: column; gap: 20px">
+<h2 style="margin: 0; font-size: 20px; font-weight: 600; color: #263C61">Keep these, they are already right</h2>
+<div style="display: flex; flex-direction: column; gap: 14px; font-size: 15px; line-height: 1.55">
+<div style="padding: 16px 20px; border: 1px solid #D7DCE3; border-radius: 10px; background: #F7F8FA"><strong style="color: #263C61">No default on approvals.</strong> No choice is pre-selected and ⌘1–9 picks one deliberately. Hold this line as the app grows.</div>
+<div style="padding: 16px 20px; border: 1px solid #D7DCE3; border-radius: 10px; background: #F7F8FA"><strong style="color: #263C61">Delivery states in plain words.</strong> "Queued behind the running turn", "Reconnecting, will send again…", Retry and Discard on a failed send.</div>
+<div style="padding: 16px 20px; border: 1px solid #D7DCE3; border-radius: 10px; background: #F7F8FA"><strong style="color: #263C61">Drafts survive switching sessions.</strong> The composer keeps each session's unsent text.</div>
+<div style="padding: 16px 20px; border: 1px solid #D7DCE3; border-radius: 10px; background: #F7F8FA"><strong style="color: #263C61">Scroll follows only at the bottom.</strong> Reading back is never interrupted by the stream.</div>
+<div style="padding: 16px 20px; border: 1px solid #D7DCE3; border-radius: 10px; background: #F7F8FA"><strong style="color: #263C61">Views only dispatch Actions.</strong> One <code style="font-family: ui-monospace, 'SF Mono', Menlo, monospace; font-size: 0.92em">Action</code> enum makes a command palette, menus and keybindings nearly free.</div>
+</div>
+<p style="margin: 0; font-size: 13px; line-height: 1.5; color: #4B5566">This review comes from reading the code (talaria-ui, talaria-core) and comparing with Hermes Desktop, pi, Orca and Zed. It was not tested against a running build.</p>
+</div>
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+<h2 style="margin: 0; font-size: 20px; font-weight: 600; color: #263C61">What will hurt first, in order</h2>
+<div style="display: grid; grid-template-columns: repeat(1, minmax(0, 1fr)); gap: 0; border: 1px solid #D7DCE3; border-radius: 10px; overflow: hidden">
+<div style="display: flex; gap: 16px; padding: 14px 20px; border-bottom: 1px solid #D7DCE3; align-items: flex-start">
+<div style="flex-shrink: 0; width: 84px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 10px; border-radius: 999px; background: #F5E1E3; color: #7d1c26; text-align: center">Critical</div>
+<div style="font-size: 15px; line-height: 1.5"><strong>1. You can't select or copy anything the agent wrote.</strong> Transcript text is unselectable, code blocks have no copy button, and <code style="font-family: ui-monospace, Menlo, monospace; font-size: 0.92em">overflow_hidden</code> cuts off long lines.</div>
+</div>
+<div style="display: flex; gap: 16px; padding: 14px 20px; border-bottom: 1px solid #D7DCE3; align-items: flex-start">
+<div style="flex-shrink: 0; width: 84px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 10px; border-radius: 999px; background: #F5E1E3; color: #7d1c26; text-align: center">Critical</div>
+<div style="font-size: 15px; line-height: 1.5"><strong>2. There's no menu bar and no keybindings.</strong> ⌘Q, ⌘W, ⌘N and ⌘, are missing. The composer has no selection, undo, ⌘X, ⌥← word jumps or ↑↓ between lines, and no IME. ⌘A moves the caret and ⌘C copies the whole draft.</div>
+</div>
+<div style="display: flex; gap: 16px; padding: 14px 20px; border-bottom: 1px solid #D7DCE3; align-items: flex-start">
+<div style="flex-shrink: 0; width: 84px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 10px; border-radius: 999px; background: #FBF1E0; color: #7A5A1F; text-align: center">High</div>
+<div style="font-size: 15px; line-height: 1.5"><strong>3. The sidebar can't show which session needs you.</strong> Core already computes Needs input and Failed, but rows only show "…" while running. The pinned "●" reads as unread.</div>
+</div>
+<div style="display: flex; gap: 16px; padding: 14px 20px; border-bottom: 1px solid #D7DCE3; align-items: flex-start">
+<div style="flex-shrink: 0; width: 84px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 10px; border-radius: 999px; background: #FBF1E0; color: #7A5A1F; text-align: center">High</div>
+<div style="font-size: 15px; line-height: 1.5"><strong>4. Orange means nine different things.</strong> It marks the brand, pinned, running, reconnecting, links, focus, approvals, Working and Retry, so it can't flag the one thing that's urgent.</div>
+</div>
+<div style="display: flex; gap: 16px; padding: 14px 20px; border-bottom: 1px solid #D7DCE3; align-items: flex-start">
+<div style="flex-shrink: 0; width: 84px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 10px; border-radius: 999px; background: #FBF1E0; color: #7A5A1F; text-align: center">High</div>
+<div style="font-size: 15px; line-height: 1.5"><strong>5. Agent work is opaque.</strong> Tool rows show no arguments, output or duration, can't expand, and have no failed state. Reasoning shrinks to "Thought for a moment" and its text is lost.</div>
+</div>
+<div style="display: flex; gap: 16px; padding: 14px 20px; border-bottom: 1px solid #D7DCE3; align-items: flex-start">
+<div style="flex-shrink: 0; width: 84px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 10px; border-radius: 999px; background: #EEF2F8; color: #2A4570; text-align: center">Medium</div>
+<div style="font-size: 15px; line-height: 1.5"><strong>6. Session context is hidden.</strong> Model and cwd come back in every list row and never show. New session can't choose a folder, and Rename has no UI.</div>
+</div>
+<div style="display: flex; gap: 16px; padding: 14px 20px; border-bottom: 1px solid #D7DCE3; align-items: flex-start">
+<div style="flex-shrink: 0; width: 84px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 10px; border-radius: 999px; background: #EEF2F8; color: #2A4570; text-align: center">Medium</div>
+<div style="font-size: 15px; line-height: 1.5"><strong>7. Row actions waste space and can't be undone.</strong> The hidden Pin, Archive and Delete links still take up a line under every row. Delete's second click never expires, and Archive has no undo and no archived view.</div>
+</div>
+<div style="display: flex; gap: 16px; padding: 14px 20px; border-bottom: 1px solid #D7DCE3; align-items: flex-start">
+<div style="flex-shrink: 0; width: 84px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 10px; border-radius: 999px; background: #EEF2F8; color: #2A4570; text-align: center">Medium</div>
+<div style="font-size: 15px; line-height: 1.5"><strong>8. Prompts are easy to miss.</strong> Approvals draw at the end of the transcript, out of sight if you've scrolled up, and the ⌘1–9 shortcuts aren't labeled on the buttons.</div>
+</div>
+<div style="display: flex; gap: 16px; padding: 14px 20px; align-items: flex-start">
+<div style="flex-shrink: 0; width: 84px; font-size: 11px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 10px; border-radius: 999px; background: #EAEAEA; color: #4B5566; text-align: center">Low</div>
+<div style="font-size: 15px; line-height: 1.5"><strong>9. Reading comfort.</strong> Assistant text runs the full width of the window, and connection state is 12px text in the sidebar footer.</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":980}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

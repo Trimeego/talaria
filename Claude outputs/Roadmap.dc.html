@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Talaria fix order and test script</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&amp;family=Playfair+Display:wght@700;800&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#3D619C}a:hover{color:#345487}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1240px; box-sizing: border-box; display: flex; background: #FFFFFF; font-family: 'Open Sans', Arial, sans-serif; color: #1A2740">
+<div style="width: 8px; background: #3D619C; flex-shrink: 0"></div>
+<div style="flex: 1; padding: 56px 64px; display: flex; flex-direction: column; gap: 32px; min-width: 0">
+<div style="display: flex; flex-direction: column; gap: 12px; max-width: 980px">
+<div style="font-size: 12px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; color: #3D619C">Fix order · mapped to the TRD milestones</div>
+<h1 style="margin: 0; font-family: 'Playfair Display', Georgia, serif; font-size: 44px; line-height: 1.1; font-weight: 700; color: #263C61">What to do first, and how to know it worked</h1>
+</div>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px">
+
+<div style="border: 1px solid #D7DCE3; border-radius: 10px; overflow: hidden; display: flex; flex-direction: column">
+<div style="background: #263C61; color: #FFFFFF; padding: 16px 20px"><div style="font-size: 12px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; color: #A8BDD9">M1 · now</div><div style="font-size: 18px; font-weight: 600; margin-top: 4px">Local chat core</div></div>
+<div style="padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.5">
+<div style="font-size: 12px; font-weight: 600; letter-spacing: 0.06em; color: #96222E">Before daily use</div>
+<div>Selectable transcript and a Copy button on code blocks. Code wraps or scrolls, never clips.</div>
+<div>Menu bar and keymap: ⌘Q, ⌘W, ⌘N, ⌘, , Edit menu, ⌘. stop.</div>
+<div>Composer on gpui's InputHandler: IME, selection, undo, word and line moves, real caret.</div>
+<div>Session state in sidebar rows: Needs you, Working, Failed, Unread.</div>
+<div>Role-named color tokens. Orange reserved for "needs you".</div>
+<div>Single-line rows. Remove the reserved hover line.</div>
+</div>
+</div>
+
+<div style="border: 1px solid #D7DCE3; border-radius: 10px; overflow: hidden; display: flex; flex-direction: column">
+<div style="background: #3D619C; color: #FFFFFF; padding: 16px 20px"><div style="font-size: 12px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; color: #EEF2F8">M2</div><div style="font-size: 18px; font-weight: 600; margin-top: 4px">Daily driver</div></div>
+<div style="padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.5">
+<div>⌘K palette generated from <code style="font-family: ui-monospace, Menlo, monospace; font-size: 0.92em">Action</code>, with session search.</div>
+<div>Expandable, timed, groupable tool rows with a failed state. Reasoning kept and expandable.</div>
+<div>Docked prompts with cwd and labeled keys. ⌘J jumps to the next one waiting.</div>
+<div>Header context: cwd, model and effort, context meter. Click to rename.</div>
+<div>Context menu, undo toast for Archive, an Archived view.</div>
+<div>Notifications and Dock badge, plus the same states on the status socket.</div>
+<div>Light and dark themes, a 72ch reading column, window restore.</div>
+</div>
+</div>
+
+<div style="border: 1px solid #D7DCE3; border-radius: 10px; overflow: hidden; display: flex; flex-direction: column">
+<div style="background: #EEF2F8; color: #263C61; padding: 16px 20px; border-bottom: 1px solid #D7DCE3"><div style="font-size: 12px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; color: #2A4570">M3</div><div style="font-size: 18px; font-weight: 600; margin-top: 4px">SSH remotes</div></div>
+<div style="padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.5">
+<div>Sidebar grouped by project and gateway. Remote groups carry the host name.</div>
+<div>New session sheet: pick gateway and folder, remembering the last pair.</div>
+<div>Per-gateway connection state with a Reconnect action, shown as a banner on affected sessions rather than just the footer.</div>
+<div>Offline sends keep the current Retrying and Discard flow, scoped per gateway.</div>
+</div>
+</div>
+
+<div style="border: 1px solid #D7DCE3; border-radius: 10px; overflow: hidden; display: flex; flex-direction: column">
+<div style="background: #F7F8FA; color: #263C61; padding: 16px 20px; border-bottom: 1px solid #D7DCE3"><div style="font-size: 12px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; color: #4B5566">M4</div><div style="font-size: 18px; font-weight: 600; margin-top: 4px">Terminals and parity</div></div>
+<div style="padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.5">
+<div>Optional right pane for Rex terminals and diffs, with its own toggle key. Hermes uses ⌘B and ⌘J, so pick one that doesn't clash with the ⌘J jump.</div>
+<div>Plugin output as generic cards in the transcript's visual language.</div>
+<div>Pop a session out to its own window. Quick-entry hotkey.</div>
+<div>Rebindable shortcuts with conflict warnings.</div>
+</div>
+</div>
+
+</div>
+<div style="display: flex; gap: 40px">
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px">
+<h2 style="margin: 0; font-size: 24px; font-weight: 700; color: #263C61">Five-task check for every build</h2>
+<p style="margin: 0; font-size: 15px; line-height: 1.6; color: #4B5566; max-width: 62ch">Time each task, hands on the keyboard where possible. Put it in Otto later as a scripted run. The targets assume a warm app with five or more sessions open.</p>
+<div style="border: 1px solid #D7DCE3; border-radius: 10px; overflow: hidden; font-size: 14px; line-height: 1.5">
+<div style="display: grid; grid-template-columns: 40px minmax(0, 1fr) 120px 140px; gap: 12px; padding: 10px 16px; background: #F7F8FA; border-bottom: 1px solid #D7DCE3; font-size: 12px; font-weight: 600; letter-spacing: 0.06em; color: #4B5566"><span>#</span><span>Task</span><span>Target</span><span>Today</span></div>
+<div style="display: grid; grid-template-columns: 40px minmax(0, 1fr) 120px 140px; gap: 12px; padding: 12px 16px; border-bottom: 1px solid #D7DCE3"><span style="font-weight: 700; color: #3D619C">1</span><span>From another app, find which session is waiting on you and answer it.</span><span>Under 5 s</span><span style="color: #96222E">Can't tell from the list</span></div>
+<div style="display: grid; grid-template-columns: 40px minmax(0, 1fr) 120px 140px; gap: 12px; padding: 12px 16px; border-bottom: 1px solid #D7DCE3"><span style="font-weight: 700; color: #3D619C">2</span><span>Copy the code block from the last answer into Zed.</span><span>1 click</span><span style="color: #96222E">Not possible</span></div>
+<div style="display: grid; grid-template-columns: 40px minmax(0, 1fr) 120px 140px; gap: 12px; padding: 12px 16px; border-bottom: 1px solid #D7DCE3"><span style="font-weight: 700; color: #3D619C">3</span><span>Start a session in a chosen project folder and send a prompt without the mouse.</span><span>Under 10 s</span><span style="color: #96222E">No folder choice</span></div>
+<div style="display: grid; grid-template-columns: 40px minmax(0, 1fr) 120px 140px; gap: 12px; padding: 12px 16px; border-bottom: 1px solid #D7DCE3"><span style="font-weight: 700; color: #3D619C">4</span><span>Find out why the last tool call failed.</span><span>1 click</span><span style="color: #96222E">Failure not shown</span></div>
+<div style="display: grid; grid-template-columns: 40px minmax(0, 1fr) 120px 140px; gap: 12px; padding: 12px 16px"><span style="font-weight: 700; color: #3D619C">5</span><span>Pull the network, send a message, reconnect, and confirm it arrived once.</span><span>No action needed</span><span style="color: #2D5A3D">Works today</span></div>
+</div>
+</div>
+<div style="width: 400px; flex-shrink: 0; display: flex; flex-direction: column; gap: 14px">
+<h2 style="margin: 0; font-size: 24px; font-weight: 700; color: #263C61">Cheap guardrails</h2>
+<div style="padding: 16px 20px; border: 1px solid #D7DCE3; border-radius: 10px; background: #F7F8FA; font-size: 14px; line-height: 1.55">Add a <strong>UI rules</strong> section to CLAUDE.md with the eight principles as one-line checks, so Claude Code applies them on every PR.</div>
+<div style="padding: 16px 20px; border: 1px solid #D7DCE3; border-radius: 10px; background: #F7F8FA; font-size: 14px; line-height: 1.55">Make <code style="font-family: ui-monospace, Menlo, monospace; font-size: 0.92em">Theme</code> role-named now, while it's 91 lines. Renaming later touches every view.</div>
+<div style="padding: 16px 20px; border: 1px solid #D7DCE3; border-radius: 10px; background: #F7F8FA; font-size: 14px; line-height: 1.55">Every <code style="font-family: ui-monospace, Menlo, monospace; font-size: 0.92em">Action</code> variant needs a title and an optional keybinding. A unit test fails when one is missing, which feeds the palette and the menus.</div>
+<div style="padding: 16px 20px; border: 1px solid #D7DCE3; border-radius: 10px; background: #F7F8FA; font-size: 14px; line-height: 1.55">Write an ADR for the shortcut map, ⌘1–9 especially. It's currently spent on prompt answers, while Zed and browsers use it for tabs.</div>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1240}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

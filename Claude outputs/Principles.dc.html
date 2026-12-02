@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Talaria design principles</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&amp;family=Playfair+Display:wght@700;800&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#3D619C}a:hover{color:#345487}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1240px; box-sizing: border-box; display: flex; background: #FFFFFF; font-family: 'Open Sans', Arial, sans-serif; color: #1A2740">
+<div style="width: 8px; background: #3D619C; flex-shrink: 0"></div>
+<div style="flex: 1; padding: 56px 64px; display: flex; flex-direction: column; gap: 32px; min-width: 0">
+<div style="display: flex; flex-direction: column; gap: 12px; max-width: 980px">
+<div style="font-size: 12px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; color: #3D619C">Design principles · write these into CLAUDE.md next to the correctness rules</div>
+<h1 style="margin: 0; font-family: 'Playfair Display', Georgia, serif; font-size: 44px; line-height: 1.1; font-weight: 700; color: #263C61">Eight rules for every screen Talaria adds</h1>
+<p style="margin: 0; font-size: 18px; line-height: 1.6; color: #4B5566; max-width: 64ch">Each one is a test you can apply to a pull request. They draw on Hermes Desktop for agent state, pi for restraint, Orca for running many agents at once, and Zed and macOS for feel.</p>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px">
+
+<div style="border: 1px solid #D7DCE3; border-top: 4px solid #3D619C; border-radius: 10px; padding: 22px 26px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 1px 2px rgba(38, 60, 97, 0.06), 0 1px 3px rgba(38, 60, 97, 0.04)">
+<div style="display: flex; gap: 12px; align-items: baseline"><span style="font-family: 'Playfair Display', Georgia, serif; font-size: 28px; font-weight: 800; color: #3D619C">1</span><h3 style="margin: 0; font-size: 20px; font-weight: 600; color: #263C61">Attention is the product</h3></div>
+<p style="margin: 0; font-size: 15px; line-height: 1.55">Talaria's first job is telling you which agent needs you. Everything else is secondary.</p>
+<div style="font-size: 13px; color: #4B5566; line-height: 1.5"><strong>Borrowed from:</strong> Orca's "see which ones are active at a glance" and mark-unread, and Hermes' needs-input status and subagent frame.</div>
+<div style="font-size: 14px; line-height: 1.55"><strong>Means:</strong> a fixed state set (Idle, Working, Needs you, Failed, Unread) in every row, the Dock badge, a system notification when the app is in the background, and the status socket for the Emoter. ⌘J jumps to the next session that needs you.</div>
+</div>
+
+<div style="border: 1px solid #D7DCE3; border-top: 4px solid #3D619C; border-radius: 10px; padding: 22px 26px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 1px 2px rgba(38, 60, 97, 0.06), 0 1px 3px rgba(38, 60, 97, 0.04)">
+<div style="display: flex; gap: 12px; align-items: baseline"><span style="font-family: 'Playfair Display', Georgia, serif; font-size: 28px; font-weight: 800; color: #3D619C">2</span><h3 style="margin: 0; font-size: 20px; font-weight: 600; color: #263C61">Keyboard-complete, mouse-optional</h3></div>
+<p style="margin: 0; font-size: 15px; line-height: 1.55">Every Action is reachable from the keyboard, and every shortcut is written on the thing it triggers.</p>
+<div style="font-size: 13px; color: #4B5566; line-height: 1.5"><strong>Borrowed from:</strong> Hermes' ⌘K palette and rebindable shortcut panel with conflict flags, pi's editor-first flow, and Zed's keymap.</div>
+<div style="font-size: 14px; line-height: 1.55"><strong>Means:</strong> generate the palette from the <code style="font-family: ui-monospace, Menlo, monospace; font-size: 0.92em">Action</code> enum. ⌘N, ⌘K, ⌘J, ⌘. stop, ⌥⌘↑↓ for sessions, ↑ to recall a prompt. Shortcut hints on buttons and in menus. A PR that adds a button without a binding isn't done.</div>
+</div>
+
+<div style="border: 1px solid #D7DCE3; border-top: 4px solid #3D619C; border-radius: 10px; padding: 22px 26px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 1px 2px rgba(38, 60, 97, 0.06), 0 1px 3px rgba(38, 60, 97, 0.04)">
+<div style="display: flex; gap: 12px; align-items: baseline"><span style="font-family: 'Playfair Display', Georgia, serif; font-size: 28px; font-weight: 800; color: #3D619C">3</span><h3 style="margin: 0; font-size: 20px; font-weight: 600; color: #263C61">The Mac's rules beat ours</h3></div>
+<p style="margin: 0; font-size: 15px; line-height: 1.55">Choosing native means inheriting every behavior users already know. Breaking one costs more than any feature earns.</p>
+<div style="font-size: 13px; color: #4B5566; line-height: 1.5"><strong>Borrowed from:</strong> your own TRD goal of a native macOS look with Zed density, and the main reason to leave Electron.</div>
+<div style="font-size: 14px; line-height: 1.55"><strong>Means:</strong> a full menu bar (App, File, Edit, View, Session, Window, Help). The composer on gpui's InputHandler for IME, dictation and selection. Selectable transcript text. Follow light and dark appearance. Restore window frame and selection on launch, and keep sessions running when the window closes.</div>
+</div>
+
+<div style="border: 1px solid #D7DCE3; border-top: 4px solid #3D619C; border-radius: 10px; padding: 22px 26px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 1px 2px rgba(38, 60, 97, 0.06), 0 1px 3px rgba(38, 60, 97, 0.04)">
+<div style="display: flex; gap: 12px; align-items: baseline"><span style="font-family: 'Playfair Display', Georgia, serif; font-size: 28px; font-weight: 800; color: #3D619C">4</span><h3 style="margin: 0; font-size: 20px; font-weight: 600; color: #263C61">Collapse by default, never discard</h3></div>
+<p style="margin: 0; font-size: 15px; line-height: 1.55">Show the summary of agent work. One click shows all of it, and nothing the agent produced is thrown away.</p>
+<div style="font-size: 13px; color: #4B5566; line-height: 1.5"><strong>Borrowed from:</strong> Hermes' structured tool-call summaries, reasoning toggle and timeline rail, and pi's collapsed tool output with an expand key.</div>
+<div style="font-size: 14px; line-height: 1.55"><strong>Means:</strong> tool rows show verb, target, duration and status, and expand to arguments and output. Failures open themselves. Consecutive tools group as "Ran 4 tools · 12s". Reasoning keeps its text and its duration.</div>
+</div>
+
+<div style="border: 1px solid #D7DCE3; border-top: 4px solid #3D619C; border-radius: 10px; padding: 22px 26px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 1px 2px rgba(38, 60, 97, 0.06), 0 1px 3px rgba(38, 60, 97, 0.04)">
+<div style="display: flex; gap: 12px; align-items: baseline"><span style="font-family: 'Playfair Display', Georgia, serif; font-size: 28px; font-weight: 800; color: #3D619C">5</span><h3 style="margin: 0; font-size: 20px; font-weight: 600; color: #263C61">One color, one meaning</h3></div>
+<p style="margin: 0; font-size: 15px; line-height: 1.55">Name colors by role, not by hue, and give the loudest one to "needs you".</p>
+<div style="font-size: 13px; color: #4B5566; line-height: 1.5"><strong>Borrowed from:</strong> Zed's restrained themes and Hermes' visible per-session YOLO state, where risk is never subtle.</div>
+<div style="font-size: 14px; line-height: 1.55"><strong>Means:</strong> replace the <code style="font-family: ui-monospace, Menlo, monospace; font-size: 0.92em">accent</code> token with <code style="font-family: ui-monospace, Menlo, monospace; font-size: 0.92em">attention</code>, <code style="font-family: ui-monospace, Menlo, monospace; font-size: 0.92em">working</code>, <code style="font-family: ui-monospace, Menlo, monospace; font-size: 0.92em">danger</code>, <code style="font-family: ui-monospace, Menlo, monospace; font-size: 0.92em">success</code>, <code style="font-family: ui-monospace, Menlo, monospace; font-size: 0.92em">focus</code>, <code style="font-family: ui-monospace, Menlo, monospace; font-size: 0.92em">link</code> and <code style="font-family: ui-monospace, Menlo, monospace; font-size: 0.92em">brand</code>. Pair every state color with a shape or word, check 4.5:1 for text, and ship light and dark themes from day one.</div>
+</div>
+
+<div style="border: 1px solid #D7DCE3; border-top: 4px solid #3D619C; border-radius: 10px; padding: 22px 26px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 1px 2px rgba(38, 60, 97, 0.06), 0 1px 3px rgba(38, 60, 97, 0.04)">
+<div style="display: flex; gap: 12px; align-items: baseline"><span style="font-family: 'Playfair Display', Georgia, serif; font-size: 28px; font-weight: 800; color: #3D619C">6</span><h3 style="margin: 0; font-size: 20px; font-weight: 600; color: #263C61">Always show where and with what</h3></div>
+<p style="margin: 0; font-size: 15px; line-height: 1.55">An agent's folder, machine and model change what it can do. Never make the user guess them.</p>
+<div style="font-size: 13px; color: #4B5566; line-height: 1.5"><strong>Borrowed from:</strong> Orca's worktree per task and SSH hosts in the tree, and Hermes' status bar with workspace, context meter and gateway.</div>
+<div style="font-size: 14px; line-height: 1.55"><strong>Means:</strong> group the sidebar by project and gateway. The header shows cwd, model and effort, gateway, and context percentage. New session asks for a folder and gateway, defaulting to the last one used. A remote session is never styled like a local one.</div>
+</div>
+
+<div style="border: 1px solid #D7DCE3; border-top: 4px solid #3D619C; border-radius: 10px; padding: 22px 26px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 1px 2px rgba(38, 60, 97, 0.06), 0 1px 3px rgba(38, 60, 97, 0.04)">
+<div style="display: flex; gap: 12px; align-items: baseline"><span style="font-family: 'Playfair Display', Georgia, serif; font-size: 28px; font-weight: 800; color: #3D619C">7</span><h3 style="margin: 0; font-size: 20px; font-weight: 600; color: #263C61">Safe by structure, not by friction</h3></div>
+<p style="margin: 0; font-size: 15px; line-height: 1.55">Prefer undo to "are you sure?", and save friction for the choices that can't be reversed.</p>
+<div style="font-size: 13px; color: #4B5566; line-height: 1.5"><strong>Borrowed from:</strong> Hermes' risky-switch dialog that defaults to keeping the current choice and its draft undo strip, plus your own no-default approvals.</div>
+<div style="font-size: 14px; line-height: 1.55"><strong>Means:</strong> Archive gets an undo toast and Delete a confirm sheet, both from the context menu, never a hover link. Approvals show the command, cwd and scope, and "always" confirms what it covers. Prompts dock and never scroll away.</div>
+</div>
+
+<div style="border: 1px solid #D7DCE3; border-top: 4px solid #3D619C; border-radius: 10px; padding: 22px 26px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 1px 2px rgba(38, 60, 97, 0.06), 0 1px 3px rgba(38, 60, 97, 0.04)">
+<div style="display: flex; gap: 12px; align-items: baseline"><span style="font-family: 'Playfair Display', Georgia, serif; font-size: 28px; font-weight: 800; color: #3D619C">8</span><h3 style="margin: 0; font-size: 20px; font-weight: 600; color: #263C61">A small core, extended at the edges</h3></div>
+<p style="margin: 0; font-size: 15px; line-height: 1.55">The transcript and composer are sacred, and everything else earns its place or ships as a card or plugin.</p>
+<div style="font-size: 13px; color: #4B5566; line-height: 1.5"><strong>Borrowed from:</strong> pi's "if I don't need it, it won't be built" and four-tool core, set against Hermes Desktop's twelve screens.</div>
+<div style="font-size: 14px; line-height: 1.55"><strong>Means:</strong> one window with sidebar, transcript and an optional right pane for terminals and diffs. No settings screens for things a palette command can toggle. Plugin output renders through generic cards in the transcript's own visual language.</div>
+</div>
+
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1240}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
