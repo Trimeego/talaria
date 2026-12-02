@@ -178,8 +178,8 @@ mod tests {
 
     #[test]
     fn ssh_config_suggests_concrete_hosts_only() {
-        let cfg = "Host *\n  ServerAliveInterval 30\nHost polar lab # boxes\nhost common-non-prod\nHost *.corp !bad gpu?\nMatch host x\nHost lab\n";
-        assert_eq!(ssh_config_hosts(cfg), ["polar", "lab", "common-non-prod"]);
+        let cfg = "Host *\n  ServerAliveInterval 30\nHost buildbox lab # boxes\nhost nas\nHost *.corp !bad gpu?\nMatch host x\nHost lab\n";
+        assert_eq!(ssh_config_hosts(cfg), ["buildbox", "lab", "nas"]);
     }
 
     #[test]

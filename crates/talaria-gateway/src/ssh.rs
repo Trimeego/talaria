@@ -373,7 +373,7 @@ mod tests {
         for bad in ["-oProxyCommand=x", "a b", "a;b", "$(x)", "a'b", ""] {
             assert!(!is_plain_alias(bad), "{bad}");
         }
-        for ok in ["lab", "me@lab.example.com", "polar", "10.0.0.2", "fe80::1"] {
+        for ok in ["lab", "me@lab.example.com", "buildbox", "10.0.0.2", "fe80::1"] {
             assert!(is_plain_alias(ok), "{ok}");
         }
         for bad in ["/x y", "a'b", "$HOME/x", "`x`", "-x"] {

@@ -312,8 +312,8 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
         vec![
             "lab".into(),
             "gpu".into(),
-            "polar".into(),
-            "common-non-prod".into(),
+            "buildbox".into(),
+            "nas".into(),
         ],
     ));
     let _ = ui.send(UiUpdate::Profiles(
@@ -417,6 +417,12 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
                 status: "queued".into(),
             },
         );
+        // A screen opened for a demo goes on after the selection, which closes screens.
+        match std::env::var("TALARIA_DEMO").as_deref() {
+            Ok("manage") => s.show_panel(Some(talaria_core::manage::Panel::Scheduled)),
+            Ok("machines") => s.show_panel(Some(talaria_core::manage::Panel::Machines)),
+            _ => {}
+        }
     }));
 }
 
