@@ -1932,7 +1932,9 @@ impl Root {
         // measured at the full pane width, so a wide window made the transcript too short and hid
         // its last lines. The first frame, before any width is known, uses the clamp.
         let avail = self.scroll.bounds().size.width - px(32.);
-        let col_w = (avail > px(0.)).then(|| avail.min(px(780.)));
+        // A width too small to read (a frame while the window is still being sized) is ignored, so
+        // text is never wrapped a letter per line.
+        let col_w = (avail > px(200.)).then(|| avail.min(px(780.)));
         if col_w != self.col_w {
             self.col_w = col_w;
             // Lay out again at the width just learned.
@@ -2439,6 +2441,33 @@ fn status_dot(id: &str, activity: Activity) -> gpui::AnyElement {
             )
             .into_any_element(),
         Activity::Idle => dot.into_any_element(),
+    }
+}
+
+/// A session's leading mark, in a 12-pixel column like a terminal row's icon so titles line up: its
+/// model's icon tinted by its state (as terminal icons are), or the status dot when it has none.
+fn session_mark(id: &str, model_icon: Option<&str>, activity: Activity) -> gpui::AnyElement {
+    use gpui::{Animation, AnimationExt};
+    let col = div().w(px(12.)).flex_none().flex().justify_center();
+    let Some(name) = model_icon else {
+        return col.child(status_dot(id, activity)).into_any_element();
+    };
+    let color = match activity {
+        Activity::NeedsInput => THEME.accent,
+        Activity::Error => THEME.error,
+        Activity::Working => THEME.working,
+        Activity::Idle => THEME.muted,
+    };
+    let mark = col.mt(px(3.)).child(crate::icons::icon(name, 12., color));
+    if activity == Activity::Working {
+        mark.with_animation(
+            SharedString::from(format!("pulse-icon-{id}")),
+            Animation::new(std::time::Duration::from_millis(1200)).repeat(),
+            |d, t| d.opacity(0.35 + 0.65 * (1.0 - (2.0 * t - 1.0).abs())),
+        )
+        .into_any_element()
+    } else {
+        mark.into_any_element()
     }
 }
 

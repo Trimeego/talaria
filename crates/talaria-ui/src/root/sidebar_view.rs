@@ -14,7 +14,7 @@ use talaria_core::{
 };
 use talaria_gateway::supervisor::ConnState;
 
-use super::{status_dot, Root};
+use super::{session_mark, Root};
 use crate::{
     icons::{icon, project_icon},
     theme::THEME,
@@ -455,7 +455,7 @@ impl Root {
             .items_start()
             .when(selected, |d| d.bg(THEME.panel))
             .hover(|d| d.bg(THEME.panel))
-            .child(status_dot(id, activity))
+            .child(session_mark(id, model_icon.as_deref(), activity))
             .child(
                 div()
                     .flex_1()
@@ -464,20 +464,11 @@ impl Root {
                     .flex_col()
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .when_some(model_icon, |d, name| d.child(icon(&name, 12., THEME.muted)))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_sm()
-                                    .text_color(THEME.text)
-                                    .when(loud, |d| d.font_weight(FontWeight::SEMIBOLD))
-                                    .child(title),
-                            ),
+                            .truncate()
+                            .text_sm()
+                            .text_color(THEME.text)
+                            .when(loud, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .child(title),
                     )
                     .when(!subtitle.is_empty(), |d| {
                         d.child(
