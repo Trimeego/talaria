@@ -9,6 +9,11 @@ Native Rust (gpui) macOS client for Hermes Agent. Requirements: the Talaria TRD 
 - `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`.
 - Bundle, sign, notarize: `cargo xtask bundle` (not built yet).
 
+## Toolchain
+
+- gpui needs Xcode's Metal compiler. `.cargo/config.toml` sets `DEVELOPER_DIR` to /Applications/Xcode.app, so no `sudo xcode-select` is needed for cargo builds. If shaders fail to compile, run `xcodebuild -downloadComponent MetalToolchain`.
+- Never print or log an attach result's `ticket` or `protocols`: the ticket is also inside `hermes-gateway-ticket.<ticket>`.
+
 ## Crate rules
 
 - `talaria-protocol`: generated types and method tables. No I/O. Never hand-edit `src/generated/`.

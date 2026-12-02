@@ -1,2 +1,6 @@
 [alias]
 xtask = "run --quiet --package xtask --"
+
+# gpui compiles Metal shaders via xcrun. Point at Xcode without needing `sudo xcode-select -s`.
+[env]
+DEVELOPER_DIR = "/Applications/Xcode.app/Contents/Developer"
