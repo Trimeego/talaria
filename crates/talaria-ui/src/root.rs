@@ -47,6 +47,8 @@ pub struct Root {
     opened: std::time::Instant,
     /// About Talaria is open.
     about: bool,
+    /// The reading column's width, from the transcript's width in the last frame.
+    col_w: Option<gpui::Pixels>,
     /// Talaria's own terminals that have been shown, by block id; each stays attached while the app runs.
     terminal_views: std::collections::HashMap<String, Entity<crate::terminal_view::TerminalView>>,
     /// The terminal last given the keyboard, so a newly shown one takes it once.
@@ -107,7 +109,15 @@ pub struct Root {
 }
 
 pub fn open_main_window(cx: &mut App, model: Entity<Model>) {
-    let bounds = Bounds::centered(None, gpui::size(px(1100.), px(760.)), cx);
+    // `TALARIA_WINDOW=<w>x<h>` sizes the window, for checking layouts at other sizes.
+    let (w, h) = std::env::var("TALARIA_WINDOW")
+        .ok()
+        .and_then(|v| {
+            let (w, h) = v.split_once('x')?;
+            Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
+        })
+        .unwrap_or((1100., 760.));
+    let bounds = Bounds::centered(None, gpui::size(px(w), px(h)), cx);
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -342,6 +352,7 @@ impl Root {
             splash_done: demo.as_deref().is_some_and(|d| d != "splash"),
             opened: std::time::Instant::now(),
             about: demo.as_deref() == Some("about"),
+            col_w: None,
             composer,
             rename_box,
             project_name_box,
@@ -1913,6 +1924,25 @@ impl Root {
             .map(|r| self.row(r, &view, cx))
             .collect();
         let prompts = self.prompts(&view);
+        // The reading column: up to 780 wide, centred. Its width is given exactly, from the
+        // transcript's width in the last frame: a `w_full` column clamped by `max_w` had its text
+        // measured at the full pane width, so a wide window made the transcript too short and hid
+        // its last lines. The first frame, before any width is known, uses the clamp.
+        let avail = self.scroll.bounds().size.width - px(32.);
+        let col_w = (avail > px(0.)).then(|| avail.min(px(780.)));
+        if col_w != self.col_w {
+            self.col_w = col_w;
+            // Lay out again at the width just learned.
+            let me = cx.entity();
+            cx.defer(move |cx| me.update(cx, |_, cx| cx.notify()));
+        }
+        let column = move || {
+            let d = div().mx_auto().flex().flex_col();
+            match col_w {
+                Some(w) => d.w(w),
+                None => d.w_full().max_w(px(780.)),
+            }
+        };
         let slash_menu = self.slash_menu_view(cx);
         let toast = self.toast.clone();
         let attachments = view.attachments.clone();
@@ -1922,6 +1952,7 @@ impl Root {
         let title_for_rename = title.clone();
         div()
             .flex_1()
+            .min_w_0()
             .h_full()
             .relative()
             .flex()
@@ -2090,41 +2121,23 @@ impl Root {
                     .px_4()
                     .py_3()
                     .text_color(THEME.text)
-                    .child(
-                        // A readable measure: replies do not stretch across a wide window.
-                        div()
-                            .w_full()
-                            .max_w(px(780.))
-                            .mx_auto()
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .children(rows),
-                    ),
+                    .child(column().gap_3().children(rows)),
             )
             // Prompts live outside the scrolling transcript so they cannot be scrolled out of sight.
             .when(!prompts.is_empty(), |d| {
                 d.child(
-                    div().flex_none().flex().flex_col().px_4().pt_3().child(
-                        div()
-                            .w_full()
-                            .max_w(px(780.))
-                            .mx_auto()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .children(prompts),
-                    ),
+                    div()
+                        .flex_none()
+                        .flex()
+                        .flex_col()
+                        .px_4()
+                        .pt_3()
+                        .child(column().gap_2().children(prompts)),
                 )
             })
             .child(
                 div().flex_none().flex().flex_col().px_4().py_3().child(
-                    div()
-                        .w_full()
-                        .max_w(px(780.))
-                        .mx_auto()
-                        .flex()
-                        .flex_col()
+                    column()
                         .gap_2()
                         .child(self.attachment_row(&attach_session, &attachments, attach_error, cx))
                         .when_some(slash_menu, |d, m| d.child(m))
@@ -2357,10 +2370,22 @@ impl gpui::Render for Root {
                 use talaria_core::projects::SidebarPlace;
                 let place = self.model.read(cx).view.sidebar;
                 let body = div().flex_1().min_h_0().flex();
+                // The main pane may shrink below its content (a long code line, a long folder path);
+                // otherwise a narrow window pushes it past the window's edge.
+                let main = div().flex_1().min_w_0().h_full().flex().child(
+                    // A flex item would again refuse to shrink below its content.
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .child(self.main_pane(cx)),
+                );
                 match place {
-                    SidebarPlace::Left => body.child(self.sidebar(cx)).child(self.main_pane(cx)),
-                    SidebarPlace::Right => body.child(self.main_pane(cx)).child(self.sidebar(cx)),
-                    SidebarPlace::Hidden => body.child(self.main_pane(cx)),
+                    SidebarPlace::Left => body.child(self.sidebar(cx)).child(main),
+                    SidebarPlace::Right => body.child(main).child(self.sidebar(cx)),
+                    SidebarPlace::Hidden => body.child(main),
                 }
             })
             .children(self.title_menu_view(cx))
