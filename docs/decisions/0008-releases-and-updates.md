@@ -14,5 +14,9 @@ Status: accepted (M2), partly built. Choices the TRD leaves open for "signed, no
   reinstalled by hand.
 - **Code signing and notarization:** a Developer ID Application certificate in the maintainer's keychain, hardened
   runtime, and `notarytool` with credentials stored as a keychain profile (never in files or the repository).
-  Not available yet: until then `xtask bundle` keeps the ad-hoc signature, and no release is published.
+  `cargo xtask bundle --notarize` does all of it: hardened runtime with `xtask/resources/Talaria.entitlements`
+  (Apple Events and the microphone, which programs in Talaria's terminals are attributed to Talaria for, with
+  usage strings for those and the protected folders in the Info.plist), notarytool keychain profile
+  `talaria-notary`, stapling, an `spctl` check and a zip. Without `--sign`/`--notarize` the bundle stays ad-hoc
+  signed, so CI needs no certificate. Sparkle is not linked into the app yet, so no release is published.
 - **Bundle id:** `dev.trimeego.talaria`, fixed: changing it would break updates and notification permissions.

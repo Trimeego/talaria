@@ -7,7 +7,7 @@ Native Rust (gpui) macOS client for Hermes Agent. Requirements: the Talaria TRD 
 
 - `cargo xtask codegen` regenerates `talaria-protocol` from `contracts/hermes-<version>/`; `--check` fails on drift.
 - `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`.
-- `cargo xtask bundle [--debug]` builds an ad-hoc signed `target/bundle/Talaria.app`. Notarization comes with M2.
+- `cargo xtask bundle [--debug]` builds an ad-hoc signed `target/bundle/Talaria.app`. `cargo xtask bundle --notarize` (release only) signs it with the Developer ID certificate in the login keychain (hardened runtime, `xtask/resources/Talaria.entitlements`), notarizes it with the notarytool keychain profile `talaria-notary`, staples it, checks it with `spctl` and writes `target/bundle/Talaria-<version>.zip`; `--sign` stops before notarizing. The identity is used by hash: its name holds the developer's legal name and team ID, which never go in the repo or output.
 - Live test against a real gateway in a throwaway home (needs hermes + python3; first run `HERMES_HOME=<tmp> hermes pm repair`): `TALARIA_TEST_HERMES_HOME=<tmp> cargo test -p talaria-gateway --test live_stub -- --ignored`. It captures real frames into `tests/fixtures/live/`.
 
 ## Toolchain

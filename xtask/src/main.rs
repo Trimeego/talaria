@@ -279,10 +279,25 @@ fn methods_source(contract: &Value, types_src: &str) -> Result<String, String> {
     Ok(prettyplease::unparse(&file))
 }
 
-/// `cargo xtask bundle [--debug]`: builds Talaria.app under target/bundle and ad-hoc signs it.
-/// Notarized, Developer ID builds come with M2's release work.
-fn bundle(debug: bool) -> Result<PathBuf, String> {
+/// `cargo xtask bundle [--debug] [--sign] [--notarize]`: builds Talaria.app under target/bundle.
+///
+/// Without `--sign` it is ad-hoc signed. `--sign` signs it with the Developer ID Application
+/// certificate in the login keychain (or `TALARIA_SIGN_IDENTITY`), with the hardened runtime and a
+/// secure timestamp. `--notarize` also sends it to Apple with the notarytool keychain profile
+/// `talaria-notary` (or `TALARIA_NOTARY_PROFILE`), staples the ticket, checks Gatekeeper accepts it
+/// and writes `Talaria-<version>.zip` beside it. Signing material never leaves the keychain, and the
+/// identity's name (which holds the developer's legal name) is never printed.
+fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
     use std::process::Command;
+    let sign = sign || notarize;
+    if sign && debug {
+        return Err("sign a release build: leave out --debug".into());
+    }
+    let identity = if sign {
+        Some(signing_identity()?)
+    } else {
+        None
+    };
     let profile = if debug { "debug" } else { "release" };
     let mut build = Command::new("cargo");
     build
@@ -294,7 +309,8 @@ fn bundle(debug: bool) -> Result<PathBuf, String> {
     if !build.status().map_err(|e| e.to_string())?.success() {
         return Err("cargo build failed".into());
     }
-    let app = root().join("target/bundle/Talaria.app");
+    let dir = root().join("target/bundle");
+    let app = dir.join("Talaria.app");
     let _ = fs::remove_dir_all(&app);
     let macos = app.join("Contents/MacOS");
     fs::create_dir_all(&macos).map_err(|e| e.to_string())?;
@@ -317,24 +333,143 @@ fn bundle(debug: bool) -> Result<PathBuf, String> {
   <key>CFBundleShortVersionString</key><string>{version}</string>
   <key>CFBundleVersion</key><string>{version}</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>SUFeedURL</key><string>https://github.com/Trimeego/talaria/releases/latest/download/appcast.xml</string>
   <key>SUPublicEDKey</key><string>Q4nExRfhl4eKUEAbmXL2vqMviRPi0Sb8n/kHhsePehE=</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSAppleEventsUsageDescription</key><string>A program in a Talaria terminal wants to control another app.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Talaria, or a program in a Talaria terminal, wants to use the microphone.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>A program in a Talaria terminal wants to use your Desktop folder.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>A program in a Talaria terminal wants to use your Documents folder.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>A program in a Talaria terminal wants to use your Downloads folder.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>A program in a Talaria terminal wants to use a removable drive.</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>A program in a Talaria terminal wants to use a network drive.</string>
 </dict>
 </plist>
 "#
     );
     fs::write(app.join("Contents/Info.plist"), plist).map_err(|e| e.to_string())?;
-    let signed = Command::new("codesign")
-        .args(["--force", "--deep", "--sign", "-"])
+    let mut codesign = Command::new("codesign");
+    codesign.arg("--force");
+    match &identity {
+        Some(id) => {
+            let entitlements = root().join("xtask/resources/Talaria.entitlements");
+            codesign
+                .args(["--options", "runtime", "--timestamp", "--entitlements"])
+                .arg(entitlements)
+                .args(["--sign", id]);
+            eprintln!("Signing with the Developer ID certificate (macOS may ask to allow codesign to use its key: choose Always Allow)…");
+        }
+        None => {
+            codesign.args(["--sign", "-"]);
+        }
+    }
+    if !codesign
         .arg(&app)
         .status()
-        .map_err(|e| e.to_string())?;
-    if !signed.success() {
+        .map_err(|e| e.to_string())?
+        .success()
+    {
         return Err("codesign failed".into());
     }
+    let size = fs::metadata(macos.join("Talaria"))
+        .map_err(|e| e.to_string())?
+        .len();
+    eprintln!("Talaria.app: {:.1} MB", size as f64 / 1e6);
+    if identity.is_some() {
+        run(Command::new("codesign")
+            .args(["--verify", "--strict", "--verbose=2"])
+            .arg(&app))?;
+    }
+    if notarize {
+        let profile =
+            std::env::var("TALARIA_NOTARY_PROFILE").unwrap_or_else(|_| "talaria-notary".into());
+        let upload = dir.join("Talaria-notarize.zip");
+        let _ = fs::remove_file(&upload);
+        run(Command::new("ditto")
+            .args(["-c", "-k", "--keepParent"])
+            .arg(&app)
+            .arg(&upload))?;
+        eprintln!("Sending to Apple's notary service (usually a few minutes)…");
+        let out = Command::new("xcrun")
+            .args([
+                "notarytool",
+                "submit",
+                "--keychain-profile",
+                &profile,
+                "--wait",
+                "--output-format",
+                "json",
+            ])
+            .arg(&upload)
+            .output()
+            .map_err(|e| e.to_string())?;
+        let _ = fs::remove_file(&upload);
+        let reply: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        let status = reply["status"].as_str().unwrap_or("");
+        if status != "Accepted" {
+            if let Some(id) = reply["id"].as_str() {
+                let _ = Command::new("xcrun")
+                    .args(["notarytool", "log", id, "--keychain-profile", &profile])
+                    .status();
+            }
+            let why = String::from_utf8_lossy(&out.stderr);
+            return Err(format!(
+                "notarization was not accepted ({status:?}): {}",
+                why.trim()
+            ));
+        }
+        run(Command::new("xcrun")
+            .args(["stapler", "staple", "-q"])
+            .arg(&app))?;
+        run(Command::new("spctl")
+            .args(["--assess", "--type", "execute", "--verbose=2"])
+            .arg(&app))?;
+        let zip = dir.join(format!("Talaria-{version}.zip"));
+        let _ = fs::remove_file(&zip);
+        run(Command::new("ditto")
+            .args(["-c", "-k", "--keepParent"])
+            .arg(&app)
+            .arg(&zip))?;
+        eprintln!("Notarized and stapled: {}", zip.display());
+    }
     Ok(app)
+}
+
+/// Runs a command, failing with its name when it fails.
+fn run(cmd: &mut std::process::Command) -> Result<(), String> {
+    let name = cmd.get_program().to_string_lossy().into_owned();
+    match cmd.status() {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("{name} failed ({s})")),
+        Err(e) => Err(format!("{name}: {e}")),
+    }
+}
+
+/// The Developer ID Application identity to sign with: `TALARIA_SIGN_IDENTITY`, or the one such
+/// certificate in the login keychain. Its hash is returned, so the name is never shown.
+fn signing_identity() -> Result<String, String> {
+    if let Ok(id) = std::env::var("TALARIA_SIGN_IDENTITY") {
+        if !id.trim().is_empty() {
+            return Ok(id);
+        }
+    }
+    let out = std::process::Command::new("security")
+        .args(["find-identity", "-v", "-p", "codesigning"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let found: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains("\"Developer ID Application:"))
+        .filter_map(|l| l.split_whitespace().nth(1))
+        .collect();
+    match found.as_slice() {
+        [one] => Ok((*one).to_owned()),
+        [] => Err("no Developer ID Application certificate in the keychain (Xcode, Settings, Accounts, Manage Certificates, +)".into()),
+        _ => Err("more than one Developer ID Application certificate: set TALARIA_SIGN_IDENTITY to the hash of the one to use".into()),
+    }
 }
 
 fn main() -> ExitCode {
@@ -345,7 +480,11 @@ fn main() -> ExitCode {
             probe(&serde_json::from_slice(&fs::read(&path).unwrap()).unwrap());
             ExitCode::SUCCESS
         }
-        Some("bundle") => match bundle(args.iter().any(|a| a == "--debug")) {
+        Some("bundle") => match bundle(
+            args.iter().any(|a| a == "--debug"),
+            args.iter().any(|a| a == "--sign"),
+            args.iter().any(|a| a == "--notarize"),
+        ) {
             Ok(app) => {
                 println!("{}", app.display());
                 ExitCode::SUCCESS
