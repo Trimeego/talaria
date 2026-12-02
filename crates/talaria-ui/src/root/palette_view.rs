@@ -225,7 +225,9 @@ impl Root {
             Entry::SwapSidebar => model.update(cx, |m, cx| m.set_view(cx, |v| v.swap_side())),
             Entry::NewTerminal(project, claude, rex) => {
                 let reuse = self.rex_session_of(&project.id, cx);
-                model.read(cx).open_terminal(*project, claude, reuse, rex);
+                model
+                    .read(cx)
+                    .open_terminal(*project, claude, reuse, rex, None);
             }
         }
     }

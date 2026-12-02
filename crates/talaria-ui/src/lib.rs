@@ -179,6 +179,16 @@ pub enum Action {
     DeleteProject {
         id: String,
     },
+    /// Attach a folder to a project (a branch lane's worktree beside the repo).
+    AddProjectFolder {
+        id: String,
+        path: String,
+    },
+    /// Detach a folder from a project (a removed worktree).
+    RemoveProjectFolder {
+        id: String,
+        path: String,
+    },
     /// Open a Rex terminal in a project's folder (running Claude Code when `claude`), in the project's
     /// Rex session, else `reuse` (a session already holding its terminals), else a new one.
     NewTerminal {
@@ -187,6 +197,8 @@ pub enum Action {
         reuse: Option<String>,
         /// In Talaria's own terminal rather than Rex (ADR 0011).
         embedded: bool,
+        /// The folder to open it in (a branch lane's); None is the project's own.
+        cwd: Option<String>,
     },
     /// Bring Rex forward at a terminal.
     FocusTerminal(talaria_rex::Terminal),
@@ -300,6 +312,7 @@ impl Model {
         claude: bool,
         reuse: Option<String>,
         rex: bool,
+        cwd: Option<String>,
     ) {
         let rex = rex && self.rex.available != Some(false);
         self.dispatch(Action::NewTerminal {
@@ -307,6 +320,7 @@ impl Model {
             claude,
             reuse: reuse.filter(|_| rex),
             embedded: !rex,
+            cwd,
         });
     }
 

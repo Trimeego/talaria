@@ -17,3 +17,4 @@ pub mod session;
 pub mod store;
 pub mod terminals;
 pub mod transcript;
+pub mod worktree;

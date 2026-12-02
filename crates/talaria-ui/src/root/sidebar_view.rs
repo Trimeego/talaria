@@ -795,6 +795,36 @@ impl Root {
                 );
             }
         }
+        // A branch lane needs the project's repos (known once it is open) and git on this Mac.
+        let first_repo = local
+            .then(|| self.model.read(cx).state.project_detail.as_ref())
+            .flatten()
+            .filter(|d| d.summary.id == p.id)
+            .and_then(|d| {
+                d.repos
+                    .iter()
+                    .find(|r| r.lanes.iter().any(|l| l.is_git))
+                    .and_then(|r| r.path.clone())
+            });
+        if let Some(repo) = first_repo {
+            let project = p.clone();
+            actions = actions.child(link(format!("pl-{}", p.id), "New branch lane…").on_click(
+                cx.listener(move |this, _, window, cx| {
+                    this.project_menu = None;
+                    this.lane_form = Some(super::LaneForm {
+                        project: project.clone(),
+                        repo: repo.clone(),
+                        busy: false,
+                        error: None,
+                    });
+                    this.lane_branch_box.update(cx, |c, cx| {
+                        c.clear(cx);
+                        c.focus(window);
+                    });
+                    cx.notify();
+                }),
+            ));
+        }
         if !p.is_auto {
             let armed = self.confirm_project_delete.as_deref() == Some(p.id.as_str());
             let id = p.id.clone();
@@ -1028,6 +1058,13 @@ impl Root {
             if self.project_menu.as_deref() == Some(p.id.as_str()) {
                 out.push(self.project_editor(p, cx));
             }
+            if self
+                .lane_form
+                .as_ref()
+                .is_some_and(|f| f.project.id == p.id)
+            {
+                out.push(self.lane_form_view(detail.as_ref(), cx));
+            }
         }
         out.extend(self.rex_error_line(cx));
         let Some(detail) = detail else {
@@ -1051,11 +1088,43 @@ impl Root {
         }
         let root = summary.as_ref().and_then(|p| p.path.clone());
         let many_repos = detail.repos.len() > 1;
-        for repo in &detail.repos {
-            if repo
-                .lanes
+        // Lanes Talaria made that Hermes does not list yet (no message sent there so far).
+        let same = |a: &str, b: &str| a.trim_end_matches('/') == b.trim_end_matches('/');
+        let pending: Vec<super::NewLane> = self
+            .new_lanes
+            .iter()
+            .filter(|l| l.project_id == id)
+            .filter(|l| {
+                !detail
+                    .repos
+                    .iter()
+                    .flat_map(|r| &r.lanes)
+                    .any(|h| h.path.as_deref().is_some_and(|hp| same(hp, &l.path)))
+            })
+            .cloned()
+            .collect();
+        let in_pending = |path: &str| {
+            lane_terms
                 .iter()
-                .all(|l| l.sessions.is_empty() && in_lane(&l.id).is_empty())
+                .filter(|(l, t)| {
+                    l.is_none()
+                        && t.cwd
+                            .as_deref()
+                            .is_some_and(|c| talaria_rex::is_under(c, path))
+                })
+                .map(|(_, t)| t.clone())
+                .collect::<Vec<_>>()
+        };
+        for repo in &detail.repos {
+            let repo_pending: Vec<&super::NewLane> = pending
+                .iter()
+                .filter(|l| repo.path.as_deref().is_some_and(|rp| same(rp, &l.repo)))
+                .collect();
+            if repo_pending.is_empty()
+                && repo
+                    .lanes
+                    .iter()
+                    .all(|l| l.sessions.is_empty() && in_lane(&l.id).is_empty())
             {
                 continue;
             }
@@ -1085,32 +1154,15 @@ impl Root {
                 if lane.sessions.is_empty() && lane_terminals.is_empty() {
                     continue;
                 }
-                out.push(
-                    div()
-                        .pl(px(12. + indent))
-                        .pt_2()
-                        .pb_1()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(icon(
-                            if lane.is_main || !lane.is_git {
-                                "house"
-                            } else {
-                                "git-branch"
-                            },
-                            12.,
-                            THEME.muted,
-                        ))
-                        .child(
-                            div()
-                                .truncate()
-                                .text_xs()
-                                .text_color(THEME.muted)
-                                .child(lane.label.clone()),
-                        )
-                        .into_any_element(),
-                );
+                let main_like = lane.is_main || !lane.is_git;
+                out.push(self.lane_header(
+                    summary.as_ref(),
+                    &lane.label,
+                    lane.path.as_deref(),
+                    main_like,
+                    indent,
+                    cx,
+                ));
                 for s in &lane.sessions {
                     out.push(self.project_session_line(s, indent + 14., cx));
                 }
@@ -1118,9 +1170,45 @@ impl Root {
                     out.push(self.terminal_line(t, indent + 14., lane.path.as_deref(), cx));
                 }
             }
+            for l in repo_pending {
+                out.push(self.lane_header(
+                    summary.as_ref(),
+                    &l.label,
+                    Some(&l.path),
+                    false,
+                    indent,
+                    cx,
+                ));
+                let terms = in_pending(&l.path);
+                if terms.is_empty() {
+                    out.push(
+                        div()
+                            .pl(px(12. + indent + 14.))
+                            .pr_3()
+                            .pb_1()
+                            .text_xs()
+                            .text_color(THEME.muted)
+                            .child("New lane: its sessions list here once a message is sent.")
+                            .into_any_element(),
+                    );
+                }
+                for t in &terms {
+                    out.push(self.terminal_line(t, indent + 14., Some(&l.path), cx));
+                }
+            }
         }
         // Terminals in the project's Rex session but working somewhere outside its folders.
-        let loose: Vec<_> = lane_terms.iter().filter(|(l, _)| l.is_none()).collect();
+        let loose: Vec<_> = lane_terms
+            .iter()
+            .filter(|(l, t)| {
+                l.is_none()
+                    && !pending.iter().any(|n| {
+                        t.cwd
+                            .as_deref()
+                            .is_some_and(|c| talaria_rex::is_under(c, &n.path))
+                    })
+            })
+            .collect();
         if !loose.is_empty() {
             out.push(
                 div()
@@ -1139,6 +1227,196 @@ impl Root {
             }
         }
         out
+    }
+
+    /// A lane's header: house or branch icon and name; on hover, a new session or Claude Code in the
+    /// lane's folder, and for a worktree, Remove worktree (asks twice; the branch stays).
+    fn lane_header(
+        &self,
+        project: Option<&ProjectSummary>,
+        label: &str,
+        path: Option<&str>,
+        main_like: bool,
+        indent: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let local = self.shows_terminals(cx);
+        let group = SharedString::from(format!("lane-{}", path.unwrap_or(label)));
+        let armed = path.is_some_and(|p| self.confirm_lane_remove.as_deref() == Some(p));
+        let mut buttons = div().flex().items_center().gap_1().when(!armed, |d| {
+            d.invisible().group_hover(group.clone(), |s| s.visible())
+        });
+        if let Some(path) = path {
+            let cwd = path.to_owned();
+            let model = self.model.clone();
+            buttons = buttons.child(
+                icon_button(format!("ln-s-{path}"), "plus", false)
+                    .size(px(18.))
+                    .tooltip(tip("New session in this lane"))
+                    .on_click(move |_, _, cx| {
+                        model.read(cx).dispatch(Action::NewSession {
+                            cwd: Some(cwd.clone()),
+                        })
+                    }),
+            );
+            if let (true, Some(p)) = (local, project) {
+                let (cwd, p) = (path.to_owned(), p.clone());
+                buttons = buttons.child(
+                    icon_button(format!("ln-c-{path}"), "bot", false)
+                        .size(px(18.))
+                        .tooltip(tip("Claude Code in this lane"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let reuse = this.rex_session_of(&p.id, cx);
+                            let m = this.model.read(cx);
+                            m.open_terminal(
+                                p.clone(),
+                                true,
+                                reuse,
+                                m.terminals_in_rex(),
+                                Some(cwd.clone()),
+                            );
+                        })),
+                );
+            }
+            if let (true, false, Some(p)) = (local, main_like, project) {
+                let (path, pid) = (path.to_owned(), p.id.clone());
+                buttons = buttons.child(if armed {
+                    div()
+                        .id(SharedString::from(format!("ln-rm-{path}")))
+                        .cursor_pointer()
+                        .text_xs()
+                        .text_color(THEME.error)
+                        .child("Remove worktree? (branch stays)")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.remove_lane(pid.clone(), path.clone(), cx)
+                        }))
+                        .into_any_element()
+                } else {
+                    icon_button(format!("ln-rm-{path}"), "archive", false)
+                        .size(px(18.))
+                        .tooltip(tip("Remove this worktree…"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.confirm_lane_remove = Some(path.clone());
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                });
+            }
+        }
+        div()
+            .id(SharedString::from(format!("lh-{group}")))
+            .group(group)
+            .pl(px(12. + indent))
+            .pr_3()
+            .pt_2()
+            .pb_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(icon(
+                if main_like { "house" } else { "git-branch" },
+                12.,
+                THEME.muted,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(THEME.muted)
+                    .child(label.to_owned()),
+            )
+            .child(buttons)
+            .into_any_element()
+    }
+
+    /// The "New branch lane" form: the branch, the repo when there are several, and how to start.
+    fn lane_form_view(
+        &self,
+        detail: Option<&talaria_core::projects::ProjectDetail>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(form) = self.lane_form.as_ref() else {
+            return div().into_any_element();
+        };
+        let repos: Vec<(String, String)> = detail
+            .into_iter()
+            .flat_map(|d| &d.repos)
+            .filter(|r| r.lanes.iter().any(|l| l.is_git))
+            .filter_map(|r| r.path.clone().map(|p| (r.label.clone(), p)))
+            .collect();
+        let button = |id: &str, label: &str, primary: bool| {
+            div()
+                .id(SharedString::from(format!("lf-{id}")))
+                .cursor_pointer()
+                .px_2()
+                .py(px(3.))
+                .rounded_md()
+                .text_xs()
+                .bg(if primary { THEME.user_bg } else { THEME.panel })
+                .border_1()
+                .border_color(THEME.border)
+                .hover(|d| d.bg(THEME.border))
+                .child(label.to_owned())
+        };
+        let mut repo_row = div().flex().flex_wrap().gap_1();
+        if repos.len() > 1 {
+            for (label, path) in repos {
+                let on = path == form.repo;
+                repo_row = repo_row.child(button(&format!("repo-{path}"), &label, on).on_click(
+                    cx.listener(move |this, _, _, cx| {
+                        if let Some(f) = this.lane_form.as_mut() {
+                            f.repo = path.clone();
+                        }
+                        cx.notify();
+                    }),
+                ));
+            }
+        }
+        div()
+            .mx_2()
+            .mb_1()
+            .p_2()
+            .rounded_md()
+            .bg(THEME.panel)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_xs().text_color(THEME.muted).child(
+                "A worktree for the branch, beside the repo. A new branch starts from the repo's current commit.",
+            ))
+            .child(self.lane_branch_box.clone())
+            .child(repo_row)
+            .when_some(form.error.clone(), |d, e| {
+                d.child(div().text_xs().text_color(THEME.error).child(e))
+            })
+            .child(if form.busy {
+                div()
+                    .text_xs()
+                    .text_color(THEME.working)
+                    .child("Making the worktree…")
+                    .into_any_element()
+            } else {
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .child(button("session", "Start a session", true).on_click(cx.listener(
+                        |this, _, _, cx| this.start_lane(false, cx),
+                    )))
+                    .child(button("claude", "Start Claude Code", false).on_click(cx.listener(
+                        |this, _, _, cx| this.start_lane(true, cx),
+                    )))
+                    .child(button("cancel", "Cancel", false).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.lane_form = None;
+                            cx.notify();
+                        },
+                    )))
+                    .into_any_element()
+            })
+            .into_any_element()
     }
 
     /// Terminals are this Mac's: they show in projects of a profile on this Mac only.
@@ -1333,9 +1611,13 @@ impl Root {
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.terminal_menu = None;
-                        model
-                            .read(cx)
-                            .open_terminal(project.clone(), claude, reuse.clone(), rex);
+                        model.read(cx).open_terminal(
+                            project.clone(),
+                            claude,
+                            reuse.clone(),
+                            rex,
+                            None,
+                        );
                         cx.notify();
                     })),
             );

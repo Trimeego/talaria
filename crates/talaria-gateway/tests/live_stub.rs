@@ -1234,3 +1234,210 @@ async fn projects_on_a_real_gateway() {
     );
     sup.shutdown();
 }
+
+/// How Hermes groups sessions in a git worktree (ADR 0010's lanes): a repo with a linked worktree beside
+/// it, in a project whose folder is the repo itself, and in one whose folder holds both. Prints each
+/// project's repos and lanes. Throwaway repos with made-up names only.
+#[tokio::test]
+#[ignore = "needs hermes, git and a prepared HERMES_HOME (TALARIA_TEST_HERMES_HOME)"]
+async fn worktree_lanes_on_a_real_gateway() {
+    let home = home();
+    let attacher = LocalAttacher {
+        env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
+        timeout: Duration::from_secs(90),
+        ..LocalAttacher::default()
+    };
+    let (sup, mut rx) = Supervisor::spawn(WsConnector { attacher }, SupervisorConfig::default());
+    wait_connected(&mut rx).await;
+    let rpc = sup.rpc().expect("connected");
+    let t = Duration::from_secs(60);
+    let call = |m: &'static str, p: Value| {
+        let rpc = rpc.clone();
+        async move {
+            match rpc.call_raw(m, p, t).await {
+                Ok(v) => v,
+                Err(e) => json!({ "rpc_error": e.to_string() }),
+            }
+        }
+    };
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        assert!(ok, "git {args:?} failed");
+    };
+    let base = std::env::temp_dir().join("talaria-live-worktrees");
+    let _ = std::fs::remove_dir_all(&base);
+    // Shape A: the project folder is the repo; the worktree sits beside it, outside the project.
+    // Shape B: the project folder holds the repo and its worktree.
+    let a_parent = base.join("a");
+    let b_parent = base.join("b");
+    let mut ids = Vec::new();
+    let mut cwds = Vec::new();
+    for (parent, folder_is_repo, name) in
+        [(&a_parent, true, "Kraft A"), (&b_parent, false, "Kraft B")]
+    {
+        let repo = parent.join("kraft");
+        let wt = parent.join("kraft-feature");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(
+            &repo,
+            &[
+                "-c",
+                "user.name=demo",
+                "-c",
+                "user.email=demo@example.com",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "init",
+            ],
+        );
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "feature",
+                wt.to_str().unwrap(),
+            ],
+        );
+        // A second worktree, whose session is left empty: is a session with nothing sent listed?
+        let quiet = parent.join("kraft-quiet");
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "quiet",
+                quiet.to_str().unwrap(),
+            ],
+        );
+        let folder = if folder_is_repo {
+            repo.as_path()
+        } else {
+            parent.as_path()
+        };
+        let made = call(
+            "projects.create",
+            json!({ "name": name, "folders": [folder.to_string_lossy()], "use": false }),
+        )
+        .await;
+        let id = made["project"]["id"]
+            .as_str()
+            .or(made["id"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        eprintln!(
+            "{name}: project {}",
+            if id.is_empty() {
+                made.to_string()
+            } else {
+                "created".into()
+            }
+        );
+        if folder_is_repo {
+            // Shape A: does attaching the worktree as a project folder bring it in?
+            let added = call(
+                "projects.add_folder",
+                json!({ "id": id, "path": wt.to_string_lossy() }),
+            )
+            .await;
+            eprintln!(
+                "{name}: add_folder(worktree) {}",
+                if added.get("rpc_error").is_some() {
+                    added.to_string()
+                } else {
+                    "ok".into()
+                }
+            );
+        }
+        let made = call(
+            "session.create",
+            json!({ "cwd": quiet.to_string_lossy(), "cwd_explicit": true }),
+        )
+        .await;
+        eprintln!(
+            "{name} quiet: session {}",
+            if made.is_null() {
+                "missing"
+            } else {
+                "created (left empty)"
+            }
+        );
+        ids.push((name, id));
+        cwds.push((
+            name,
+            repo.to_string_lossy().into_owned(),
+            wt.to_string_lossy().into_owned(),
+        ));
+    }
+    for (name, repo, wt) in &cwds {
+        for (which, cwd) in [("main", repo), ("worktree", wt)] {
+            let made = call(
+                "session.create",
+                json!({ "cwd": cwd, "cwd_explicit": true }),
+            )
+            .await;
+            let sid = made["session_id"]
+                .as_str()
+                .or(made["ref"]["session_id"].as_str())
+                .unwrap_or_default()
+                .to_owned();
+            eprintln!(
+                "{name} {which}: session {}",
+                if sid.is_empty() { "missing" } else { "created" }
+            );
+            let _ = call(
+                "prompt.submit",
+                json!({ "session_id": sid, "input_id": format!("wt-{name}-{which}"), "text": "hello lane" }),
+            )
+            .await;
+        }
+        eprintln!(
+            "{name} for_cwd(worktree): {}",
+            call("projects.for_cwd", json!({ "cwd": wt })).await
+        );
+    }
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let short = |p: &Value| {
+        let s = p.as_str().unwrap_or("null");
+        s.rsplit_once("talaria-live-worktrees")
+            .map_or(s.to_owned(), |(_, t)| format!("…{t}"))
+    };
+    for (name, id) in &ids {
+        let ps = call("projects.project_sessions", json!({ "project_id": id })).await;
+        let proj = &ps["project"];
+        eprintln!("{name}: sessionCount={}", proj["sessionCount"]);
+        for r in proj["repos"].as_array().into_iter().flatten() {
+            eprintln!("  repo label={} path={}", r["label"], short(&r["path"]));
+            for l in r["groups"].as_array().into_iter().flatten() {
+                eprintln!(
+                    "    lane label={} path={} main={} git={} sessions={}",
+                    l["label"],
+                    short(&l["path"]),
+                    l["isMain"],
+                    l["isGit"],
+                    l["sessions"].as_array().map_or(0, Vec::len)
+                );
+            }
+        }
+        if proj.is_null() {
+            eprintln!("  answer: {ps}");
+        }
+    }
+    for (_, id) in &ids {
+        let _ = call("projects.delete", json!({ "id": id })).await;
+    }
+    sup.shutdown();
+}

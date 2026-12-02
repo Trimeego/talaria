@@ -18,6 +18,24 @@ use crate::{
     Action, Model,
 };
 
+/// The open "New branch lane" form of a project.
+struct LaneForm {
+    project: talaria_core::projects::ProjectSummary,
+    /// The repo the worktree is made from (its folder).
+    repo: String,
+    busy: bool,
+    error: Option<String>,
+}
+
+/// A branch lane Talaria made, shown until Hermes lists it (a session with nothing sent is not listed).
+#[derive(Clone)]
+struct NewLane {
+    project_id: String,
+    repo: String,
+    path: String,
+    label: String,
+}
+
 /// A short message with an optional undo, shown for a few seconds.
 #[derive(Clone)]
 struct Toast {
@@ -103,6 +121,12 @@ pub struct Root {
     project_menu: Option<String>,
     project_renaming: Option<talaria_core::projects::ProjectSummary>,
     project_name_box: Entity<Composer>,
+    lane_form: Option<LaneForm>,
+    lane_branch_box: Entity<Composer>,
+    new_lanes: Vec<NewLane>,
+    /// The lane (its folder) whose Remove worktree was clicked once.
+    confirm_lane_remove: Option<String>,
+    demo_lane_done: bool,
     /// A project the user clicked Remove on once; a second click within a few seconds removes it.
     confirm_project_delete: Option<String>,
     /// The project whose New terminal menu (Terminal, Claude Code) is open.
@@ -148,6 +172,7 @@ impl Root {
             cx.new(|cx| Composer::new(cx, "Message Hermes. Enter sends; Shift+Enter adds a line."));
         let rename_box = cx.new(|cx| Composer::new(cx, "Session name"));
         let project_name_box = cx.new(|cx| Composer::new(cx, "Project name"));
+        let lane_branch_box = cx.new(|cx| Composer::new(cx, "Branch, e.g. feature/retry"));
         let search_box = cx.new(|cx| Composer::new(cx, "Search sessions"));
         let palette_box = cx.new(|cx| Composer::new(cx, "Type a command, a session or a screen"));
         let cron_name = cx.new(|cx| Composer::new(cx, "Morning summary"));
@@ -250,6 +275,18 @@ impl Root {
                 cx.notify();
             }),
         );
+        subs.push(cx.subscribe(
+            &lane_branch_box,
+            |this, _, ev: &ComposerEvent, cx| match ev {
+                // Enter starts a session in the new lane; Escape closes the form.
+                ComposerEvent::Submit(_) => this.start_lane(false, cx),
+                ComposerEvent::Interrupt => {
+                    this.lane_form = None;
+                    cx.notify();
+                }
+                _ => {}
+            },
+        ));
         subs.push(cx.subscribe(
             &project_name_box,
             |this, name_box, ev: &ComposerEvent, cx| {
@@ -362,6 +399,11 @@ impl Root {
             project_menu: (std::env::var("TALARIA_DEMO_MENU").as_deref() == Ok("project"))
                 .then(|| "p_kraft".to_owned()),
             project_renaming: None,
+            lane_form: None,
+            lane_branch_box,
+            new_lanes: Vec::new(),
+            confirm_lane_remove: None,
+            demo_lane_done: false,
             confirm_project_delete: None,
             terminal_menu: None,
             terminal_views: Default::default(),
@@ -611,6 +653,148 @@ impl Root {
             c.focus(window);
         });
         cx.notify();
+    }
+
+    /// Makes the form's worktree (off the UI thread), then starts a session, or Claude Code when
+    /// `claude`, in it. A worktree outside the project's folders is attached to the project, so its
+    /// sessions and terminals group under the repo.
+    fn start_lane(&mut self, claude: bool, cx: &mut Context<Self>) {
+        let Some(form) = self.lane_form.as_mut() else {
+            return;
+        };
+        if form.busy {
+            return;
+        }
+        let branch = self.lane_branch_box.read(cx).text().trim().to_owned();
+        if branch.is_empty() {
+            form.error = Some("Name the branch.".into());
+            cx.notify();
+            return;
+        }
+        form.busy = true;
+        form.error = None;
+        let repo = form.repo.clone();
+        let project = form.project.clone();
+        cx.notify();
+        let task = cx.background_executor().spawn({
+            let (repo, branch) = (repo.clone(), branch.clone());
+            async move { talaria_core::worktree::add(std::path::Path::new(&repo), &branch) }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let path = match result {
+                    Ok(p) => p.to_string_lossy().into_owned(),
+                    Err(e) => {
+                        if let Some(f) = this.lane_form.as_mut() {
+                            f.busy = false;
+                            f.error = Some(e);
+                        }
+                        cx.notify();
+                        return;
+                    }
+                };
+                this.lane_form = None;
+                this.lane_branch_box.update(cx, |c, cx| c.clear(cx));
+                let label = std::path::Path::new(&path)
+                    .file_name()
+                    .map_or(branch.clone(), |n| n.to_string_lossy().into_owned());
+                this.new_lanes.push(NewLane {
+                    project_id: project.id.clone(),
+                    repo,
+                    path: path.clone(),
+                    label,
+                });
+                let m = this.model.read(cx);
+                let inside = project
+                    .folders
+                    .iter()
+                    .any(|f| talaria_rex::is_under(&path, f));
+                if !inside && !project.is_auto {
+                    m.dispatch(Action::AddProjectFolder {
+                        id: project.id.clone(),
+                        path: path.clone(),
+                    });
+                }
+                if claude {
+                    let reuse = this.rex_session_of(&project.id, cx);
+                    let m = this.model.read(cx);
+                    m.open_terminal(project, true, reuse, m.terminals_in_rex(), Some(path));
+                } else {
+                    m.dispatch(Action::NewSession { cwd: Some(path) });
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Removes a lane's worktree (refused with changes; the branch stays) and detaches its folder.
+    fn remove_lane(&mut self, project_id: String, path: String, cx: &mut Context<Self>) {
+        self.confirm_lane_remove = None;
+        let task = cx.background_executor().spawn({
+            let path = path.clone();
+            async move { talaria_core::worktree::remove(std::path::Path::new(&path)) }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.new_lanes.retain(|l| l.path != path);
+                        let m = this.model.read(cx);
+                        let attached = m
+                            .state
+                            .projects
+                            .iter()
+                            .flatten()
+                            .any(|p| p.id == project_id && p.folders.contains(&path));
+                        if attached {
+                            m.dispatch(Action::RemoveProjectFolder {
+                                id: project_id,
+                                path,
+                            });
+                        } else {
+                            m.dispatch(Action::LoadProjects);
+                        }
+                        this.show_toast("Worktree removed; its branch stays.".into(), None, cx);
+                    }
+                    Err(e) => this.show_toast(e, None, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `TALARIA_DEMO_LANE=1` (with `TALARIA_DEMO=project`): once the project is open, its New branch
+    /// lane form, with an error, and a lane Hermes does not list yet (`=pending`: the lane only).
+    fn demo_lane(&mut self, cx: &mut Context<Self>) {
+        if self.demo_lane_done || std::env::var_os("TALARIA_DEMO_LANE").is_none() {
+            return;
+        }
+        let Some(d) = self.model.read(cx).state.project_detail.clone() else {
+            return;
+        };
+        self.demo_lane_done = true;
+        let Some(repo) = d.repos.first().and_then(|r| r.path.clone()) else {
+            return;
+        };
+        self.new_lanes.push(NewLane {
+            project_id: d.summary.id.clone(),
+            repo: repo.clone(),
+            path: format!("{repo}-feature-retry"),
+            label: format!("{}-feature-retry", d.repos[0].label),
+        });
+        if std::env::var("TALARIA_DEMO_LANE").as_deref() == Ok("pending") {
+            return;
+        }
+        self.lane_form = Some(LaneForm {
+            project: d.summary,
+            repo,
+            busy: false,
+            error: Some("main is already checked out in kraft.".into()),
+        });
     }
 
     /// Shows a message for a few seconds; a newer one replaces it.
@@ -2253,6 +2437,7 @@ fn spans_text(spans: &[markdown::Span]) -> gpui::StyledText {
 
 impl gpui::Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.demo_lane(cx);
         // A terminal just put in the main pane takes the keyboard.
         let shown = self.model.read(cx).shown_terminal().map(str::to_owned);
         if shown != self.terminal_focused {

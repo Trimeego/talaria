@@ -544,10 +544,11 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 project,
                 claude,
                 embedded: true,
+                cwd,
                 ..
             } => {
                 let ui = ui.clone();
-                tokio::task::spawn_blocking(move || new_embedded(&ui, &project, claude));
+                tokio::task::spawn_blocking(move || new_embedded(&ui, &project, claude, cwd));
                 continue;
             }
             Action::CloseTerminal(block) => {
@@ -569,11 +570,12 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 claude,
                 reuse,
                 embedded: false,
+                cwd,
             } => {
                 let (ui, profile) = (ui.clone(), profile.clone());
-                tokio::spawn(
-                    async move { new_terminal(ui, &profile, project, claude, reuse).await },
-                );
+                tokio::spawn(async move {
+                    new_terminal(ui, &profile, project, claude, reuse, cwd).await
+                });
                 continue;
             }
             Action::FocusTerminal(t) => {
@@ -741,13 +743,13 @@ fn new_embedded(
     ui: &UnboundedSender<UiUpdate>,
     project: &talaria_core::projects::ProjectSummary,
     claude: bool,
+    cwd: Option<String>,
 ) {
     let fail = |e: String| {
         let _ = ui.send(UiUpdate::Rex(Box::new(move |v| v.error = Some(e))));
     };
-    let Some(dir) = project
-        .path
-        .clone()
+    let Some(dir) = cwd
+        .or_else(|| project.path.clone())
         .or_else(|| project.folders.first().cloned())
     else {
         return fail("This project has no folder to open a terminal in.".into());
@@ -792,6 +794,7 @@ async fn new_terminal(
     project: talaria_core::projects::ProjectSummary,
     claude: bool,
     reuse: Option<String>,
+    cwd: Option<String>,
 ) {
     let fail = |e: String| {
         let _ = ui.send(UiUpdate::Rex(Box::new(move |v| v.error = Some(e))));
@@ -801,9 +804,7 @@ async fn new_terminal(
     };
     let (Some(key), Some(dir)) = (
         talaria_core::terminals::session_key(profile, &project),
-        project
-            .path
-            .clone()
+        cwd.or_else(|| project.path.clone())
             .or_else(|| project.folders.first().cloned()),
     ) else {
         return fail("This project has no folder to open a terminal in.".into());
@@ -1520,6 +1521,24 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
                 let adopted = project.is_auto.then(|| project.id.clone());
                 project_call_adopting(sup, &ui, method, call, adopted).await
             }
+        }
+        Action::AddProjectFolder { id, path } => {
+            project_call(
+                sup,
+                &ui,
+                "projects.add_folder",
+                serde_json::json!({ "id": id, "path": path }),
+            )
+            .await
+        }
+        Action::RemoveProjectFolder { id, path } => {
+            project_call(
+                sup,
+                &ui,
+                "projects.remove_folder",
+                serde_json::json!({ "id": id, "path": path }),
+            )
+            .await
         }
         Action::DeleteProject { id } => {
             let gone = id.clone();
