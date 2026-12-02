@@ -31,6 +31,10 @@ pub enum AttachError {
     Spawn(String),
     #[error("hermes gateway attach timed out")]
     Timeout,
+    /// The machine could not be reached (network, sleep, a dropped tunnel). Retried with backoff;
+    /// `0` is shown while waiting.
+    #[error("{0}")]
+    Unreachable(String),
     #[error("unreadable attach output: {0}")]
     Unreadable(String),
 }
@@ -107,6 +111,14 @@ impl AttachInfo {
 
     pub fn protocol(&self) -> &str {
         &self.protocol
+    }
+
+    /// The same attach, dialed at another address (the local end of an SSH tunnel).
+    pub(crate) fn with_url(&self, url: String) -> Self {
+        Self {
+            url,
+            ..self.clone()
+        }
     }
 
     pub(crate) fn protocols(&self) -> &[String] {

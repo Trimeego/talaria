@@ -185,6 +185,7 @@ fn is_permanent(e: &GatewayError) -> bool {
 fn user_message(e: &GatewayError) -> String {
     match e {
         GatewayError::Attach(AttachError::Refused { message, .. }) => message.clone(),
+        GatewayError::Attach(AttachError::Unreachable(message)) => message.clone(),
         other => other.to_string(),
     }
 }

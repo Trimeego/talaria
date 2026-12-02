@@ -945,3 +945,82 @@ async fn catalog_and_path_completion_on_a_real_gateway() {
     );
     sup.shutdown();
 }
+
+/// An SSH remote end to end, with scripts/fake_ssh.py standing in for ssh (the "remote" is this
+/// Mac): attach runs through it, the WebSocket goes through its tunnel on another local port (so
+/// a Host check would show), and killing the tunnel leads to a recover with a new ticket and forward.
+#[tokio::test]
+#[ignore = "needs hermes, python3 and a prepared HERMES_HOME (TALARIA_TEST_HERMES_HOME)"]
+async fn an_ssh_remote_attaches_through_a_tunnel_and_recovers() {
+    use talaria_gateway::ssh::{SshAttacher, SshHost};
+    let home = home();
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let control = std::env::temp_dir().join(format!("talaria-ssh-{}", std::process::id()));
+    let mut attacher = SshAttacher::new(
+        SshHost {
+            name: "Lab box".into(),
+            alias: "lab".into(),
+            hermes: None,
+            hermes_home: Some(home.to_string_lossy().into_owned()),
+            auto_connect: false,
+        },
+        control.clone(),
+    );
+    attacher.ssh = root.join("scripts/fake_ssh.py");
+    attacher.timeout = Duration::from_secs(60);
+    let probe = attacher.clone();
+    let (sup, mut rx) = Supervisor::spawn(WsConnector { attacher }, SupervisorConfig::default());
+    wait_connected(&mut rx).await;
+    let fwd = |c: &PathBuf| -> Vec<PathBuf> {
+        std::fs::read_dir(c)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.to_string_lossy().contains(".fwd."))
+            .collect()
+    };
+    let first = fwd(&control);
+    assert_eq!(first.len(), 1, "one tunnel open: {first:?}");
+    let t = Duration::from_secs(30);
+    let rpc = sup.rpc().unwrap();
+    let list = rpc.call_raw("session.list", json!({ "limit": 5 }), t).await;
+    assert!(list.is_ok(), "an RPC through the tunnel: {list:?}");
+
+    // Drop the tunnel: the connection ends, the supervisor recovers through a fresh forward.
+    let pid: i32 = std::fs::read_to_string(&first[0])
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    std::process::Command::new("kill")
+        .arg(pid.to_string())
+        .status()
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+    let mut dropped = false;
+    loop {
+        let m = tokio::time::timeout_at(deadline, rx.recv())
+            .await
+            .expect("recovered within 90 s")
+            .unwrap();
+        match m {
+            Msg::State(ConnState::Connected { .. }) if dropped => break,
+            Msg::State(ConnState::Connected { .. }) => {}
+            Msg::State(_) => dropped = true,
+            _ => {}
+        }
+    }
+    let second = fwd(&control);
+    assert!(
+        second.len() == 1 && second != first,
+        "a new tunnel: {first:?} → {second:?}"
+    );
+    let rpc = sup.rpc().unwrap();
+    assert!(rpc
+        .call_raw("session.list", json!({ "limit": 5 }), t)
+        .await
+        .is_ok());
+    sup.shutdown();
+    probe.disconnect().await;
+    assert!(fwd(&control).is_empty(), "disconnect closes the tunnel");
+}

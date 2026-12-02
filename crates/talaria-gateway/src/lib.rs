@@ -10,6 +10,7 @@ pub mod plugin;
 pub mod prompt;
 pub mod rpc;
 pub mod slash;
+pub mod ssh;
 pub mod supervisor;
 pub mod transport;
 
