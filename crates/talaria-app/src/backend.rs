@@ -793,6 +793,18 @@ async fn refresh_projects(sup: &Supervisor, ui: &Ui) {
 /// Runs one project change, then re-reads the projects. A refusal (a folder that already belongs to
 /// another project, say) is shown in the Projects view in Hermes's words.
 async fn project_call(sup: &Supervisor, ui: &Ui, method: &'static str, params: serde_json::Value) {
+    project_call_adopting(sup, ui, method, params, None).await
+}
+
+/// As [`project_call`]; when the call adopts the folder group `adopted` as a project, the sidebar
+/// follows it to its new id before the projects are read again.
+async fn project_call_adopting(
+    sup: &Supervisor,
+    ui: &Ui,
+    method: &'static str,
+    params: serde_json::Value,
+    adopted: Option<String>,
+) {
     let Some(rpc) = sup.rpc() else {
         let _ = ui.send(UiUpdate::new(|s| {
             s.project_error = Some("Not connected to Hermes.".into())
@@ -800,6 +812,20 @@ async fn project_call(sup: &Supervisor, ui: &Ui, method: &'static str, params: s
         return;
     };
     let result = rpc.call_raw(method, params, PROJECTS_TIMEOUT).await;
+    if let (Ok(v), Some(old)) = (&result, adopted) {
+        let new_id = v
+            .pointer("/project/id")
+            .or_else(|| v.get("id"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        if let Some(new_id) = new_id {
+            let _ = ui.send(UiUpdate::new(move |s| {
+                if s.entered_project.as_deref() == Some(old.as_str()) {
+                    s.enter_project(Some(new_id));
+                }
+            }));
+        }
+    }
     let error = result.err().map(|e| {
         let text = e.to_string();
         // "rpc error 5063: folder already belongs to …" → Hermes's own sentence.
@@ -1358,7 +1384,8 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         }
         Action::EditProject { project, edit } => {
             if let Some((method, call)) = talaria_core::projects::edit_call(&project, &edit) {
-                project_call(sup, &ui, method, call).await
+                let adopted = project.is_auto.then(|| project.id.clone());
+                project_call_adopting(sup, &ui, method, call, adopted).await
             }
         }
         Action::DeleteProject { id } => {
