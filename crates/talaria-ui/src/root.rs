@@ -632,8 +632,9 @@ impl Root {
                             _ => 16.,
                         }))
                         .child(spans_text(spans)),
-                    Block::Code { text, .. } => {
+                    Block::Code { text, lang } => {
                         let copy = text.clone();
+                        let body = code_text(text, lang.as_deref());
                         div().child(
                             div()
                                 .id(SharedString::from(format!("code-{id}")))
@@ -650,7 +651,7 @@ impl Root {
                                         .text_sm()
                                         // Long lines scroll sideways; nothing is cut off.
                                         .overflow_x_scroll()
-                                        .child(text.clone()),
+                                        .child(body),
                                 )
                                 .child(
                                     copy_button(format!("copy-{id}"), "Copy", copy, "code")
@@ -1335,6 +1336,35 @@ impl Root {
             .when_some(toast, |d, t| d.child(self.toast_view(t, cx)))
             .into_any_element()
     }
+}
+
+/// Code with syntax colours when the fence names a language we have a grammar for, else plain.
+fn code_text(text: &str, lang: Option<&str>) -> gpui::StyledText {
+    use talaria_core::highlight::{highlight, Class};
+    let runs = lang
+        .and_then(|l| highlight(l, text))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| {
+            let color = match s.class {
+                Class::Keyword => 0xc4a7e7,
+                Class::String => 0x7fc8c0,
+                Class::Comment => 0x6e7da0,
+                Class::Number | Class::Constant => 0xd6c27a,
+                Class::Function => 0x9db7e8,
+                Class::Type => 0xe0a8c4,
+                Class::Property => 0xb7c4e6,
+                Class::Operator => 0x93a0bd,
+            };
+            let h = gpui::HighlightStyle {
+                color: Some(gpui::rgb(color).into()),
+                font_style: (s.class == Class::Comment).then_some(gpui::FontStyle::Italic),
+                ..Default::default()
+            };
+            (s.range, h)
+        })
+        .collect::<Vec<_>>();
+    gpui::StyledText::new(text.to_owned()).with_highlights(runs)
 }
 
 fn spans_text(spans: &[markdown::Span]) -> gpui::StyledText {

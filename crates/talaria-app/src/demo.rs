@@ -169,6 +169,35 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             let _ = s.apply(m);
         }));
     }
+    // A short session of code in several languages, for checking syntax colours (`TALARIA_DEMO=code`).
+    if std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "code") {
+        let text = "Here is the retry in three forms.\n\n```rust\n// retry with backoff\nfn delay(n: u32) -> Duration {\n    Duration::from_millis(200 * 2u64.pow(n))\n}\n```\n\n```python\ndef delay(n: int) -> float:\n    # seconds\n    return 0.2 * 2 ** n\n```\n\n```json\n{ \"retries\": 5, \"backoff\": \"exponential\", \"jitter\": true }\n```";
+        let msgs = vec![
+            ev("code", "message.start", json!({ "turn_id": "c1" })),
+            ev(
+                "code",
+                "message.delta",
+                json!({ "text": text, "turn_id": "c1", "segment": 0, "offset": 0 }),
+            ),
+            ev(
+                "code",
+                "message.interim",
+                json!({ "text": text, "already_streamed": true, "turn_id": "c1", "segment": 0 }),
+            ),
+        ];
+        for m in msgs {
+            send(Box::new(move |s| {
+                let _ = s.apply(m);
+            }));
+        }
+        send(Box::new(|s| {
+            s.select("code");
+            let v = s.session_mut("code");
+            v.title = Some("Retry examples".into());
+            v.model = Some("claude-sonnet-5-5".into());
+        }));
+        return;
+    }
     send(Box::new(|s| {
         s.select("ask");
         let v = s.session_mut("ask");
