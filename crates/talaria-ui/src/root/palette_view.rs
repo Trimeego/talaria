@@ -22,6 +22,12 @@ enum Entry {
     NewInFolder,
     Find,
     Export(&'static str),
+    /// Switch the sidebar's focus block.
+    Focus(talaria_core::projects::Focus),
+    /// Open a project in the sidebar.
+    Project(String),
+    ToggleSidebar,
+    SwapSidebar,
 }
 
 #[derive(Debug, Clone)]
@@ -96,6 +102,21 @@ impl Root {
         if m.state.manage.panel.is_some() {
             out.push(cmd("Back to conversation", Entry::Panel(None)));
         }
+        {
+            use talaria_core::projects::Focus as F;
+            out.push(cmd("Show recent sessions", Entry::Focus(F::Recent)));
+            out.push(cmd("Show projects", Entry::Focus(F::Projects)));
+            out.push(cmd("Show archived sessions", Entry::Focus(F::Archived)));
+        }
+        out.push(cmd("Toggle sidebar", Entry::ToggleSidebar));
+        out.push(cmd("Move sidebar to the other side", Entry::SwapSidebar));
+        for p in m.state.projects.iter().flatten() {
+            out.push(Item {
+                label: p.name.clone(),
+                detail: "Project".to_owned(),
+                entry: Entry::Project(p.id.clone()),
+            });
+        }
         out.extend(profile_items);
         for r in m.state.sessions.iter() {
             let title = if r.title.is_empty() {
@@ -155,6 +176,20 @@ impl Root {
             Entry::NewInFolder => self.new_in_folder(cx),
             Entry::Find => self.focus_next = Some(Focus::Search),
             Entry::Export(fmt) => self.export(fmt, cx),
+            Entry::Focus(f) => model.update(cx, |m, cx| m.set_view(cx, |v| v.focus = f)),
+            Entry::Project(id) => model.update(cx, |m, cx| {
+                m.set_view(cx, |v| {
+                    v.focus = talaria_core::projects::Focus::Projects;
+                    if v.sidebar == talaria_core::projects::SidebarPlace::Hidden {
+                        v.toggle_sidebar();
+                    }
+                });
+                m.dispatch(Action::EnterProject(Some(id)));
+            }),
+            Entry::ToggleSidebar => {
+                model.update(cx, |m, cx| m.set_view(cx, |v| v.toggle_sidebar()))
+            }
+            Entry::SwapSidebar => model.update(cx, |m, cx| m.set_view(cx, |v| v.swap_side())),
         }
     }
 
