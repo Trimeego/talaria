@@ -1479,13 +1479,28 @@ impl Root {
                             .text_color(THEME.accent)
                             .child(title),
                     )
+                    // A command reads as code; a question as prose. Both wrap.
                     .when_some(body, |d, b| {
-                        d.child(div().font_family(MONO).text_sm().child(b))
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .when(p.kind == PromptKind::Approval, |d| {
+                                    d.font_family(MONO).text_sm()
+                                })
+                                .child(b),
+                        )
                     })
                     .child(
+                        // A question's choices are a list, one per line (they can be long); an
+                        // approval's few short ones sit in a row, wrapping when narrow.
                         div()
                             .flex()
                             .gap_2()
+                            .map(|d| match p.kind {
+                                PromptKind::Clarify => d.flex_col(),
+                                PromptKind::Approval => d.flex_wrap(),
+                            })
                             .children(p.choices.iter().enumerate().map(|(i, choice)| {
                                 let (model, prompt, choice) =
                                     (model.clone(), p.prompt.clone(), choice.clone());
@@ -1506,11 +1521,20 @@ impl Root {
                                     .child(
                                         div()
                                             .flex()
-                                            .gap_2()
-                                            .child(choice.clone())
+                                            .items_start()
+                                            .gap_3()
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .child(choice.clone()),
+                                            )
                                             // The shortcut that picks this choice.
                                             .child(
                                                 div()
+                                                    .flex_none()
                                                     .text_color(THEME.muted)
                                                     .child(format!("⌘{}", i + 1)),
                                             ),

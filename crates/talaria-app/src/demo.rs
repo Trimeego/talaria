@@ -377,6 +377,22 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             json!({ "prompt_id": "p1", "command": "cargo test -p uploader -- --nocapture", "choices": ["Allow once", "Always for this session", "Deny"] }),
         ),
     ];
+    // `TALARIA_DEMO=clarify`: a question with long choices, in place of the approval.
+    let mut msgs = msgs;
+    if std::env::var("TALARIA_DEMO").as_deref() == Ok("clarify") {
+        msgs.pop();
+        msgs.push(ev(
+            "ask",
+            "clarify.request",
+            json!({ "prompt_id": "q1", "kind": "clarify", "multi_select": false,
+                    "question": "Retry design doc, scope: which options should it compare?",
+                    "choices": [
+                        "Three: fixed delay, exponential backoff, and exponential backoff with jitter plus a retry budget per client (Recommended)",
+                        "Only the two in the action item: fixed delay and exponential backoff",
+                        "All of the above, plus circuit breaking at the load balancer"
+                    ] }),
+        ));
+    }
     for m in msgs {
         send(Box::new(move |s| {
             let _ = s.apply(m);
