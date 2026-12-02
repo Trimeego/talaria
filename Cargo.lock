@@ -1014,6 +1014,14 @@ dependencies = [
 [[package]]
 name = "talaria-core"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "talaria-gateway",
+ "talaria-protocol",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "talaria-gateway"

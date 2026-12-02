@@ -1,0 +1,265 @@
+//! Whole-app state: connection, session list and the open sessions. The UI reads it and dispatches
+//! gateway messages and user actions into it; nothing here touches the network.
+
+use std::collections::HashMap;
+
+use talaria_gateway::supervisor::{ConnState, Msg};
+use talaria_protocol::types::CanonicalSessionListRow;
+
+use crate::session::SessionView;
+
+/// One row of the sidebar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionRow {
+    /// Durable id: what resume, mutate and delete address.
+    pub session_id: String,
+    pub title: String,
+    pub preview: Option<String>,
+    pub model: Option<String>,
+    pub cwd: Option<String>,
+    pub running: bool,
+    pub pinned: bool,
+    pub last_active_at: Option<f64>,
+    pub message_count: i64,
+}
+
+impl From<&CanonicalSessionListRow> for SessionRow {
+    fn from(r: &CanonicalSessionListRow) -> Self {
+        Self {
+            session_id: r.session_id.clone(),
+            title: r.title.clone(),
+            preview: r.preview.clone(),
+            model: r.model.clone(),
+            cwd: r.cwd.clone(),
+            running: r.running,
+            pinned: r.pinned.unwrap_or(false),
+            last_active_at: r.last_active_at,
+            message_count: r.message_count,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct AppState {
+    pub conn: Option<ConnState>,
+    /// Sidebar order: pinned first, then most recently active.
+    pub sessions: Vec<SessionRow>,
+    pub open: HashMap<String, SessionView>,
+    pub selected: Option<String>,
+    list_generation: u64,
+}
+
+impl AppState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Starts a list refresh and returns its generation. Only the newest refresh's result is applied.
+    pub fn begin_list_refresh(&mut self) -> u64 {
+        self.list_generation += 1;
+        self.list_generation
+    }
+
+    /// Merges a list response. A response from an older refresh is dropped. Local running/title state
+    /// of an open session wins over a list row that may be older than the events already applied.
+    pub fn apply_list(&mut self, generation: u64, rows: &[CanonicalSessionListRow]) -> bool {
+        if generation != self.list_generation {
+            return false;
+        }
+        let mut next: Vec<SessionRow> = rows.iter().map(SessionRow::from).collect();
+        for r in &mut next {
+            if let Some(v) = self.open.get(&r.session_id) {
+                r.running = v.running;
+                if let Some(t) = &v.title {
+                    r.title = t.clone();
+                }
+            }
+        }
+        // Keep an open session the list did not return (limit, filter) rather than losing it.
+        for (id, v) in &self.open {
+            if !next.iter().any(|r| &r.session_id == id) {
+                if let Some(old) = self.sessions.iter().find(|r| &r.session_id == id) {
+                    next.push(old.clone());
+                } else {
+                    next.push(SessionRow {
+                        session_id: id.clone(),
+                        title: v.title.clone().unwrap_or_default(),
+                        preview: None,
+                        model: v.model.clone(),
+                        cwd: None,
+                        running: v.running,
+                        pinned: false,
+                        last_active_at: None,
+                        message_count: 0,
+                    });
+                }
+            }
+        }
+        next.sort_by(|a, b| {
+            b.pinned.cmp(&a.pinned).then(
+                b.last_active_at
+                    .partial_cmp(&a.last_active_at)
+                    .unwrap_or(std::cmp::Ordering::Equal),
+            )
+        });
+        self.sessions = next;
+        true
+    }
+
+    pub fn session_mut(&mut self, session_id: &str) -> &mut SessionView {
+        self.open
+            .entry(session_id.to_owned())
+            .or_insert_with(|| SessionView::new(session_id))
+    }
+
+    pub fn select(&mut self, session_id: &str) {
+        self.session_mut(session_id);
+        self.selected = Some(session_id.to_owned());
+    }
+
+    pub fn selected_view(&self) -> Option<&SessionView> {
+        self.selected.as_ref().and_then(|id| self.open.get(id))
+    }
+
+    /// Applies one supervisor message. A server request is not handled here: it carries a one-shot
+    /// responder that the gateway layer must answer.
+    pub fn apply(&mut self, msg: Msg) -> Option<talaria_gateway::rpc::ServerRequest> {
+        match msg {
+            Msg::State(s) => self.conn = Some(s),
+            Msg::Event { frame, .. } => {
+                if let Some(id) = frame.session_id.clone() {
+                    let v = self.session_mut(&id);
+                    v.apply_event(&frame);
+                    let running = v.running;
+                    let title = v.title.clone();
+                    if let Some(row) = self.sessions.iter_mut().find(|r| r.session_id == id) {
+                        row.running = running;
+                        if let Some(t) = title {
+                            row.title = t;
+                        }
+                    }
+                }
+            }
+            Msg::Snapshot {
+                session_id,
+                snapshot,
+                reason,
+            } => {
+                self.session_mut(&session_id)
+                    .apply_snapshot(&snapshot, Some(reason));
+            }
+            Msg::SessionGone { session_id } => {
+                self.open.remove(&session_id);
+                self.sessions.retain(|r| r.session_id != session_id);
+                if self.selected.as_deref() == Some(session_id.as_str()) {
+                    self.selected = None;
+                }
+            }
+            Msg::ServerRequest(r) => return Some(r),
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn row(id: &str, title: &str, active: f64, pinned: bool) -> CanonicalSessionListRow {
+        serde_json::from_value(json!({
+            "session_id": id, "id": id, "title": title, "source": "tui", "started_at": 1.0,
+            "message_count": 2, "running": false, "last_active_at": active, "pinned": pinned
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn the_list_sorts_pinned_first_then_most_recent() {
+        let mut a = AppState::new();
+        let g = a.begin_list_refresh();
+        a.apply_list(
+            g,
+            &[
+                row("a", "A", 1.0, false),
+                row("b", "B", 9.0, false),
+                row("c", "C", 0.5, true),
+            ],
+        );
+        let ids: Vec<&str> = a.sessions.iter().map(|r| r.session_id.as_str()).collect();
+        assert_eq!(ids, ["c", "b", "a"]);
+    }
+
+    #[test]
+    fn an_out_of_order_list_response_is_dropped() {
+        let mut a = AppState::new();
+        let old = a.begin_list_refresh();
+        let new = a.begin_list_refresh();
+        assert!(a.apply_list(new, &[row("n", "New", 2.0, false)]));
+        assert!(!a.apply_list(old, &[row("o", "Old", 1.0, false)]));
+        assert_eq!(a.sessions.len(), 1);
+        assert_eq!(a.sessions[0].session_id, "n");
+    }
+
+    #[test]
+    fn a_refresh_keeps_live_title_and_running_of_an_open_session() {
+        let mut a = AppState::new();
+        a.select("a");
+        {
+            let v = a.session_mut("a");
+            v.title = Some("Live title".into());
+            v.running = true;
+        }
+        let g = a.begin_list_refresh();
+        a.apply_list(g, &[row("a", "Stale title", 1.0, false)]);
+        assert_eq!(a.sessions[0].title, "Live title");
+        assert!(a.sessions[0].running);
+    }
+
+    #[test]
+    fn an_open_session_missing_from_the_list_is_kept() {
+        let mut a = AppState::new();
+        a.select("hidden");
+        let g = a.begin_list_refresh();
+        a.apply_list(g, &[row("a", "A", 1.0, false)]);
+        assert!(a.sessions.iter().any(|r| r.session_id == "hidden"));
+    }
+
+    #[test]
+    fn a_gone_session_leaves_the_list_and_deselects() {
+        let mut a = AppState::new();
+        a.select("a");
+        let g = a.begin_list_refresh();
+        a.apply_list(g, &[row("a", "A", 1.0, false)]);
+        assert!(a
+            .apply(Msg::SessionGone {
+                session_id: "a".into()
+            })
+            .is_none());
+        assert!(a.sessions.is_empty() && a.selected.is_none() && a.open.is_empty());
+    }
+
+    #[test]
+    fn events_route_to_their_session_and_update_the_sidebar_row() {
+        let mut a = AppState::new();
+        let g = a.begin_list_refresh();
+        a.apply_list(g, &[row("a", "A", 1.0, false)]);
+        let frame = talaria_gateway::rpc::EventFrame {
+            kind: "message.start".into(),
+            payload: json!({ "turn_id": "t" }),
+            session_id: Some("a".into()),
+            seq: None,
+            replay_epoch: None,
+            authority_epoch: None,
+            execution_generation: None,
+            admission_id: None,
+        };
+        a.apply(Msg::Event {
+            frame,
+            replayed: false,
+        });
+        assert!(a.sessions[0].running);
+        assert!(a.open["a"].running);
+    }
+}

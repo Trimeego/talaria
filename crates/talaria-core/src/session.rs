@@ -1,0 +1,807 @@
+//! One open session: its transcript, pending prompts, in-flight inputs and live status.
+
+use serde_json::Value;
+use talaria_gateway::{
+    prompt::{PendingPrompt, PromptIntent},
+    rpc::EventFrame,
+    supervisor::SnapshotReason,
+};
+use talaria_protocol::types::CanonicalSnapshot;
+
+use crate::transcript::{str_field, Delivery, Row, Transcript, TurnEnd};
+
+/// What an input is waiting on. Only these need tracking: an input the gateway has started is done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InputStatus {
+    Sending,
+    /// The connection dropped while sending; retried with the same `input_id`.
+    Retrying,
+    /// Admitted behind a running turn.
+    Queued {
+        admission_id: String,
+    },
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingInput {
+    pub input_id: String,
+    pub text: String,
+    pub queued: bool,
+    pub status: InputStatus,
+}
+
+/// How a submit attempt ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Settled {
+    Admitted {
+        admission_id: String,
+        status: String,
+    },
+    VoiceStopped,
+    Refused(String),
+    Uncertain,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Activity {
+    Idle,
+    Working,
+    NeedsInput,
+    Error,
+}
+
+#[derive(Debug, Clone)]
+pub struct SessionView {
+    pub session_id: String,
+    pub title: Option<String>,
+    pub model: Option<String>,
+    pub status_text: Option<String>,
+    pub running: bool,
+    pub revision: i64,
+    pub execution_generation: i64,
+    pub transcript: Transcript,
+    pub prompts: Vec<PendingPrompt>,
+    pub inputs: Vec<PendingInput>,
+    /// Prompts with an answer in flight; a second click on the same card does nothing.
+    pub answering: Vec<String>,
+    pub last_error: Option<String>,
+}
+
+fn s(v: &Value, k: &str) -> Option<String> {
+    str_field(v, k).map(str::to_owned)
+}
+
+impl SessionView {
+    pub fn new(session_id: &str) -> Self {
+        Self {
+            session_id: session_id.to_owned(),
+            title: None,
+            model: None,
+            status_text: None,
+            running: false,
+            revision: 0,
+            execution_generation: 0,
+            transcript: Transcript::new(),
+            prompts: Vec::new(),
+            inputs: Vec::new(),
+            answering: Vec::new(),
+            last_error: None,
+        }
+    }
+
+    pub fn activity(&self) -> Activity {
+        if !self.prompts.is_empty() {
+            Activity::NeedsInput
+        } else if self.running {
+            Activity::Working
+        } else if self.transcript.last_end == Some(TurnEnd::Failed) {
+            Activity::Error
+        } else {
+            Activity::Idle
+        }
+    }
+
+    // ----- user input -------------------------------------------------------------------------------
+
+    /// Records a message the user is sending and returns the intent to submit. The intent keeps its
+    /// `input_id` through every retry.
+    pub fn submit(&mut self, text: &str, queued: bool) -> PromptIntent {
+        let mut intent = PromptIntent::new(&self.session_id, text);
+        intent.queued = queued;
+        self.adopt_intent(&intent, InputStatus::Sending, Delivery::Sending);
+        intent
+    }
+
+    /// Adopts an intent restored after a restart. It is retried, not re-created.
+    pub fn restore_intent(&mut self, intent: &PromptIntent) {
+        if !self.inputs.iter().any(|i| i.input_id == intent.input_id) {
+            self.adopt_intent(intent, InputStatus::Retrying, Delivery::Retrying);
+        }
+    }
+
+    fn adopt_intent(&mut self, intent: &PromptIntent, status: InputStatus, delivery: Delivery) {
+        self.transcript
+            .push_user(&intent.text, delivery, Some(intent.input_id.clone()));
+        self.inputs.push(PendingInput {
+            input_id: intent.input_id.clone(),
+            text: intent.text.clone(),
+            queued: intent.queued,
+            status,
+        });
+    }
+
+    pub fn intent_for(&self, input_id: &str) -> Option<PromptIntent> {
+        self.inputs
+            .iter()
+            .find(|i| i.input_id == input_id)
+            .map(|i| PromptIntent {
+                session_id: self.session_id.clone(),
+                input_id: i.input_id.clone(),
+                text: i.text.clone(),
+                queued: i.queued,
+            })
+    }
+
+    pub fn input_settled(&mut self, input_id: &str, settled: Settled) {
+        let Some(pos) = self.inputs.iter().position(|i| i.input_id == input_id) else {
+            return;
+        };
+        match settled {
+            Settled::Admitted {
+                admission_id,
+                status,
+            } => match status.as_str() {
+                "queued" => {
+                    self.inputs[pos].status = InputStatus::Queued { admission_id };
+                    self.transcript.set_delivery(input_id, Delivery::Queued);
+                }
+                // The user row is durable once a turn starts, so there is nothing left to track.
+                "started" | "terminal" => {
+                    self.inputs.remove(pos);
+                    self.transcript.set_delivery(input_id, Delivery::Persisted);
+                }
+                // The gateway cannot say yet: keep the intent so it is asked again.
+                _ => {
+                    self.inputs[pos].status = InputStatus::Retrying;
+                    self.transcript.set_delivery(input_id, Delivery::Retrying);
+                }
+            },
+            Settled::VoiceStopped => {
+                self.inputs.remove(pos);
+                self.transcript.remove_user(input_id);
+            }
+            Settled::Refused(message) => {
+                self.inputs[pos].status = InputStatus::Failed(message.clone());
+                self.transcript
+                    .set_delivery(input_id, Delivery::Failed(message));
+            }
+            Settled::Uncertain => {
+                self.inputs[pos].status = InputStatus::Retrying;
+                self.transcript.set_delivery(input_id, Delivery::Retrying);
+            }
+        }
+    }
+
+    /// Drops a failed or abandoned input and its row.
+    pub fn discard_input(&mut self, input_id: &str) {
+        self.inputs.retain(|i| i.input_id != input_id);
+        self.transcript.remove_user(input_id);
+    }
+
+    /// Failed inputs go back to sending; the same `input_id` is reused.
+    pub fn retry_failed(&mut self, input_id: &str) -> Option<PromptIntent> {
+        let i = self.inputs.iter_mut().find(|i| i.input_id == input_id)?;
+        if !matches!(i.status, InputStatus::Failed(_)) {
+            return None;
+        }
+        i.status = InputStatus::Sending;
+        self.transcript.set_delivery(input_id, Delivery::Sending);
+        self.intent_for(input_id)
+    }
+
+    /// Intents still to be (re)sent: sending, retrying. Persisted so a force-quit cannot lose or duplicate one.
+    pub fn unsettled_intents(&self) -> Vec<PromptIntent> {
+        self.inputs
+            .iter()
+            .filter(|i| matches!(i.status, InputStatus::Sending | InputStatus::Retrying))
+            .filter_map(|i| self.intent_for(&i.input_id))
+            .collect()
+    }
+
+    // ----- prompts ----------------------------------------------------------------------------------
+
+    pub fn prompt_answered(&mut self, prompt_id: &str) {
+        self.prompts.retain(|p| p.prompt.prompt_id != prompt_id);
+        self.answering.retain(|id| id != prompt_id);
+    }
+
+    /// Marks an answer in flight. False when the prompt is gone, was already being answered, or the
+    /// caller's generation is not the one the prompt carries (a stale card).
+    pub fn begin_answer(&mut self, prompt: &talaria_gateway::prompt::PromptRef) -> bool {
+        let live = self.prompts.iter().any(|p| &p.prompt == prompt);
+        if !live || self.answering.contains(&prompt.prompt_id) {
+            return false;
+        }
+        self.answering.push(prompt.prompt_id.clone());
+        true
+    }
+
+    /// The answer failed to reach the gateway: the card is answerable again.
+    pub fn answer_failed(&mut self, prompt_id: &str) {
+        self.answering.retain(|id| id != prompt_id);
+    }
+
+    // ----- snapshots --------------------------------------------------------------------------------
+
+    pub fn apply_snapshot(&mut self, snap: &CanonicalSnapshot, reason: Option<SnapshotReason>) {
+        self.revision = snap.revision;
+        self.execution_generation = snap.execution_generation;
+        self.running = snap.running;
+        self.prompts = snap
+            .prompts
+            .iter()
+            .map(|p| PendingPrompt::from_snapshot(&self.session_id, p))
+            .collect();
+        if let Ok(info) = serde_json::to_value(&snap.info) {
+            self.title = s(&info, "title").or_else(|| self.title.take());
+            self.model = s(&info, "model").or_else(|| self.model.take());
+        }
+
+        let queued_ids: Vec<&str> = snap.pending.iter().map(|p| p.input_id.as_str()).collect();
+        let with_messages =
+            snap.messages_omitted != Some(true) && reason != Some(SnapshotReason::Reattached);
+        // Queued inputs the gateway no longer lists have started (or were cancelled).
+        let before = self.inputs.len();
+        self.inputs.retain(|i| {
+            !matches!(i.status, InputStatus::Queued { .. })
+                || queued_ids.contains(&i.input_id.as_str())
+        });
+        let dropped_queued = self.inputs.len() != before;
+
+        if with_messages {
+            self.transcript = Transcript::from_messages(&snap.messages);
+            for i in &self.inputs {
+                let delivery = match &i.status {
+                    InputStatus::Sending => Delivery::Sending,
+                    InputStatus::Retrying => Delivery::Retrying,
+                    InputStatus::Queued { .. } => Delivery::Queued,
+                    InputStatus::Failed(m) => Delivery::Failed(m.clone()),
+                };
+                self.transcript
+                    .push_user(&i.text, delivery, Some(i.input_id.clone()));
+            }
+            // Queued inputs from other clients appear too.
+            for p in &snap.pending {
+                if !self.inputs.iter().any(|i| i.input_id == p.input_id) {
+                    self.transcript
+                        .push_user(&p.text, Delivery::Queued, Some(p.input_id.clone()));
+                    self.inputs.push(PendingInput {
+                        input_id: p.input_id.clone(),
+                        text: p.text.clone(),
+                        queued: true,
+                        status: InputStatus::Queued {
+                            admission_id: p.admission_id.clone(),
+                        },
+                    });
+                }
+            }
+        } else if dropped_queued {
+            // Their rows keep their text; they are no longer queued.
+            let live: Vec<&str> = self.inputs.iter().map(|i| i.input_id.as_str()).collect();
+            for r in &mut self.transcript.rows {
+                if let Row::User {
+                    delivery: d @ Delivery::Queued,
+                    input_id: Some(id),
+                    ..
+                } = r
+                {
+                    if !live.contains(&id.as_str()) {
+                        *d = Delivery::Persisted;
+                    }
+                }
+            }
+        }
+    }
+
+    // ----- events -----------------------------------------------------------------------------------
+
+    pub fn apply_event(&mut self, e: &EventFrame) {
+        if let Some(g) = e.execution_generation {
+            // The owner stamps every event; interrupt must name the generation that is running now.
+            self.execution_generation = self.execution_generation.max(g);
+        }
+        let p = &e.payload;
+        match e.kind.as_str() {
+            "message.start" => {
+                self.running = true;
+                self.status_text = None;
+                self.last_error = None;
+                self.transcript.message_start(str_field(p, "turn_id"));
+            }
+            "message.delta" => {
+                if let Some(text) = str_field(p, "text") {
+                    let stamp = match (
+                        str_field(p, "turn_id"),
+                        p.get("segment").and_then(Value::as_i64),
+                    ) {
+                        (Some(t), Some(seg)) => {
+                            Some((t, seg, p.get("offset").and_then(Value::as_i64)))
+                        }
+                        _ => None,
+                    };
+                    self.transcript.message_delta(text, stamp);
+                }
+            }
+            "message.interim" => {
+                let stamp = match (
+                    str_field(p, "turn_id"),
+                    p.get("segment").and_then(Value::as_i64),
+                ) {
+                    (Some(t), Some(seg)) => Some((t, seg)),
+                    _ => None,
+                };
+                let streamed = p
+                    .get("already_streamed")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                self.transcript.message_interim(
+                    str_field(p, "text").unwrap_or(""),
+                    streamed,
+                    stamp,
+                );
+            }
+            "reasoning.delta" | "thinking.delta" => {
+                self.transcript
+                    .reasoning_delta(str_field(p, "text").unwrap_or(""));
+            }
+            "reasoning.available" => self
+                .transcript
+                .reasoning_available(str_field(p, "text").unwrap_or("")),
+            "tool.start" => {
+                if let Some(id) = str_field(p, "tool_id") {
+                    self.transcript.tool_start(
+                        id,
+                        str_field(p, "name").unwrap_or("tool"),
+                        str_field(p, "context"),
+                    );
+                }
+            }
+            "tool.progress" => {
+                if let Some(id) = str_field(p, "tool_id") {
+                    self.transcript
+                        .tool_progress(id, p.get("percent").and_then(Value::as_i64));
+                }
+            }
+            "tool.generating" => {
+                self.status_text = Some(format!(
+                    "Preparing {}",
+                    str_field(p, "name").unwrap_or("a tool")
+                ));
+            }
+            "tool.complete" => {
+                if let Some(id) = str_field(p, "tool_id") {
+                    let summary = str_field(p, "summary").or_else(|| str_field(p, "result_text"));
+                    self.transcript.tool_complete(
+                        id,
+                        str_field(p, "name").unwrap_or("tool"),
+                        summary,
+                        str_field(p, "inline_diff"),
+                    );
+                }
+            }
+            "status.update" => self.status_text = s(p, "text"),
+            "session.info" => {
+                if let Some(t) = s(p, "title") {
+                    self.title = Some(t);
+                }
+                if let Some(m) = s(p, "model") {
+                    self.model = Some(m);
+                }
+                if let Some(r) = p.get("running").and_then(Value::as_bool) {
+                    self.running = r;
+                }
+            }
+            "session.title" => {
+                if let Some(t) = s(p, "title") {
+                    self.title = Some(t);
+                }
+            }
+            "message.complete" => self.message_complete(p),
+            "approval.request" | "clarify.request" => {
+                if let Some(prompt) = PendingPrompt::from_event(e) {
+                    if !self
+                        .prompts
+                        .iter()
+                        .any(|x| x.prompt.prompt_id == prompt.prompt.prompt_id)
+                    {
+                        self.prompts.push(prompt);
+                    }
+                }
+            }
+            "approval.settled" | "clarify.settled" => {
+                if let Some(id) = talaria_gateway::prompt::settled_prompt_id(e) {
+                    self.prompt_answered(id);
+                }
+            }
+            "error" => {
+                let m = str_field(p, "message").unwrap_or("The gateway reported an error");
+                self.last_error = Some(m.to_owned());
+                self.transcript.error(m);
+            }
+            _ => {}
+        }
+    }
+
+    fn message_complete(&mut self, p: &Value) {
+        let end = match str_field(p, "status") {
+            Some("error") => TurnEnd::Failed,
+            Some("interrupted") => TurnEnd::Interrupted,
+            _ => TurnEnd::Complete,
+        };
+        self.running = false;
+        self.status_text = None;
+        self.transcript
+            .message_complete(str_field(p, "text"), end, str_field(p, "reasoning"));
+        if end == TurnEnd::Failed {
+            let m = str_field(p, "error")
+                .or_else(|| str_field(p, "failure_reason"))
+                .unwrap_or("The turn failed");
+            self.last_error = Some(m.to_owned());
+            self.transcript.error(m);
+        }
+        // The turn that just finished names the input it answered.
+        if let Some(sub) = p
+            .get("persisted_turn")
+            .and_then(|t| t.get("submission_id"))
+            .and_then(Value::as_str)
+        {
+            if self.inputs.iter().any(|i| i.input_id == sub) {
+                self.inputs.retain(|i| i.input_id != sub);
+                self.transcript.set_delivery(sub, Delivery::Persisted);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+    use talaria_gateway::testing::snapshot as snapshot_json;
+
+    use super::*;
+    use crate::transcript::ToolState;
+
+    fn ev(kind: &str, payload: Value) -> EventFrame {
+        EventFrame {
+            kind: kind.into(),
+            payload,
+            session_id: Some("s1".into()),
+            seq: None,
+            replay_epoch: None,
+            authority_epoch: None,
+            execution_generation: Some(1),
+            admission_id: None,
+        }
+    }
+
+    fn snap(with_messages: bool) -> CanonicalSnapshot {
+        serde_json::from_value(snapshot_json("s1", 10, "e1", with_messages)).unwrap()
+    }
+
+    fn snap_with(patch: impl FnOnce(&mut Value)) -> CanonicalSnapshot {
+        let mut v = snapshot_json("s1", 10, "e1", true);
+        patch(&mut v);
+        serde_json::from_value(v).unwrap()
+    }
+
+    fn delivery_of(v: &SessionView, input_id: &str) -> Option<Delivery> {
+        v.transcript.rows.iter().find_map(|r| match r {
+            Row::User {
+                input_id: Some(id),
+                delivery,
+                ..
+            } if id == input_id => Some(delivery.clone()),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_started_submit_is_durable_and_leaves_nothing_to_track() {
+        let mut v = SessionView::new("s1");
+        let intent = v.submit("hello", false);
+        assert_eq!(delivery_of(&v, &intent.input_id), Some(Delivery::Sending));
+        assert_eq!(v.unsettled_intents(), std::slice::from_ref(&intent));
+        v.input_settled(
+            &intent.input_id,
+            Settled::Admitted {
+                admission_id: "a1".into(),
+                status: "started".into(),
+            },
+        );
+        assert_eq!(delivery_of(&v, &intent.input_id), Some(Delivery::Persisted));
+        assert!(v.inputs.is_empty() && v.unsettled_intents().is_empty());
+    }
+
+    #[test]
+    fn a_queued_submit_waits_then_becomes_persisted_when_the_gateway_stops_listing_it() {
+        let mut v = SessionView::new("s1");
+        let intent = v.submit("later", true);
+        v.input_settled(
+            &intent.input_id,
+            Settled::Admitted {
+                admission_id: "a2".into(),
+                status: "queued".into(),
+            },
+        );
+        assert_eq!(delivery_of(&v, &intent.input_id), Some(Delivery::Queued));
+        // After a reconnect the gateway no longer lists it: it started.
+        v.apply_snapshot(&snap(false), Some(SnapshotReason::Reattached));
+        assert_eq!(delivery_of(&v, &intent.input_id), Some(Delivery::Persisted));
+        assert!(v.inputs.is_empty());
+    }
+
+    #[test]
+    fn a_refusal_marks_the_row_failed_and_a_retry_reuses_the_input_id() {
+        let mut v = SessionView::new("s1");
+        let intent = v.submit("x", false);
+        v.input_settled(&intent.input_id, Settled::Refused("session busy".into()));
+        assert_eq!(
+            delivery_of(&v, &intent.input_id),
+            Some(Delivery::Failed("session busy".into()))
+        );
+        assert!(
+            v.unsettled_intents().is_empty(),
+            "a failed input is not retried on its own"
+        );
+        let again = v.retry_failed(&intent.input_id).unwrap();
+        assert_eq!(again.input_id, intent.input_id);
+        assert_eq!(delivery_of(&v, &intent.input_id), Some(Delivery::Sending));
+    }
+
+    #[test]
+    fn an_uncertain_submit_is_retried_and_a_restored_intent_is_not_duplicated() {
+        let mut v = SessionView::new("s1");
+        let intent = v.submit("x", false);
+        v.input_settled(&intent.input_id, Settled::Uncertain);
+        assert_eq!(delivery_of(&v, &intent.input_id), Some(Delivery::Retrying));
+        assert_eq!(v.unsettled_intents().len(), 1);
+        // The same intent restored again (restart bookkeeping) adds no second row.
+        v.restore_intent(&intent);
+        assert_eq!(v.inputs.len(), 1);
+        assert_eq!(v.transcript.rows.len(), 1);
+
+        let mut fresh = SessionView::new("s1");
+        fresh.restore_intent(&intent);
+        assert_eq!(fresh.unsettled_intents(), [intent]);
+    }
+
+    #[test]
+    fn a_voice_stop_removes_the_row() {
+        let mut v = SessionView::new("s1");
+        let intent = v.submit("stop", false);
+        v.input_settled(&intent.input_id, Settled::VoiceStopped);
+        assert!(v.transcript.rows.is_empty() && v.inputs.is_empty());
+    }
+
+    #[test]
+    fn a_full_snapshot_replaces_history_but_keeps_unsent_messages() {
+        let mut v = SessionView::new("s1");
+        v.transcript
+            .push_user("old local junk", Delivery::Persisted, None);
+        let unsent = v.submit("not yet sent", false);
+        v.apply_snapshot(&snap(true), Some(SnapshotReason::Gap));
+        let texts: Vec<String> = v
+            .transcript
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::User { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            ["hello", "not yet sent"],
+            "history replaced; the unsent message survives"
+        );
+        assert_eq!(delivery_of(&v, &unsent.input_id), Some(Delivery::Sending));
+        assert_eq!((v.revision, v.execution_generation), (1, 1));
+    }
+
+    #[test]
+    fn queued_inputs_from_other_clients_appear_from_the_snapshot() {
+        let mut v = SessionView::new("s1");
+        let s = snap_with(|j| {
+            j["pending"] = json!([{
+                "admission_id": "a9", "ref": { "profile_id": "p", "session_id": "s1" }, "sequence": 3,
+                "status": "queued", "outcome": null, "authority_epoch": 1, "execution_generation": 1,
+                "input_id": "other-in", "text": "from my phone"
+            }]);
+        });
+        v.apply_snapshot(&s, Some(SnapshotReason::Gap));
+        assert_eq!(delivery_of(&v, "other-in"), Some(Delivery::Queued));
+    }
+
+    #[test]
+    fn prompts_come_from_events_snapshots_and_settle() {
+        let mut v = SessionView::new("s1");
+        let req = ev(
+            "approval.request",
+            json!({ "prompt_id": "p1", "command": "rm x", "choices": ["once", "deny"] }),
+        );
+        v.apply_event(&req);
+        v.apply_event(&req); // a replayed duplicate
+        assert_eq!(v.prompts.len(), 1);
+        assert_eq!(v.activity(), Activity::NeedsInput);
+        v.apply_event(&ev("approval.settled", json!({ "prompt_id": "p1" })));
+        assert!(v.prompts.is_empty());
+
+        // A snapshot is authoritative for what is still pending.
+        v.apply_event(&req);
+        v.apply_snapshot(&snap(false), Some(SnapshotReason::Reattached));
+        assert!(
+            v.prompts.is_empty(),
+            "the gateway lists none pending, so the card goes"
+        );
+        let s = snap_with(|j| {
+            j["prompts"] = json!([{ "kind": "clarify", "prompt_id": "c1", "execution_generation": 5,
+                "choices": [], "question": "which one?" }]);
+        });
+        v.apply_snapshot(&s, Some(SnapshotReason::Gap));
+        assert_eq!(v.prompts[0].prompt.execution_generation, 5);
+    }
+
+    #[test]
+    fn a_streamed_turn_builds_rows_and_drives_activity() {
+        let mut v = SessionView::new("s1");
+        let intent = v.submit("run the tests", false);
+        v.input_settled(
+            &intent.input_id,
+            Settled::Admitted {
+                admission_id: "a".into(),
+                status: "started".into(),
+            },
+        );
+        assert_eq!(v.activity(), Activity::Idle);
+
+        v.apply_event(&ev("message.start", json!({ "turn_id": "t1" })));
+        assert_eq!(v.activity(), Activity::Working);
+        v.apply_event(&ev("reasoning.delta", json!({ "text": "plan" })));
+        v.apply_event(&ev(
+            "message.delta",
+            json!({ "text": "Running", "turn_id": "t1", "segment": 0, "offset": 0 }),
+        ));
+        v.apply_event(&ev(
+            "message.interim",
+            json!({ "text": "Running", "already_streamed": true, "turn_id": "t1", "segment": 0 }),
+        ));
+        v.apply_event(&ev(
+            "tool.start",
+            json!({ "tool_id": "tc", "name": "shell", "context": "cargo test" }),
+        ));
+        v.apply_event(&ev(
+            "tool.progress",
+            json!({ "tool_id": "tc", "name": "shell", "progress": 0.5, "percent": 50 }),
+        ));
+        v.apply_event(&ev(
+            "tool.complete",
+            json!({ "tool_id": "tc", "name": "shell", "summary": "56 passed" }),
+        ));
+        v.apply_event(&ev(
+            "message.delta",
+            json!({ "text": "All green.", "turn_id": "t1", "segment": 1, "offset": 0 }),
+        ));
+        v.apply_event(&ev(
+            "message.complete",
+            json!({ "status": "complete", "text": "All green." }),
+        ));
+
+        assert_eq!(v.activity(), Activity::Idle);
+        let kinds: Vec<&str> = v
+            .transcript
+            .rows
+            .iter()
+            .map(|r| match r {
+                Row::User { .. } => "user",
+                Row::Reasoning { .. } => "reasoning",
+                Row::Assistant { .. } => "assistant",
+                Row::Tool { .. } => "tool",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            ["user", "reasoning", "assistant", "tool", "assistant"]
+        );
+        assert!(
+            matches!(&v.transcript.rows[3], Row::Tool { state: ToolState::Done, summary: Some(s), .. } if s == "56 passed")
+        );
+    }
+
+    #[test]
+    fn a_completed_turn_names_the_input_it_answered() {
+        let mut v = SessionView::new("s1");
+        let intent = v.submit("queued one", true);
+        v.input_settled(
+            &intent.input_id,
+            Settled::Admitted {
+                admission_id: "a".into(),
+                status: "queued".into(),
+            },
+        );
+        v.apply_event(&ev("message.start", json!({ "turn_id": "t2" })));
+        assert_eq!(
+            delivery_of(&v, &intent.input_id),
+            Some(Delivery::Queued),
+            "an unrelated start proves nothing"
+        );
+        v.apply_event(&ev(
+            "message.complete",
+            json!({ "status": "complete", "persisted_turn": { "submission_id": intent.input_id, "row_ids": [1], "complete": true } }),
+        ));
+        assert_eq!(delivery_of(&v, &intent.input_id), Some(Delivery::Persisted));
+        assert!(v.inputs.is_empty());
+    }
+
+    #[test]
+    fn failures_surface_as_error_activity_until_the_next_turn() {
+        let mut v = SessionView::new("s1");
+        v.apply_event(&ev("message.start", json!({ "turn_id": "t1" })));
+        v.apply_event(&ev(
+            "message.complete",
+            json!({ "status": "error", "error": "provider timeout" }),
+        ));
+        assert_eq!(v.activity(), Activity::Error);
+        assert_eq!(v.last_error.as_deref(), Some("provider timeout"));
+        v.apply_event(&ev("message.start", json!({ "turn_id": "t2" })));
+        assert_eq!(v.activity(), Activity::Working);
+        assert_eq!(v.last_error, None);
+    }
+
+    #[test]
+    fn a_prompt_can_only_be_answered_once_and_a_stale_card_is_refused() {
+        let mut v = SessionView::new("s1");
+        v.apply_event(&ev(
+            "approval.request",
+            json!({ "prompt_id": "p1", "command": "ls" }),
+        ));
+        let live = v.prompts[0].prompt.clone();
+        let mut stale = live.clone();
+        stale.execution_generation += 1;
+        assert!(
+            !v.begin_answer(&stale),
+            "a card for another generation is refused"
+        );
+        assert!(v.begin_answer(&live));
+        assert!(!v.begin_answer(&live), "a second click does nothing");
+        v.answer_failed("p1");
+        assert!(v.begin_answer(&live), "a failed answer can be retried");
+        v.apply_event(&ev("approval.settled", json!({ "prompt_id": "p1" })));
+        assert!(v.prompts.is_empty() && v.answering.is_empty());
+    }
+
+    #[test]
+    fn event_generations_only_move_forward() {
+        let mut v = SessionView::new("s1");
+        let mut e = ev("status.update", json!({ "kind": "x", "text": "a" }));
+        e.execution_generation = Some(4);
+        v.apply_event(&e);
+        e.execution_generation = Some(2);
+        v.apply_event(&e);
+        assert_eq!(v.execution_generation, 4);
+    }
+
+    #[test]
+    fn live_info_updates_title_model_and_running() {
+        let mut v = SessionView::new("s1");
+        v.apply_event(&ev(
+            "session.info",
+            json!({ "title": "Refactor", "model": "m1", "running": true }),
+        ));
+        assert_eq!(
+            (v.title.as_deref(), v.model.as_deref(), v.running),
+            (Some("Refactor"), Some("m1"), true)
+        );
+    }
+}

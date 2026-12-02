@@ -1,0 +1,741 @@
+//! A session transcript assembled from snapshots and streamed events.
+//!
+//! Streamed text is idempotent: a delta stamped with `turn_id`, `segment` and `offset` (UTF-16 code units of
+//! that segment already sent) is applied at most once, so a frame delivered twice, by a replay under new
+//! sequence numbers for instance, never paints beside itself.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use talaria_protocol::types::TranscriptMessage;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct RowKey(pub u64);
+
+/// Where a user's message stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Delivery {
+    /// Typed here, not yet acknowledged.
+    Sending,
+    /// The connection dropped mid-send; the same intent is being retried.
+    Retrying,
+    /// Admitted behind a running turn.
+    Queued,
+    /// Durable on the gateway.
+    Persisted,
+    Failed(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolState {
+    Running,
+    Done,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Row {
+    User {
+        key: RowKey,
+        text: String,
+        delivery: Delivery,
+        input_id: Option<String>,
+    },
+    /// Model reasoning; shown collapsed.
+    Reasoning {
+        key: RowKey,
+        text: String,
+        open: bool,
+    },
+    Assistant {
+        key: RowKey,
+        text: String,
+        open: bool,
+    },
+    Tool {
+        key: RowKey,
+        tool_id: String,
+        name: String,
+        context: Option<String>,
+        state: ToolState,
+        percent: Option<i64>,
+        summary: Option<String>,
+        diff: Option<String>,
+    },
+    Notice {
+        key: RowKey,
+        text: String,
+    },
+    Error {
+        key: RowKey,
+        message: String,
+    },
+}
+
+impl Row {
+    pub fn key(&self) -> RowKey {
+        match self {
+            Row::User { key, .. }
+            | Row::Reasoning { key, .. }
+            | Row::Assistant { key, .. }
+            | Row::Tool { key, .. }
+            | Row::Notice { key, .. }
+            | Row::Error { key, .. } => *key,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnEnd {
+    Complete,
+    Interrupted,
+    Failed,
+}
+
+/// How far a turn's reply has been applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SegmentCursor {
+    turn_id: String,
+    segment: i64,
+    /// UTF-16 code units of `segment` already applied.
+    end: usize,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Transcript {
+    pub rows: Vec<Row>,
+    next_key: u64,
+    cursor: Option<SegmentCursor>,
+    /// The `turn_id` of the newest `message.start`.
+    pub turn_id: Option<String>,
+    /// How the latest turn ended, until the next one starts.
+    pub last_end: Option<TurnEnd>,
+}
+
+fn utf16_len(s: &str) -> usize {
+    s.encode_utf16().count()
+}
+
+/// The part of `s` after its first `n` UTF-16 code units. A split inside a surrogate pair drops that character.
+fn after_utf16(s: &str, n: usize) -> &str {
+    let mut units = 0;
+    for (i, ch) in s.char_indices() {
+        if units >= n {
+            return &s[i..];
+        }
+        units += ch.len_utf16();
+    }
+    ""
+}
+
+impl Transcript {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn key(&mut self) -> RowKey {
+        self.next_key += 1;
+        RowKey(self.next_key)
+    }
+
+    /// Rebuilds from stored messages. Rows come back closed: a snapshot holds no half-streamed text.
+    pub fn from_messages(messages: &[TranscriptMessage]) -> Self {
+        let mut t = Transcript::new();
+        for m in messages {
+            let text = m
+                .text
+                .clone()
+                .or_else(|| m.content.as_str().map(str::to_owned))
+                .unwrap_or_default();
+            match m.role.as_str() {
+                "user" => {
+                    let key = t.key();
+                    t.rows.push(Row::User {
+                        key,
+                        text,
+                        delivery: Delivery::Persisted,
+                        input_id: None,
+                    });
+                }
+                "assistant" => {
+                    if let Some(r) = m.reasoning.as_ref().filter(|r| !r.is_empty()) {
+                        let key = t.key();
+                        t.rows.push(Row::Reasoning {
+                            key,
+                            text: r.clone(),
+                            open: false,
+                        });
+                    }
+                    if !text.is_empty() {
+                        let key = t.key();
+                        t.rows.push(Row::Assistant {
+                            key,
+                            text,
+                            open: false,
+                        });
+                    }
+                }
+                "tool" => {
+                    let key = t.key();
+                    t.rows.push(Row::Tool {
+                        key,
+                        tool_id: m.tool_call_id.clone().unwrap_or_default(),
+                        name: m.name.clone().unwrap_or_default(),
+                        context: m.context.clone(),
+                        state: ToolState::Done,
+                        percent: None,
+                        summary: (!text.is_empty()).then_some(text),
+                        diff: None,
+                    });
+                }
+                _ => {}
+            }
+        }
+        t
+    }
+
+    /// Appends a user message that exists only locally so far.
+    pub fn push_user(
+        &mut self,
+        text: &str,
+        delivery: Delivery,
+        input_id: Option<String>,
+    ) -> RowKey {
+        let key = self.key();
+        self.rows.push(Row::User {
+            key,
+            text: text.to_owned(),
+            delivery,
+            input_id,
+        });
+        key
+    }
+
+    pub fn set_delivery(&mut self, input_id: &str, delivery: Delivery) {
+        for r in &mut self.rows {
+            if let Row::User {
+                input_id: Some(id),
+                delivery: d,
+                ..
+            } = r
+            {
+                if id == input_id {
+                    *d = delivery;
+                    return;
+                }
+            }
+        }
+    }
+
+    pub fn remove_user(&mut self, input_id: &str) {
+        self.rows
+            .retain(|r| !matches!(r, Row::User { input_id: Some(id), .. } if id == input_id));
+    }
+
+    pub fn push_notice(&mut self, text: &str) {
+        let key = self.key();
+        self.rows.push(Row::Notice {
+            key,
+            text: text.to_owned(),
+        });
+    }
+
+    fn close_open(&mut self) {
+        for r in &mut self.rows {
+            match r {
+                Row::Assistant { open, .. } | Row::Reasoning { open, .. } => *open = false,
+                _ => {}
+            }
+        }
+    }
+
+    fn close_reasoning(&mut self) {
+        for r in &mut self.rows {
+            if let Row::Reasoning { open, .. } = r {
+                *open = false;
+            }
+        }
+    }
+
+    pub fn message_start(&mut self, turn_id: Option<&str>) {
+        self.close_open();
+        self.turn_id = turn_id.map(str::to_owned);
+        self.last_end = None;
+        self.cursor = turn_id.map(|t| SegmentCursor {
+            turn_id: t.to_owned(),
+            segment: 0,
+            end: 0,
+        });
+    }
+
+    /// Applies one streamed chunk. `stamp` is `(turn_id, segment, offset)` when the gateway stamped it.
+    pub fn message_delta(&mut self, text: &str, stamp: Option<(&str, i64, Option<i64>)>) {
+        let mut apply = text;
+        if let Some((turn_id, segment, offset)) = stamp {
+            let offset = offset.unwrap_or(0).max(0) as usize;
+            let end = offset + utf16_len(text);
+            match &mut self.cursor {
+                Some(c) if c.turn_id == turn_id && segment == c.segment => {
+                    if end <= c.end {
+                        return; // a re-send of what is already applied
+                    }
+                    // Overlap keeps only the unseen tail; a gap (lost frames) applies whole.
+                    apply = after_utf16(text, c.end.saturating_sub(offset));
+                    c.end = end;
+                }
+                Some(c) if c.turn_id == turn_id && segment < c.segment => return,
+                _ => {
+                    self.cursor = Some(SegmentCursor {
+                        turn_id: turn_id.to_owned(),
+                        segment,
+                        end,
+                    });
+                    // A later segment starts a fresh reply box.
+                    self.close_assistant();
+                }
+            }
+        }
+        if apply.is_empty() {
+            return;
+        }
+        self.close_reasoning();
+        if let Some(Row::Assistant {
+            text: t,
+            open: true,
+            ..
+        }) = self.rows.last_mut()
+        {
+            t.push_str(apply);
+            return;
+        }
+        let key = self.key();
+        self.rows.push(Row::Assistant {
+            key,
+            text: apply.to_owned(),
+            open: true,
+        });
+    }
+
+    fn close_assistant(&mut self) {
+        for r in &mut self.rows {
+            if let Row::Assistant { open, .. } = r {
+                *open = false;
+            }
+        }
+    }
+
+    /// An interim assistant message seals the segment before tool lines. Its text is shown only if no
+    /// delta already streamed it.
+    pub fn message_interim(
+        &mut self,
+        text: &str,
+        already_streamed: bool,
+        stamp: Option<(&str, i64)>,
+    ) {
+        if let Some((turn_id, segment)) = stamp {
+            if matches!(&self.cursor, Some(c) if c.turn_id == turn_id && segment < c.segment) {
+                return; // an earlier copy of this seal already moved past the segment
+            }
+            self.cursor = Some(SegmentCursor {
+                turn_id: turn_id.to_owned(),
+                segment: segment + 1,
+                end: 0,
+            });
+        }
+        if !already_streamed && !text.is_empty() {
+            self.close_reasoning();
+            self.close_assistant();
+            let key = self.key();
+            self.rows.push(Row::Assistant {
+                key,
+                text: text.to_owned(),
+                open: false,
+            });
+        }
+        self.close_assistant();
+    }
+
+    pub fn reasoning_delta(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(Row::Reasoning {
+            text: t,
+            open: true,
+            ..
+        }) = self.rows.last_mut()
+        {
+            t.push_str(text);
+            return;
+        }
+        let key = self.key();
+        self.rows.push(Row::Reasoning {
+            key,
+            text: text.to_owned(),
+            open: true,
+        });
+    }
+
+    /// A completed reasoning block from a provider that does not stream it.
+    pub fn reasoning_available(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.close_reasoning();
+        let key = self.key();
+        self.rows.push(Row::Reasoning {
+            key,
+            text: text.to_owned(),
+            open: false,
+        });
+    }
+
+    pub fn tool_start(&mut self, tool_id: &str, name: &str, context: Option<&str>) {
+        self.close_open();
+        if self
+            .rows
+            .iter()
+            .any(|r| matches!(r, Row::Tool { tool_id: id, .. } if id == tool_id))
+        {
+            return;
+        }
+        let key = self.key();
+        self.rows.push(Row::Tool {
+            key,
+            tool_id: tool_id.to_owned(),
+            name: name.to_owned(),
+            context: context.map(str::to_owned),
+            state: ToolState::Running,
+            percent: None,
+            summary: None,
+            diff: None,
+        });
+    }
+
+    pub fn tool_progress(&mut self, tool_id: &str, percent: Option<i64>) {
+        for r in &mut self.rows {
+            if let Row::Tool {
+                tool_id: id,
+                percent: p,
+                ..
+            } = r
+            {
+                if id == tool_id {
+                    *p = percent;
+                }
+            }
+        }
+    }
+
+    pub fn tool_complete(
+        &mut self,
+        tool_id: &str,
+        name: &str,
+        summary: Option<&str>,
+        diff: Option<&str>,
+    ) {
+        for r in &mut self.rows {
+            if let Row::Tool {
+                tool_id: id,
+                state,
+                summary: s,
+                diff: d,
+                percent,
+                ..
+            } = r
+            {
+                if id == tool_id {
+                    *state = ToolState::Done;
+                    *percent = None;
+                    *s = summary.map(str::to_owned);
+                    *d = diff.map(str::to_owned);
+                    return;
+                }
+            }
+        }
+        // Completed with no start seen (a replay window began mid-turn): show it done.
+        let key = self.key();
+        self.rows.push(Row::Tool {
+            key,
+            tool_id: tool_id.to_owned(),
+            name: name.to_owned(),
+            context: None,
+            state: ToolState::Done,
+            percent: None,
+            summary: summary.map(str::to_owned),
+            diff: diff.map(str::to_owned),
+        });
+    }
+
+    pub fn error(&mut self, message: &str) {
+        self.close_open();
+        let key = self.key();
+        self.rows.push(Row::Error {
+            key,
+            message: message.to_owned(),
+        });
+        self.last_end = Some(TurnEnd::Failed);
+    }
+
+    /// Ends the turn. Streamed text is kept as it is; the final text only fills in a reply that never streamed.
+    pub fn message_complete(
+        &mut self,
+        final_text: Option<&str>,
+        end: TurnEnd,
+        reasoning: Option<&str>,
+    ) {
+        let streamed_assistant = self
+            .rows
+            .iter()
+            .rev()
+            .take_while(|r| !matches!(r, Row::User { .. }))
+            .any(|r| matches!(r, Row::Assistant { text, .. } if !text.is_empty()));
+        let streamed_reasoning = self
+            .rows
+            .iter()
+            .rev()
+            .take_while(|r| !matches!(r, Row::User { .. }))
+            .any(|r| matches!(r, Row::Reasoning { .. }));
+        self.close_open();
+        if !streamed_reasoning {
+            if let Some(r) = reasoning.filter(|r| !r.is_empty()) {
+                let key = self.key();
+                self.rows.push(Row::Reasoning {
+                    key,
+                    text: r.to_owned(),
+                    open: false,
+                });
+            }
+        }
+        if !streamed_assistant {
+            if let Some(t) = final_text.filter(|t| !t.is_empty()) {
+                let key = self.key();
+                self.rows.push(Row::Assistant {
+                    key,
+                    text: t.to_owned(),
+                    open: false,
+                });
+            }
+        }
+        for r in &mut self.rows {
+            if let Row::Tool { state, .. } = r {
+                // A turn that ended cannot still be running a tool.
+                *state = ToolState::Done;
+            }
+        }
+        self.cursor = None;
+        self.last_end = Some(end);
+    }
+}
+
+/// Reads an `Option<&str>` field from a payload.
+pub(crate) fn str_field<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
+    v.get(k).and_then(Value::as_str)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text_of(t: &Transcript) -> Vec<String> {
+        t.rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Assistant { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn deltas_accumulate_into_one_open_reply() {
+        let mut t = Transcript::new();
+        t.message_start(Some("t1"));
+        t.message_delta("Hel", Some(("t1", 0, Some(0))));
+        t.message_delta("lo", Some(("t1", 0, Some(3))));
+        assert_eq!(text_of(&t), ["Hello"]);
+        assert!(matches!(t.rows[0], Row::Assistant { open: true, .. }));
+    }
+
+    #[test]
+    fn a_resent_delta_is_not_applied_twice() {
+        let mut t = Transcript::new();
+        t.message_start(Some("t1"));
+        t.message_delta("Hello", Some(("t1", 0, Some(0))));
+        t.message_delta("Hello", Some(("t1", 0, Some(0))));
+        t.message_delta("llo", Some(("t1", 0, Some(2))));
+        assert_eq!(text_of(&t), ["Hello"]);
+    }
+
+    #[test]
+    fn an_overlapping_delta_keeps_only_the_unseen_tail() {
+        let mut t = Transcript::new();
+        t.message_start(Some("t1"));
+        t.message_delta("Hello", Some(("t1", 0, Some(0))));
+        t.message_delta("lo world", Some(("t1", 0, Some(3))));
+        assert_eq!(text_of(&t), ["Hello world"]);
+    }
+
+    #[test]
+    fn offsets_count_utf16_code_units() {
+        let mut t = Transcript::new();
+        t.message_start(Some("t1"));
+        // "😀" is two UTF-16 units; the next chunk starts at offset 2.
+        t.message_delta("😀", Some(("t1", 0, Some(0))));
+        t.message_delta("😀!", Some(("t1", 0, Some(0))));
+        assert_eq!(text_of(&t), ["😀!"]);
+    }
+
+    #[test]
+    fn a_new_segment_starts_a_new_reply_after_a_tool() {
+        let mut t = Transcript::new();
+        t.message_start(Some("t1"));
+        t.message_delta("Let me look.", Some(("t1", 0, Some(0))));
+        t.message_interim("Let me look.", true, Some(("t1", 0)));
+        t.tool_start("tc1", "search", Some("rust"));
+        t.tool_complete("tc1", "search", Some("3 hits"), None);
+        t.message_delta("Found it.", Some(("t1", 1, Some(0))));
+        assert_eq!(text_of(&t), ["Let me look.", "Found it."]);
+        assert!(matches!(
+            t.rows[1],
+            Row::Tool {
+                state: ToolState::Done,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_resent_seal_does_not_open_a_second_segment() {
+        let mut t = Transcript::new();
+        t.message_start(Some("t1"));
+        t.message_delta("a", Some(("t1", 0, Some(0))));
+        t.message_interim("a", true, Some(("t1", 0)));
+        t.message_delta("b", Some(("t1", 1, Some(0))));
+        t.message_interim("a", true, Some(("t1", 0))); // replayed seal of segment 0
+        t.message_delta("c", Some(("t1", 1, Some(1))));
+        assert_eq!(text_of(&t), ["a", "bc"]);
+    }
+
+    #[test]
+    fn an_interim_not_already_streamed_is_shown() {
+        let mut t = Transcript::new();
+        t.message_start(Some("t1"));
+        t.message_interim("Checking the repo", false, Some(("t1", 0)));
+        assert_eq!(text_of(&t), ["Checking the repo"]);
+    }
+
+    #[test]
+    fn unstamped_deltas_just_append() {
+        let mut t = Transcript::new();
+        t.message_start(None);
+        t.message_delta("a", None);
+        t.message_delta("b", None);
+        assert_eq!(text_of(&t), ["ab"]);
+    }
+
+    #[test]
+    fn reasoning_streams_into_its_own_row_and_closes_when_the_reply_starts() {
+        let mut t = Transcript::new();
+        t.message_start(Some("t1"));
+        t.reasoning_delta("think");
+        t.reasoning_delta("ing");
+        t.message_delta("Answer", Some(("t1", 0, Some(0))));
+        assert!(
+            matches!(&t.rows[0], Row::Reasoning { text, open: false, .. } if text == "thinking")
+        );
+        assert!(matches!(&t.rows[1], Row::Assistant { text, .. } if text == "Answer"));
+    }
+
+    #[test]
+    fn complete_keeps_streamed_text_and_fills_a_reply_that_never_streamed() {
+        let mut streamed = Transcript::new();
+        streamed.push_user("hi", Delivery::Persisted, None);
+        streamed.message_start(Some("t1"));
+        streamed.message_delta("Streamed", Some(("t1", 0, Some(0))));
+        streamed.message_complete(Some("Different final"), TurnEnd::Complete, None);
+        assert_eq!(text_of(&streamed), ["Streamed"]);
+        assert_eq!(streamed.last_end, Some(TurnEnd::Complete));
+
+        let mut silent = Transcript::new();
+        silent.push_user("hi", Delivery::Persisted, None);
+        silent.message_start(Some("t2"));
+        silent.message_complete(Some("Only final"), TurnEnd::Complete, Some("why"));
+        assert_eq!(text_of(&silent), ["Only final"]);
+        assert!(silent
+            .rows
+            .iter()
+            .any(|r| matches!(r, Row::Reasoning { text, .. } if text == "why")));
+    }
+
+    #[test]
+    fn a_finished_turn_leaves_no_running_tool() {
+        let mut t = Transcript::new();
+        t.message_start(Some("t1"));
+        t.tool_start("tc", "shell", None);
+        t.message_complete(None, TurnEnd::Interrupted, None);
+        assert!(matches!(
+            t.rows[0],
+            Row::Tool {
+                state: ToolState::Done,
+                ..
+            }
+        ));
+        assert_eq!(t.last_end, Some(TurnEnd::Interrupted));
+    }
+
+    #[test]
+    fn a_tool_completing_without_a_start_is_shown_done() {
+        let mut t = Transcript::new();
+        t.tool_complete("tc9", "read_file", Some("ok"), None);
+        assert!(
+            matches!(&t.rows[0], Row::Tool { name, state: ToolState::Done, .. } if name == "read_file")
+        );
+    }
+
+    #[test]
+    fn a_duplicate_tool_start_does_not_add_a_second_row() {
+        let mut t = Transcript::new();
+        t.tool_start("tc", "shell", None);
+        t.tool_start("tc", "shell", None);
+        assert_eq!(t.rows.len(), 1);
+    }
+
+    #[test]
+    fn snapshot_messages_become_closed_rows() {
+        let msgs: Vec<TranscriptMessage> = serde_json::from_value(serde_json::json!([
+            { "role": "user", "text": "hello" },
+            { "role": "assistant", "text": "hi there", "reasoning": "greet" },
+            { "role": "tool", "name": "shell", "tool_call_id": "tc", "text": "done" },
+            { "role": "system", "text": "ignored" }
+        ]))
+        .unwrap();
+        let t = Transcript::from_messages(&msgs);
+        let kinds: Vec<&str> = t
+            .rows
+            .iter()
+            .map(|r| match r {
+                Row::User { .. } => "user",
+                Row::Reasoning { .. } => "reasoning",
+                Row::Assistant { .. } => "assistant",
+                Row::Tool { .. } => "tool",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, ["user", "reasoning", "assistant", "tool"]);
+        assert!(t.rows.iter().all(|r| !matches!(
+            r,
+            Row::Assistant { open: true, .. } | Row::Reasoning { open: true, .. }
+        )));
+    }
+
+    #[test]
+    fn utf16_slicing_drops_a_split_surrogate_pair() {
+        assert_eq!(after_utf16("a😀b", 1), "😀b");
+        assert_eq!(
+            after_utf16("a😀b", 2),
+            "b",
+            "a split pair is dropped, not corrupted"
+        );
+        assert_eq!(after_utf16("a😀b", 3), "b");
+        assert_eq!(after_utf16("ab", 5), "");
+    }
+}
