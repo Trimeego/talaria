@@ -1,1 +1,304 @@
-fn main() {}
+//! Repo automation. `cargo xtask codegen [--check]` regenerates `talaria-protocol` from the pinned contract.
+
+use std::{fs, path::PathBuf, process::ExitCode};
+
+use serde_json::{json, Value};
+use typify::{TypeSpace, TypeSpaceSettings};
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf()
+}
+
+/// `anyOf: [..., {}]` accepts any JSON value, so it is exactly `{}`. typify cannot flatten the mix.
+fn collapse_any(v: &mut Value) {
+    match v {
+        Value::Object(m) => {
+            let has_empty = m.get("anyOf").and_then(Value::as_array).is_some_and(|a| {
+                a.iter()
+                    .any(|x| x.as_object().is_some_and(|o| o.is_empty()))
+            });
+            if has_empty {
+                m.remove("anyOf");
+            }
+            m.values_mut().for_each(collapse_any);
+        }
+        Value::Array(a) => a.iter_mut().for_each(collapse_any),
+        _ => {}
+    }
+}
+
+/// Pydantic stamps every inline schema with a `title`; typify names types from it, so unrelated
+/// enums titled "Kind" collide. Drop string titles so names derive from parent + property instead.
+fn strip_titles(v: &mut Value) {
+    match v {
+        Value::Object(m) => {
+            if m.get("title").is_some_and(Value::is_string) {
+                m.remove("title");
+            }
+            m.values_mut().for_each(strip_titles);
+        }
+        Value::Array(a) => a.iter_mut().for_each(strip_titles),
+        _ => {}
+    }
+}
+
+/// Structs we send can only carry declared fields, so `additionalProperties: false` adds nothing
+/// there; on structs we receive it would reject newer Hermes versions that add fields.
+fn open_objects(v: &mut Value) {
+    match v {
+        Value::Object(m) => {
+            if m.contains_key("properties")
+                && m.get("additionalProperties") == Some(&Value::Bool(false))
+            {
+                m.remove("additionalProperties");
+            }
+            m.values_mut().for_each(open_objects);
+        }
+        Value::Array(a) => a.iter_mut().for_each(open_objects),
+        _ => {}
+    }
+}
+
+/// Rewrites `#/components/schemas/X` refs to `#/$defs/X` so typify sees one root document.
+fn rewrite_refs(v: &mut Value) {
+    match v {
+        Value::Object(m) => {
+            for (k, val) in m.iter_mut() {
+                if k == "$ref" {
+                    if let Value::String(s) = val {
+                        *s = s.replace("#/components/schemas/", "#/$defs/");
+                    }
+                } else {
+                    rewrite_refs(val);
+                }
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(rewrite_refs),
+        _ => {}
+    }
+}
+
+fn collect_refs(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::Object(m) => {
+            for (k, val) in m {
+                if k == "$ref" {
+                    if let Value::String(s) = val {
+                        out.push(s.rsplit('/').next().unwrap().to_string());
+                    }
+                } else {
+                    collect_refs(val, out);
+                }
+            }
+        }
+        Value::Array(a) => a.iter().for_each(|x| collect_refs(x, out)),
+        _ => {}
+    }
+}
+
+fn closure(defs: &serde_json::Map<String, Value>, name: &str) -> serde_json::Map<String, Value> {
+    let mut seen = serde_json::Map::new();
+    let mut stack = vec![name.to_string()];
+    while let Some(n) = stack.pop() {
+        if seen.contains_key(&n) {
+            continue;
+        }
+        if let Some(d) = defs.get(&n) {
+            seen.insert(n.clone(), d.clone());
+            collect_refs(d, &mut stack);
+        }
+    }
+    seen
+}
+
+fn probe(contract: &Value) {
+    let mut defs = contract["components"]["schemas"].clone();
+    rewrite_refs(&mut defs);
+    collapse_any(&mut defs);
+    strip_titles(&mut defs);
+    open_objects(&mut defs);
+    let defs = defs.as_object().unwrap();
+    for name in defs.keys() {
+        let sub = Value::Object(closure(defs, name));
+        let one = json!({ "$schema": "http://json-schema.org/draft-07/schema#", "$defs": sub });
+        let schema: schemars::schema::RootSchema = serde_json::from_value(one).unwrap();
+        let mut ts = TypeSpace::new(&TypeSpaceSettings::default());
+        let r = ts
+            .add_root_schema(schema)
+            .map_err(|e| e.to_string())
+            .and_then(|_| ts.to_stream().map_err(|e| e.to_string()));
+        if let Err(e) = r {
+            println!("FAIL {name}: {e}");
+        }
+    }
+}
+
+fn types_source(contract: &Value) -> Result<String, String> {
+    let mut defs = contract["components"]["schemas"].clone();
+    rewrite_refs(&mut defs);
+    collapse_any(&mut defs);
+    strip_titles(&mut defs);
+    open_objects(&mut defs);
+    let root = json!({ "$schema": "http://json-schema.org/draft-07/schema#", "$defs": defs });
+    let schema: schemars::schema::RootSchema =
+        serde_json::from_value(root).map_err(|e| format!("root schema: {e}"))?;
+    let mut ts = TypeSpace::new(&TypeSpaceSettings::default());
+    ts.add_root_schema(schema)
+        .map(|_| ())
+        .map_err(|e| format!("typify: {e}"))?;
+    let file: syn::File = syn::parse2(ts.to_stream().map_err(|e| format!("stream: {e}"))?)
+        .map_err(|e| format!("parse: {e}"))?;
+    Ok(prettyplease::unparse(&file))
+}
+
+fn pascal(name: &str) -> String {
+    name.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let mut cs = p.chars();
+            cs.next()
+                .map(|f| f.to_ascii_uppercase().to_string() + cs.as_str())
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// Resolves a param/result schema to a path in `types`, failing on anything typify did not emit.
+fn type_path(
+    sch: &Value,
+    known: &std::collections::HashSet<String>,
+    ctx: &str,
+) -> Result<String, String> {
+    match sch.get("$ref").and_then(Value::as_str) {
+        Some(r) => {
+            let n = pascal(r.rsplit('/').next().unwrap());
+            if known.contains(&n) {
+                Ok(format!("t::{n}"))
+            } else {
+                Err(format!("{ctx}: type {n} not generated"))
+            }
+        }
+        None => Ok("::serde_json::Value".to_string()),
+    }
+}
+
+fn methods_source(contract: &Value, types_src: &str) -> Result<String, String> {
+    let known: std::collections::HashSet<String> = types_src
+        .lines()
+        .filter_map(|l| {
+            l.strip_prefix("pub struct ")
+                .or_else(|| l.strip_prefix("pub enum "))
+                .or_else(|| l.strip_prefix("pub type "))
+        })
+        .map(|r| {
+            r.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .next()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    let list = |k: &str| contract[k].as_array().cloned().unwrap_or_default();
+    // Canonical entries win over same-named legacy methods: their params and results differ.
+    let mut methods: std::collections::BTreeMap<String, (bool, Value)> =
+        std::collections::BTreeMap::new();
+    for m in list("methods") {
+        methods.insert(m["name"].as_str().unwrap().into(), (false, m));
+    }
+    for m in list("x-canonical-methods") {
+        methods.insert(m["name"].as_str().unwrap().into(), (true, m));
+    }
+
+    let mut out = String::from("//! @generated by `cargo xtask codegen` from the pinned contract. Do not edit.\n\nuse super::types as t;\n\n");
+    out += "/// A client-to-server method call.\npub trait Method {\n    const NAME: &'static str;\n    /// True when the method is in the `hermes-gateway-v1` canonical catalog.\n    const CANONICAL: bool;\n    type Params: ::serde::Serialize;\n    type Result: ::serde::de::DeserializeOwned;\n}\n\n";
+    let mut seen = std::collections::HashSet::new();
+    for (name, (canonical, m)) in &methods {
+        let id = pascal(name);
+        if !seen.insert(id.clone()) {
+            return Err(format!("method name collision on {id}"));
+        }
+        let params = type_path(&m["params"][0]["schema"], &known, name)?;
+        let result = type_path(&m["result"]["schema"], &known, name)?;
+        out += &format!("pub struct {id};\nimpl Method for {id} {{\n    const NAME: &'static str = {name:?};\n    const CANONICAL: bool = {canonical};\n    type Params = {params};\n    type Result = {result};\n}}\n");
+    }
+    out += "\n/// A server-to-client request; the client must answer each one exactly once, by id.\npub trait ServerRequest {\n    const NAME: &'static str;\n    type Params: ::serde::de::DeserializeOwned;\n    type Result: ::serde::Serialize;\n}\n\n";
+    let mut names = Vec::new();
+    for m in list("x-server-requests") {
+        let name = m["name"].as_str().unwrap();
+        let id = format!("Srq{}", pascal(name));
+        let params = type_path(&m["params"][0]["schema"], &known, name)?;
+        let result = type_path(&m["result"]["schema"], &known, name)?;
+        out += &format!("pub struct {id};\nimpl ServerRequest for {id} {{\n    const NAME: &'static str = {name:?};\n    type Params = {params};\n    type Result = {result};\n}}\n");
+        names.push(name.to_string());
+    }
+    out += &format!("pub const SERVER_REQUESTS: &[&str] = &{names:?};\n\n");
+    out += "/// A server-to-client event, carried as `{\"method\":\"event\",\"params\":{\"type\":NAME,\"payload\":..}}`.\npub trait Event {\n    const NAME: &'static str;\n    type Payload: ::serde::de::DeserializeOwned;\n}\n\n";
+    let mut evs = Vec::new();
+    for m in list("x-notifications") {
+        let name = m["name"].as_str().unwrap();
+        let id = format!("Ev{}", pascal(name));
+        let payload = type_path(&m["params"][0]["schema"], &known, name)?;
+        out += &format!("pub struct {id};\nimpl Event for {id} {{\n    const NAME: &'static str = {name:?};\n    type Payload = {payload};\n}}\n");
+        evs.push(name.to_string());
+    }
+    out += &format!("pub const EVENTS: &[&str] = &{evs:?};\n");
+    let file: syn::File = syn::parse_str(&out).map_err(|e| format!("methods parse: {e}"))?;
+    Ok(prettyplease::unparse(&file))
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("probe") => {
+            let path = root().join("contracts/hermes-v0.23.5/gateway-contract.openrpc.json");
+            probe(&serde_json::from_slice(&fs::read(&path).unwrap()).unwrap());
+            ExitCode::SUCCESS
+        }
+        Some("codegen") => {
+            let check = args.iter().any(|a| a == "--check");
+            let path = root().join("contracts/hermes-v0.23.5/gateway-contract.openrpc.json");
+            let contract: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            let result = types_source(&contract).and_then(|t| {
+                let m = methods_source(&contract, &t)?;
+                Ok((t, m))
+            });
+            match result {
+                Ok((types, methods)) => {
+                    let dir = root().join("crates/talaria-protocol/src/generated");
+                    let mut drift = false;
+                    for (file, src) in [("types.rs", types), ("methods.rs", methods)] {
+                        let out = dir.join(file);
+                        if check {
+                            if fs::read_to_string(&out).ok().as_deref() != Some(src.as_str()) {
+                                eprintln!(
+                                    "codegen drift: {} is stale; run `cargo xtask codegen`",
+                                    out.display()
+                                );
+                                drift = true;
+                            }
+                        } else {
+                            fs::create_dir_all(&dir).unwrap();
+                            fs::write(&out, src).unwrap();
+                            println!("wrote {}", out.display());
+                        }
+                    }
+                    if drift {
+                        ExitCode::FAILURE
+                    } else {
+                        ExitCode::SUCCESS
+                    }
+                }
+                Err(e) => {
+                    eprintln!("codegen failed: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        _ => {
+            eprintln!("usage: cargo xtask codegen [--check]");
+            ExitCode::FAILURE
+        }
+    }
+}

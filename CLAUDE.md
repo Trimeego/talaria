@@ -1,0 +1,31 @@
+# Talaria
+
+Native Rust (gpui) macOS client for Hermes Agent. Requirements: the Talaria TRD (claude.ai doc
+`9NSqZm2kFkmmWudVDedMGP`). Reference only, never copied: `../hermes-agent-ref` (Hermes v0.23.5).
+
+## Commands
+
+- `cargo xtask codegen` regenerates `talaria-protocol` from `contracts/hermes-<version>/`; `--check` fails on drift.
+- `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`.
+- Bundle, sign, notarize: `cargo xtask bundle` (not built yet).
+
+## Crate rules
+
+- `talaria-protocol`: generated types and method tables. No I/O. Never hand-edit `src/generated/`.
+- `talaria-gateway` is the only crate that talks to Hermes. `talaria-core` is gpui-free and must compile and test without gpui.
+- UI views read core state and dispatch actions; they never call the gateway.
+- Never read or write `~/.hermes`. Never install or repair Hermes.
+
+## Correctness rules
+
+- Answer every server request exactly once, by `srq-<n>` id. Approval/clarify answers name the exact `prompt_id` and generation. Drop a request's UI on `request.cancel`.
+- `prompt.submit` carries a client `request_id`. After an uncertain ACK call `prompt.receipt` before resubmitting. Never send a turn twice.
+- Reconnect: `attach --recover`, re-dial, `session.resume`, `session.events.since`; re-render open prompts from replay.
+- Merge refreshes over local state; reject out-of-order responses with generation counters.
+- Keep durable session id, runtime id and lineage root distinct.
+- Metadata edits use `session.mutate` with an expected revision; on conflict re-snapshot.
+- Tickets are secrets: memory only, never logged, a fresh one per dial.
+
+## Decisions
+
+ADRs live in `docs/decisions/`. Write one for every choice the TRD leaves open.
