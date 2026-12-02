@@ -319,6 +319,13 @@ fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
         macos.join("Talaria"),
     )
     .map_err(|e| e.to_string())?;
+    let resources = app.join("Contents/Resources");
+    fs::create_dir_all(&resources).map_err(|e| e.to_string())?;
+    fs::copy(
+        root().join("xtask/resources/AppIcon.icns"),
+        resources.join("AppIcon.icns"),
+    )
+    .map_err(|e| e.to_string())?;
     let version = env!("CARGO_PKG_VERSION");
     let plist = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -330,6 +337,7 @@ fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
   <key>CFBundleIdentifier</key><string>dev.trimeego.talaria</string>
   <key>CFBundleExecutable</key><string>Talaria</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleShortVersionString</key><string>{version}</string>
   <key>CFBundleVersion</key><string>{version}</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
