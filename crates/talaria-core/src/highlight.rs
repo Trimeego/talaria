@@ -80,49 +80,49 @@ fn config(lang: &str) -> Option<&'static HighlightConfiguration> {
     match lang {
         "rust" => RUST.get_or_init(|| {
             build(
-                tree_sitter_rust::LANGUAGE.into(),
+                tree_sitter_rust::LANGUAGE,
                 "rust",
                 tree_sitter_rust::HIGHLIGHTS_QUERY,
             )
         }),
         "python" => PYTHON.get_or_init(|| {
             build(
-                tree_sitter_python::LANGUAGE.into(),
+                tree_sitter_python::LANGUAGE,
                 "python",
                 tree_sitter_python::HIGHLIGHTS_QUERY,
             )
         }),
         "javascript" => JS.get_or_init(|| {
             build(
-                tree_sitter_javascript::LANGUAGE.into(),
+                tree_sitter_javascript::LANGUAGE,
                 "javascript",
                 tree_sitter_javascript::HIGHLIGHT_QUERY,
             )
         }),
         "json" => JSON.get_or_init(|| {
             build(
-                tree_sitter_json::LANGUAGE.into(),
+                tree_sitter_json::LANGUAGE,
                 "json",
                 tree_sitter_json::HIGHLIGHTS_QUERY,
             )
         }),
         "bash" => BASH.get_or_init(|| {
             build(
-                tree_sitter_bash::LANGUAGE.into(),
+                tree_sitter_bash::LANGUAGE,
                 "bash",
                 tree_sitter_bash::HIGHLIGHT_QUERY,
             )
         }),
         "go" => GO.get_or_init(|| {
             build(
-                tree_sitter_go::LANGUAGE.into(),
+                tree_sitter_go::LANGUAGE,
                 "go",
                 tree_sitter_go::HIGHLIGHTS_QUERY,
             )
         }),
         "toml" => TOML.get_or_init(|| {
             build(
-                tree_sitter_toml_ng::LANGUAGE.into(),
+                tree_sitter_toml_ng::LANGUAGE,
                 "toml",
                 tree_sitter_toml_ng::HIGHLIGHTS_QUERY,
             )
