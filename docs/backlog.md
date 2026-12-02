@@ -10,6 +10,13 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
   palettes chosen at run time, redrawn when the system appearance changes. Everything already draws from
   `THEME`, including the splash and About card. Check syntax colours, status colours and libghostty's
   terminal palette in both.
+- **New branch lane** (requested 2026-12-02). A "New branch lane…" action on a project's repo: name a branch
+  (new, or an existing one not checked out yet), create a git worktree for it beside the repo's folder, and
+  start a Hermes session or a Claude Code terminal there, so several branches are worked on at once without
+  sharing one checkout. Hermes already lists each worktree as its own lane. Needs: a check that the branch
+  is not checked out elsewhere, a folder name that cannot collide, and removing a lane's worktree later
+  (refused while it has uncommitted changes or running sessions). Check whether Hermes offers a gateway
+  method for worktrees before running git ourselves.
 
 ## Next up
 
@@ -30,6 +37,8 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 - Project terminal menu "in Rex" choices: check by hand (synthetic clicks cannot reach the window).
 
 ## Done
+
+- Last lines of a reply no longer hidden in a wide window; narrow windows fit (56e2c98).
 
 - Splash screen and About box (55c06cc).
 - Transcript scrolls back freely; long lines wrap (3429166).
