@@ -359,6 +359,9 @@ pub struct ViewPrefs {
     /// Where the sidebar goes back to when shown again (Left or Right).
     #[serde(default)]
     pub sidebar_side: SidebarPlace,
+    /// Where new terminals open.
+    #[serde(default)]
+    pub terminals: crate::terminals::TerminalBackend,
 }
 
 impl ViewPrefs {

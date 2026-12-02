@@ -40,6 +40,12 @@ enum Focus {
 
 pub struct Root {
     model: Entity<Model>,
+    /// Talaria's own terminals that have been shown, by block id; each stays attached while the app runs.
+    terminal_views: std::collections::HashMap<String, Entity<crate::terminal_view::TerminalView>>,
+    /// The terminal last given the keyboard, so a newly shown one takes it once.
+    terminal_focused: Option<String>,
+    /// The terminal whose End awaits a second click.
+    confirm_end: Option<String>,
     composer: Entity<Composer>,
     /// One-line editor for renaming the open session.
     rename_box: Entity<Composer>,
@@ -325,6 +331,9 @@ impl Root {
             project_renaming: None,
             confirm_project_delete: None,
             terminal_menu: None,
+            terminal_views: Default::default(),
+            terminal_focused: None,
+            confirm_end: None,
             search_box,
             renaming: None,
             toast: None,
@@ -1645,9 +1654,117 @@ impl Root {
         col.into_any_element()
     }
 
+    /// A Talaria terminal in the main pane: its name and folder, End, and the screen.
+    fn terminal_pane(&mut self, block: &str, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let id = block.strip_prefix(talaria_rex::EMBEDDED_PREFIX)?.to_owned();
+        let view = match self.terminal_views.get(block) {
+            Some(v) => v.clone(),
+            None => {
+                // None when libghostty could not make its objects: the pane falls back to the empty state.
+                let tv = crate::terminal_view::TerminalView::new(id, cx)?;
+                let v = cx.new(|_| tv);
+                cx.observe(&v, |_, _, cx| cx.notify()).detach();
+                self.terminal_views.insert(block.to_owned(), v.clone());
+                v
+            }
+        };
+        let m = self.model.read(cx);
+        let known = m.rex.get(block).cloned();
+        let name = known
+            .as_ref()
+            .map(talaria_core::terminals::display_name)
+            .unwrap_or_else(|| "Terminal".into());
+        let folder = known
+            .as_ref()
+            .and_then(|t| t.cwd.clone())
+            .unwrap_or_default();
+        let home = std::env::var("HOME").unwrap_or_default();
+        let folder = match folder.strip_prefix(home.trim_end_matches('/')) {
+            Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => {
+                format!("~{rest}")
+            }
+            _ => folder,
+        };
+        let confirming = self.confirm_end.as_deref() == Some(block);
+        let (b2, model) = (block.to_owned(), self.model.clone());
+        let end = div()
+            .id("term-end")
+            .cursor_pointer()
+            .px_2()
+            .py(px(2.))
+            .rounded_md()
+            .text_xs()
+            .text_color(if confirming { THEME.error } else { THEME.muted })
+            .hover(|d| d.bg(THEME.panel))
+            .child(if confirming {
+                "Click again to end it"
+            } else {
+                "End"
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if this.confirm_end.as_deref() == Some(b2.as_str()) {
+                    this.confirm_end = None;
+                    model.read(cx).dispatch(Action::CloseTerminal(b2.clone()));
+                } else {
+                    this.confirm_end = Some(b2.clone());
+                    // The confirmation expires.
+                    let b3 = b2.clone();
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_secs(4))
+                            .await;
+                        let _ = this.update(cx, |t, cx| {
+                            if t.confirm_end.as_deref() == Some(b3.as_str()) {
+                                t.confirm_end = None;
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .detach();
+                }
+                cx.notify();
+            }));
+        Some(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .h(px(34.))
+                        .px_3()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .border_b_1()
+                        .border_color(THEME.border)
+                        .child(div().text_sm().text_color(THEME.text).child(name))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(THEME.muted)
+                                .font_family(MONO)
+                                .child(folder),
+                        )
+                        .child(end),
+                )
+                .child(div().flex_1().min_h_0().child(view))
+                .into_any_element(),
+        )
+    }
+
     fn main_pane(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         if let Some(panel) = self.model.read(cx).state.manage.panel {
             return self.manage_view(panel, cx);
+        }
+        if let Some(block) = self.model.read(cx).shown_terminal().map(str::to_owned) {
+            if let Some(pane) = self.terminal_pane(&block, cx) {
+                return pane;
+            }
         }
         let model = self.model.clone();
         let state = &model.read(cx).state;
@@ -2043,6 +2160,16 @@ fn spans_text(spans: &[markdown::Span]) -> gpui::StyledText {
 
 impl gpui::Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A terminal just put in the main pane takes the keyboard.
+        let shown = self.model.read(cx).shown_terminal().map(str::to_owned);
+        if shown != self.terminal_focused {
+            if let Some(v) = shown.as_ref().and_then(|b| self.terminal_views.get(b)) {
+                window.focus(&v.read(cx).focus.clone());
+                self.terminal_focused = shown;
+            } else if shown.is_none() {
+                self.terminal_focused = None;
+            }
+        }
         if let Some(f) = self.focus_next.take() {
             let target = match f {
                 Focus::Composer => &self.composer,

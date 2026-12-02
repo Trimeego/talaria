@@ -70,6 +70,10 @@ fn demo_projects(s: &mut talaria_core::app::AppState) {
     {
         k.path = Some("/w/kraft".into());
         k.folders = vec!["/w/kraft".into(), "/w/kraft-web".into()];
+        // With TALARIA_SHOW_TERMINAL, a real Talaria terminal opened in /tmp/kraft joins Kraft.
+        if std::env::var_os("TALARIA_SHOW_TERMINAL").is_some() {
+            k.folders.push("/tmp/kraft".into());
+        }
     }
     if std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "project") {
         s.enter_project(Some("p_kraft".into()));
@@ -144,6 +148,9 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             ..Default::default()
         }));
         let _ = ui.send(UiUpdate::Rex(Box::new(|v| v.set(demo_terminals()))));
+        if std::env::var_os("TALARIA_SHOW_TERMINAL").is_some() {
+            crate::backend::start_embedded(ui.clone());
+        }
     }
     let frames: Vec<Value> = serde_json::from_str(HANDSHAKE).expect("handshake fixture");
     let runtime: RuntimeDescribeResult =
@@ -484,8 +491,12 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
         }));
         return;
     }
-    send(Box::new(|s| {
-        s.select("ask");
+    let show_terminal = std::env::var_os("TALARIA_SHOW_TERMINAL").is_some();
+    send(Box::new(move |s| {
+        // Showing a terminal: the main pane is its, so no session is opened.
+        if !show_terminal {
+            s.select("ask");
+        }
         let v = s.session_mut("ask");
         v.title = Some("Add retry to the uploader".into());
         v.model = Some("claude-sonnet-5-5".into());

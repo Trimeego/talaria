@@ -1,0 +1,123 @@
+//! The host against a real login shell, on a throwaway socket. The host runs on a thread here; the app
+//! runs it as its own process (`talaria terminal-host`).
+use std::time::{Duration, Instant};
+
+use talaria_terminal::{
+    client::{self, Output},
+    wire::Size,
+};
+
+const SIZE: Size = Size {
+    cols: 80,
+    rows: 24,
+    cell_w: 8,
+    cell_h: 16,
+};
+
+/// Reads output until `want` shows up in what has arrived, or fails after ten seconds.
+fn until(att: &mut client::Attachment, seen: &mut Vec<u8>, want: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !String::from_utf8_lossy(seen).contains(want) {
+        assert!(Instant::now() < deadline, "never saw {want:?}");
+        match att.output.try_recv() {
+            Ok(Output::Data(b)) => seen.extend(b),
+            Ok(other) => panic!("ended early: {other:?}"),
+            Err(_) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
+#[test]
+fn a_shell_outlives_its_viewer_and_comes_back_whole() {
+    let dir = std::env::temp_dir().join(format!("tt-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let sock = dir.join("t.sock");
+    {
+        let sock = sock.clone();
+        std::thread::spawn(move || talaria_terminal::host::run(&sock, None));
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !client::running(&sock) {
+        assert!(Instant::now() < deadline, "host never answered");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut watch = client::watch(&sock).unwrap();
+    assert_eq!(watch.blocking_recv().unwrap().len(), 0);
+
+    // A program that reports it waits for permission, typed in once the shell starts.
+    let cwd = dir.to_string_lossy().into_owned();
+    let osc = r"printf '\033]7501;state=blocked:kind=permission:app=probe\033\\'; echo READY";
+    let id = client::open(&sock, &cwd, "Terminal", Some(osc), SIZE).unwrap();
+    let blocked = loop {
+        let list = watch.blocking_recv().expect("updates");
+        if let Some(t) = list.iter().find(|t| t.id == id && !t.records.is_empty()) {
+            break talaria_terminal::to_terminal(t);
+        }
+    };
+    let status = blocked.status();
+    assert_eq!(status.state, talaria_rex::State::Blocked);
+    assert_eq!(status.kind.as_deref(), Some("permission"));
+    assert_eq!(blocked.display_name(), "probe");
+    assert!(talaria_terminal::is_embedded(&blocked.block_id));
+
+    let mut att = client::attach(&sock, &id, SIZE).unwrap();
+    let mut seen = Vec::new();
+    until(&mut att, &mut seen, "READY");
+    att.write(b"export TT_MARK=still-here; echo first-$((40+2))\n");
+    until(&mut att, &mut seen, "first-42");
+    drop(att);
+
+    // Nobody is looking; the shell goes on. Reattach at another size: the snapshot has the past.
+    std::thread::sleep(Duration::from_millis(200));
+    let wide = Size { cols: 100, ..SIZE };
+    let mut att = client::attach(&sock, &id, wide).unwrap();
+    let mut seen = Vec::new();
+    until(&mut att, &mut seen, "first-42");
+    att.write(b"echo again-$TT_MARK\n");
+    until(&mut att, &mut seen, "again-still-here");
+    att.write(b"tput cols\n");
+    until(&mut att, &mut seen, "100");
+
+    client::close(&sock, &id).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        assert!(Instant::now() < deadline, "never ended");
+        match att.output.try_recv() {
+            Ok(Output::Ended(_)) => break,
+            Ok(Output::Lost) => panic!("lost the host"),
+            Ok(Output::Data(_)) | Err(_) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !client::list(&sock).unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "still listed after it ended");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_snapshot_rebuilds_the_screen_modes_and_alternate_screen() {
+    use libghostty_vt::{mode::Mode, Terminal};
+    let mut a = Terminal::new(40, 6).unwrap();
+    a.set_scrollback_max_lines(Some(1000)).unwrap();
+    for i in 0..20 {
+        a.vt_write(format!("line {i} \x1b[1;31mred\x1b[0m\r\n").as_bytes());
+    }
+    a.vt_write(b"\x1b[?2004h\x1b[?1049h\x1b[2J\x1b[Hfull screen\x1b[3;5Hhere");
+    let mut b = Terminal::new(40, 6).unwrap();
+    b.set_scrollback_max_lines(Some(1000)).unwrap();
+    b.vt_write(&talaria_terminal::host::snapshot(&a));
+    assert_eq!(b.active_screen().unwrap(), a.active_screen().unwrap());
+    assert!(b.mode(Mode::BRACKETED_PASTE).unwrap());
+    assert_eq!(
+        (b.cursor_x().unwrap(), b.cursor_y().unwrap()),
+        (a.cursor_x().unwrap(), a.cursor_y().unwrap())
+    );
+    let text = |t: &Terminal| {
+        let mut f = libghostty_vt::fmt::Formatter::new(t).unwrap();
+        f.set_format(libghostty_vt::fmt::Format::Plain).unwrap();
+        f.format_alloc(None).unwrap().to_vec()
+    };
+    assert_eq!(text(&b), text(&a));
+}

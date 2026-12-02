@@ -12,6 +12,7 @@ path = "src/main.rs"
 talaria-status = { path = "../talaria-status" }
 talaria-core = { path = "../talaria-core" }
 talaria-rex = { path = "../talaria-rex" }
+talaria-terminal = { path = "../talaria-terminal" }
 talaria-gateway = { path = "../talaria-gateway" }
 talaria-protocol = { path = "../talaria-protocol" }
 talaria-ui = { path = "../talaria-ui" }

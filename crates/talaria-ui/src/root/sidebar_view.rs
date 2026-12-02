@@ -302,7 +302,7 @@ impl Root {
                             .pb_1()
                             .text_xs()
                             .text_color(THEME.muted)
-                            .child("Session and terminal layouts come with embedded terminals."),
+                            .child("Split and side-by-side layouts are next."),
                     );
             }
             TitleMenu::Settings => {
@@ -321,6 +321,22 @@ impl Root {
                             cx.notify();
                         },
                     )));
+                }
+                list = list.child(div().my_1().h(px(1.)).bg(THEME.border));
+                {
+                    use talaria_core::terminals::TerminalBackend as B;
+                    for b in [B::Auto, B::Rex, B::Embedded] {
+                        let model = self.model.clone();
+                        let key = format!("tb-{b:?}");
+                        list = list.child(
+                            item(&key, b.label().to_owned(), Some(view.terminals == b)).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    model.update(cx, |m, cx| m.set_view(cx, |v| v.terminals = b));
+                                    this.title_menu = None;
+                                }),
+                            ),
+                        );
+                    }
                 }
                 list = list
                     .child(div().my_1().h(px(1.)).bg(THEME.border))
@@ -802,10 +818,12 @@ impl Root {
             for s in &p.preview {
                 out.push(self.project_session_line(s, 14., cx));
             }
-            // Terminals with something to say (working, waiting, failed, finished) show here too.
+            // Terminals with something to say (working, waiting, failed, finished) show here too, and
+            // the one in the main pane.
             for t in self.terminals_of(&p.id, cx) {
-                let quiet = self.model.read(cx).rex.activity(&t)
-                    == talaria_core::terminals::TerminalActivity::Idle;
+                let m = self.model.read(cx);
+                let quiet = m.rex.activity(&t) == talaria_core::terminals::TerminalActivity::Idle
+                    && m.shown_terminal() != Some(t.block_id.as_str());
                 if !quiet {
                     out.push(self.terminal_line(&t, 14., p.path.as_deref(), cx));
                 }
@@ -1083,7 +1101,8 @@ impl Root {
     }
 
     /// A terminal's line: a terminal glyph (a robot for Claude Code) tinted in the colours a session's
-    /// dot uses, its program or title, and what it is doing. Click: Rex comes forward at it.
+    /// dot uses, its program or title, and what it is doing. Click: a Talaria terminal opens in the
+    /// main pane; for a Rex one, Rex comes forward at it.
     fn terminal_line(
         &self,
         t: &talaria_rex::Terminal,
@@ -1127,9 +1146,12 @@ impl Root {
         };
         let model = self.model.clone();
         let target = t.clone();
+        let embedded = talaria_rex::is_embedded(&t.block_id);
+        let shown = self.model.read(cx).shown_terminal() == Some(t.block_id.as_str());
         div()
             .id(SharedString::from(format!("t-{indent}-{}", t.block_id)))
             .cursor_pointer()
+            .when(shown, |d| d.bg(THEME.panel))
             .pl(px(12. + indent))
             .pr_3()
             .py(px(5.))
@@ -1169,9 +1191,13 @@ impl Root {
                         )
                     }),
             )
-            .tooltip(tip("Open in Rex"))
+            .when(!embedded, |d| d.tooltip(tip("Open in Rex")))
             .on_click(move |_, _, cx| {
                 model.update(cx, |m, cx| {
+                    if embedded {
+                        m.show_terminal(&target.block_id, cx);
+                        return;
+                    }
                     m.rex.mark_seen(&target.block_id);
                     m.dispatch(Action::FocusTerminal(target.clone()));
                     cx.notify();
@@ -1182,7 +1208,6 @@ impl Root {
 
     /// Under an entered project's title: open a terminal, or Claude Code, in its folder.
     fn terminal_menu_view(&self, p: &ProjectSummary, cx: &mut Context<Self>) -> AnyElement {
-        let rex = &self.model.read(cx).rex;
         let mut menu = div()
             .mx_2()
             .mb_1()
@@ -1191,12 +1216,8 @@ impl Root {
             .bg(THEME.panel)
             .flex()
             .flex_col();
-        if rex.available == Some(false) {
-            return menu
-                .child(muted_line(
-                    "Terminals need Rex, which is not installed on this Mac.",
-                ))
-                .into_any_element();
+        if let Some(why) = self.model.read(cx).terminals_unavailable() {
+            return menu.child(muted_line(why)).into_any_element();
         }
         let reuse = self
             .terminals_of(&p.id, cx)
@@ -1223,11 +1244,9 @@ impl Root {
                     .child(label)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.terminal_menu = None;
-                        model.read(cx).dispatch(Action::NewTerminal {
-                            project: project.clone(),
-                            claude,
-                            reuse: reuse.clone(),
-                        });
+                        model
+                            .read(cx)
+                            .open_terminal(project.clone(), claude, reuse.clone());
                         cx.notify();
                     })),
             );

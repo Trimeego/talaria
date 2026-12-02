@@ -1,0 +1,17 @@
+[package]
+name = "talaria-terminal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Talaria's own terminals (ADR 0011): a host process owns the PTYs so they outlive the app; libghostty-vt emulates them."
+
+[dependencies]
+talaria-rex = { path = "../talaria-rex" }
+portable-pty = "0.9"
+# libghostty-vt 1.0 (stable C ABI). The bindings' released crate pins a pre-1.0 Ghostty, so this follows their
+# main branch at a fixed revision, which builds Ghostty vt-1.0.2 from source and needs Zig 0.17 on the PATH.
+libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "36a4ddd5f96aaf0138ea00915cfa5616620b531f", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true }
+tracing.workspace = true

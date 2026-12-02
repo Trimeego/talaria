@@ -11,6 +11,14 @@
 
 pub mod cli;
 
+/// Marks a terminal of Talaria's own (ADR 0011) among Rex's block ids, so both kinds share one list.
+pub const EMBEDDED_PREFIX: &str = "talaria:";
+
+/// Whether a terminal is one of Talaria's own rather than Rex's.
+pub fn is_embedded(block_id: &str) -> bool {
+    block_id.starts_with(EMBEDDED_PREFIX)
+}
+
 use std::collections::BTreeMap;
 
 use serde_json::Value;
@@ -146,6 +154,11 @@ impl Terminal {
                 Some((id, Record::from_json(r)?))
             })
             .collect();
+    }
+
+    /// Replaces all records, keyed by record id (for terminals that are not Rex's).
+    pub fn replace_records(&mut self, records: BTreeMap<String, Record>) {
+        self.records = records;
     }
 
     /// Blocked beats error beats working beats done beats idle; among equals, the newest report.

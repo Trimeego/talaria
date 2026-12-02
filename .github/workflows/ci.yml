@@ -12,6 +12,10 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+      # libghostty-vt (embedded terminals, ADR 0011) is built from Ghostty's source with Zig.
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
       # gpui compiles Metal shaders, which needs the Metal toolchain component.
       - run: xcodebuild -downloadComponent MetalToolchain || true
       - run: cargo fmt --all --check

@@ -1,0 +1,90 @@
+# 0011: Talaria's own terminals, in a host process that outlives the app
+
+Status: accepted (2026-12-02)
+
+## Context
+
+The TRD puts terminals behind one backend: Rex when it is installed, an embedded libghostty terminal when it is
+not. It asked for a libghostty spike at the start of M4, with `alacritty_terminal` as the fallback if the C API
+was not stable, and said "sessions live as long as Talaria is running; persistence across restarts is out of
+scope". During M4 the user changed that last point: embedded terminals should survive restarts. Rex is optional:
+nothing else in Talaria needs it.
+
+## Spike
+
+- libghostty-vt 1.0 shipped in November 2026 with a stable C ABI. The Rust bindings (`libghostty-vt` and
+  `libghostty-vt-sys`, uzaaft/libghostty-rs) build it from Ghostty's source with Zig. Their crates.io release
+  pins a pre-1.0 Ghostty, so Talaria follows their main branch at a fixed revision, which pins Ghostty
+  `vt-1.0.2`. That needs Zig 0.17 (`brew install zig`; CI uses `mlugg/setup-zig`). The first build fetches
+  Ghostty and takes about two minutes.
+- libghostty's formatter writes a terminal back out as VT sequences, including modes, cursor, palette,
+  scrolling region and working folder (`Extras::ALL`). A fresh terminal of the same size fed that output is the
+  same terminal. This holds for text, scrollback, the alternate screen and bracketed paste (tested in
+  `talaria-terminal/tests/host.rs`).
+- Result: libghostty, no fallback.
+
+## Decision
+
+- **A host process owns the terminals.** The app starts `talaria terminal-host` (the same binary) in its own
+  session (`setsid`). It serves `~/Library/Application Support/Talaria/terminals-v1.sock`: owner-only, in an
+  owner-only folder, peer uid checked. It quits after 30 seconds with no terminals and no app connected.
+  Quitting Talaria, a crash or an update leaves the terminals running, and the next launch reattaches. A reboot
+  or logout ends them, like any process.
+- **Each terminal is one thread in the host.** The thread owns the PTY (`portable-pty`, the user's login shell,
+  so a Finder-launched app still gets their PATH) and a libghostty terminal; libghostty's handles must stay on
+  one thread. The host's terminal:
+  - answers the program's queries (device attributes, size, xtversion, colour scheme). Only the host does, so a
+    reply is never sent twice;
+  - keeps the program's OSC 7501 status records by the spec's rules: a report replaces its record, a clear
+    removes it and everything beneath it, a new prompt drops `working` and `blocked`, and at most 256 are kept;
+  - tracks the title and working folder;
+  - on attach, resizes to the viewer's size first, then sends the formatted screen, then everything after.
+    Snapshot and subscription happen in one step on the owning thread, so nothing is missed or repeated.
+- **Protocol** (`talaria_terminal::wire`, version 1, also in the socket's name):
+  - every connection opens with one JSON request line and gets one JSON reply line;
+  - `list`, `open`, `close` stop there;
+  - `watch` continues with one line per change, carrying the whole list each time;
+  - `attach` continues with binary frames both ways (`[kind][u32 length][payload]`): output and end from the
+    host, input and resize from the app.
+  - Requests are checked before the host acts: absolute existing folder, short labels, no control characters in
+    a command. An older host can meet a newer app after an update, so this stays small and versioned.
+- **The app keeps its own libghostty copy** for drawing (`talaria-ui/src/terminal_view.rs`):
+  - rows go to gpui as styled runs on a monospace grid, wide characters on their own columns;
+  - keys go through libghostty's key encoder, so terminal modes and the Kitty keyboard protocol are respected;
+    ⌘ keys stay the app's, except ⌘C and ⌘V;
+  - mouse events go through its mouse encoder when the program asks for the mouse; Shift selects anyway;
+  - selection uses libghostty's gestures (double and triple click, Option for a rectangle) and its formatter
+    for ⌘C;
+  - paste is bracketed when the program asked, with escape characters removed.
+- **One model for both kinds.** An embedded terminal is a `talaria_rex::Terminal` with id
+  `talaria:<host id>` (`EMBEDDED_PREFIX`). Project assignment, lanes, activity, Needs you, the Dock badge, the
+  menu bar, notifications and the status socket therefore treat Rex's terminals and Talaria's alike. The
+  redaction rules of ADR 0010 apply unchanged: a program's message and the shell's title never leave the window.
+  `RexView::set` and `set_embedded` each replace only their own kind.
+- **Where terminals open** is a setting kept with the layout (`ViewPrefs.terminals`): Rex when installed (the
+  default), always Rex, or in Talaria. The UI decides, and `Action::NewTerminal { embedded }` carries the
+  decision. A Talaria terminal opens in the main pane in place of a session. End (asks twice) closes it, and so
+  does exiting the shell.
+- **Commands** (Claude Code) are typed into the login shell once it has started, as with Rex, so the user's
+  PATH and shell setup apply.
+
+## Consequences
+
+- The TRD's `TerminalBackend` trait is not a Rust trait. Both backends feed one terminal model, and only the
+  operations differ:
+  - Rex: `talaria_rex::cli`, which brings Rex forward;
+  - Talaria: `talaria_terminal::client`, which shows the pane.
+
+  A trait would add indirection without a second caller.
+- **Limit: the alternate screen.** The formatter covers the active screen only. Reattaching while a full-screen
+  program (vim, less, htop) runs restores what is on screen, but the shell history beneath it is lost for this
+  viewer. Claude Code draws inline on the main screen, so it is unaffected.
+- **Limit: shell integration.** There is none yet (no OSC 133 or OSC 7 from a stock zsh). So:
+  - a terminal's folder is where it was opened until the shell reports another;
+  - a `working` record from a program that exits without clearing it stays until a prompt is seen.
+  Injecting integration, as Ghostty does, is a later step.
+- **Limit: the socket path.** A Unix socket path has room for 103 bytes on macOS. A very long home folder makes
+  the host unable to bind, and the app says so plainly.
+- Building now needs Zig 0.17. Without it, the libghostty build script fails with a clear message.
+- Nothing a terminal shows is logged, and nothing is written to disk. Scrollback lives in memory, in the host
+  and the app.

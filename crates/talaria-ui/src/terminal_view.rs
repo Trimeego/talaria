@@ -1,0 +1,960 @@
+//! A Talaria terminal in the main pane (ADR 0011): the host owns the program; this view attaches to it,
+//! keeps its own libghostty copy of the screen, draws it, and sends keys, pastes, mouse and resizes.
+//! It attaches once it knows its size, so the host's snapshot is drawn at the size it is shown.
+//!
+//! What a terminal shows is never logged.
+
+use std::time::Instant;
+
+use gpui::{
+    canvas, div, fill, point, prelude::*, px, size, App, Bounds, ClipboardItem, Context,
+    FocusHandle, Focusable, Font, FontStyle, FontWeight, Hsla, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollDelta, ScrollWheelEvent,
+    SharedString, StrikethroughStyle, TextRun, UnderlineStyle, Window,
+};
+use libghostty_vt::{
+    key,
+    mode::Mode,
+    mouse,
+    point::{Coordinate, Point as GPoint},
+    render::{CellIterator, RenderState, RowIterator},
+    screen::CellWide,
+    selection::gesture::{DragEvent, Geometry, Gesture, PressEvent, ReleaseEvent},
+    terminal::{CursorStyle, ScrollViewport},
+    Terminal,
+};
+use talaria_terminal::{
+    client::{self, Attachment, Output},
+    wire::Size,
+};
+
+use crate::theme::{MONO, THEME};
+
+const FONT_SIZE: f32 = 13.;
+const PAD: f32 = 8.;
+
+/// Where the view is with its host terminal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Link {
+    /// Waiting to know its size.
+    Waiting,
+    Attaching,
+    Attached,
+    /// The program ended, with its code when it has one.
+    Ended(Option<u32>),
+    /// Could not attach, or the host went away.
+    Lost(String),
+}
+
+pub struct TerminalView {
+    /// The host's id for it.
+    id: String,
+    pub focus: FocusHandle,
+    term: Terminal<'static>,
+    render: RenderState<'static>,
+    rows_it: RowIterator<'static>,
+    cells_it: CellIterator<'static>,
+    keys: key::Encoder<'static>,
+    key_event: key::Event<'static>,
+    mice: mouse::Encoder<'static>,
+    mouse_event: mouse::Event<'static>,
+    gesture: Gesture<'static>,
+    press: PressEvent<'static>,
+    drag: DragEvent<'static>,
+    release: ReleaseEvent<'static>,
+    started: Instant,
+    selecting: bool,
+    attachment: Option<Attachment>,
+    link: Link,
+    /// The grid it last fitted (and told the host about).
+    grid: Option<Size>,
+    /// The canvas, in window coordinates, and one cell, from the last frame.
+    bounds: Bounds<Pixels>,
+    cell: gpui::Size<Pixels>,
+    /// Fractional lines of scrolling not yet applied.
+    scroll_rest: f32,
+}
+
+impl Focusable for TerminalView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+/// One frame's worth of what to draw, built from libghostty's render state.
+#[derive(Default)]
+struct Frame {
+    rows: Vec<RowPaint>,
+    cursor: Option<(u16, u16, CursorStyle, Hsla)>,
+}
+
+#[derive(Default)]
+struct RowPaint {
+    /// Background spans: first column, column after the last, colour.
+    bgs: Vec<(u16, u16, Hsla)>,
+    segs: Vec<Seg>,
+}
+
+#[derive(Clone, PartialEq)]
+struct Look {
+    color: Hsla,
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    strike: bool,
+}
+
+struct Seg {
+    col: u16,
+    text: String,
+    look: Look,
+}
+
+fn hsla(c: libghostty_vt::color::Rgb) -> Hsla {
+    Rgba {
+        r: f32::from(c.r) / 255.,
+        g: f32::from(c.g) / 255.,
+        b: f32::from(c.b) / 255.,
+        a: 1.,
+    }
+    .into()
+}
+
+impl TerminalView {
+    /// A view of host terminal `id`; it attaches on its first frame.
+    pub fn new(id: String, cx: &mut App) -> Option<Self> {
+        let mut term = Terminal::new(80, 24).ok()?;
+        term.set_scrollback_max_lines(Some(10_000)).ok()?;
+        let mut press = PressEvent::new().ok()?;
+        press
+            .set_repeat_interval(std::time::Duration::from_millis(500))
+            .ok()?;
+        Some(Self {
+            id,
+            focus: cx.focus_handle(),
+            term,
+            render: RenderState::new().ok()?,
+            rows_it: RowIterator::new().ok()?,
+            cells_it: CellIterator::new().ok()?,
+            keys: key::Encoder::new().ok()?,
+            key_event: key::Event::new().ok()?,
+            mice: mouse::Encoder::new().ok()?,
+            mouse_event: mouse::Event::new().ok()?,
+            gesture: Gesture::new().ok()?,
+            press,
+            drag: DragEvent::new().ok()?,
+            release: ReleaseEvent::new().ok()?,
+            started: Instant::now(),
+            selecting: false,
+            attachment: None,
+            link: Link::Waiting,
+            grid: None,
+            bounds: Bounds::default(),
+            cell: size(px(8.), px(16.)),
+            scroll_rest: 0.,
+        })
+    }
+
+    /// Fits the grid to the canvas; on the first fit, attaches.
+    fn fit(&mut self, bounds: Bounds<Pixels>, cell: gpui::Size<Pixels>, cx: &mut Context<Self>) {
+        self.bounds = bounds;
+        self.cell = cell;
+        let grid = talaria_terminal::grid(
+            f32::from(bounds.size.width),
+            f32::from(bounds.size.height),
+            f32::from(cell.width),
+            f32::from(cell.height),
+        );
+        if self.grid == Some(grid) {
+            return;
+        }
+        self.grid = Some(grid);
+        let _ = self.term.resize(
+            grid.cols,
+            grid.rows,
+            u32::from(grid.cell_w),
+            u32::from(grid.cell_h),
+        );
+        match &mut self.attachment {
+            Some(a) => a.resize(grid),
+            None if self.link == Link::Waiting => self.attach(grid, cx),
+            None => {}
+        }
+    }
+
+    fn attach(&mut self, grid: Size, cx: &mut Context<Self>) {
+        self.link = Link::Attaching;
+        let id = self.id.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { client::attach(&client::default_socket_path(), &id, grid) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let Ok(mut rx) = this.update(cx, |v, cx| {
+                match result {
+                    Ok(mut a) => {
+                        let rx = std::mem::replace(
+                            &mut a.output,
+                            tokio::sync::mpsc::unbounded_channel().1,
+                        );
+                        // A resize that came while attaching.
+                        if let Some(g) = v.grid.filter(|g| *g != grid) {
+                            a.resize(g);
+                        }
+                        v.attachment = Some(a);
+                        v.link = Link::Attached;
+                        cx.notify();
+                        Some(rx)
+                    }
+                    Err(e) => {
+                        v.link = Link::Lost(e);
+                        cx.notify();
+                        None
+                    }
+                }
+            }) else {
+                return;
+            };
+            let Some(rx) = rx.as_mut() else { return };
+            while let Some(first) = rx.recv().await {
+                let mut batch = vec![first];
+                while let Ok(more) = rx.try_recv() {
+                    batch.push(more);
+                }
+                let gone = this
+                    .update(cx, |v, cx| {
+                        for o in batch {
+                            v.take(o);
+                        }
+                        cx.notify();
+                    })
+                    .is_err();
+                if gone {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn take(&mut self, o: Output) {
+        match o {
+            Output::Data(b) => self.term.vt_write(&b),
+            Output::Ended(code) => {
+                self.attachment = None;
+                self.link = Link::Ended(code);
+            }
+            Output::Lost => {
+                self.attachment = None;
+                if matches!(self.link, Link::Attached) {
+                    self.link = Link::Lost("Lost Talaria's terminal host.".into());
+                }
+            }
+        }
+    }
+
+    fn send(&mut self, bytes: &[u8]) {
+        if let Some(a) = &mut self.attachment {
+            a.write(bytes);
+        }
+    }
+
+    /// Reads the screen into what to paint.
+    fn frame(&mut self) -> Frame {
+        let mut out = Frame::default();
+        let Ok(snap) = self.render.update(&self.term) else {
+            return out;
+        };
+        let default_fg: Hsla = THEME.text.into();
+        let default_bg: Hsla = THEME.bg.into();
+        if let Ok(c) = snap.cursor() {
+            if let (true, Some(vp)) = (c.visible, c.viewport) {
+                let color = snap
+                    .colors()
+                    .ok()
+                    .and_then(|c| c.cursor)
+                    .map(hsla)
+                    .unwrap_or(default_fg);
+                out.cursor = Some((vp.x, vp.y, c.visual_style, color));
+            }
+        }
+        let Ok(mut rows) = self.rows_it.update(&snap) else {
+            return out;
+        };
+        let mut text = String::new();
+        while let Some(row) = rows.next() {
+            let mut paint = RowPaint::default();
+            let Ok(mut cells) = self.cells_it.update(row) else {
+                out.rows.push(paint);
+                continue;
+            };
+            let mut col: u16 = 0;
+            while let Some(cell) = cells.next() {
+                let here = col;
+                col += 1;
+                let wide = cell
+                    .raw_cell()
+                    .and_then(|c| c.wide())
+                    .unwrap_or(CellWide::Narrow);
+                if matches!(wide, CellWide::SpacerTail | CellWide::SpacerHead) {
+                    continue;
+                }
+                let span = if wide == CellWide::Wide { 2 } else { 1 };
+                let style = if cell.has_styling().unwrap_or(false) {
+                    cell.style().ok()
+                } else {
+                    None
+                };
+                let mut fg = cell
+                    .fg_color()
+                    .ok()
+                    .flatten()
+                    .map(hsla)
+                    .unwrap_or(default_fg);
+                let mut bg = cell.bg_color().ok().flatten().map(hsla);
+                let inverse =
+                    style.is_some_and(|s| s.inverse) ^ cell.is_selected().unwrap_or(false);
+                if inverse {
+                    let b = bg.unwrap_or(default_bg);
+                    bg = Some(fg);
+                    fg = b;
+                }
+                if style.is_some_and(|s| s.faint) {
+                    fg.a *= 0.6;
+                }
+                if let Some(bg) = bg {
+                    match paint.bgs.last_mut() {
+                        Some((_, end, c)) if *end == here && *c == bg => *end = here + span,
+                        _ => paint.bgs.push((here, here + span, bg)),
+                    }
+                }
+                text.clear();
+                if cell.graphemes_len().unwrap_or(0) > 0 {
+                    let _ = cell.graphemes_utf8(&mut text);
+                }
+                if style.is_some_and(|s| s.invisible) || text.is_empty() {
+                    text.clear();
+                    text.push(' ');
+                }
+                let look = Look {
+                    color: fg,
+                    bold: style.is_some_and(|s| s.bold),
+                    italic: style.is_some_and(|s| s.italic),
+                    underline: style.is_some_and(|s| {
+                        !matches!(s.underline, libghostty_vt::style::Underline::None)
+                    }),
+                    strike: style.is_some_and(|s| s.strikethrough),
+                };
+                // Wide characters stand alone so each lands on its own column; narrow runs share a line.
+                match paint.segs.last_mut() {
+                    Some(s)
+                        if span == 1
+                            && s.look == look
+                            && s.col + s.text.chars().count() as u16 == here =>
+                    {
+                        s.text.push_str(&text)
+                    }
+                    _ => paint.segs.push(Seg {
+                        col: here,
+                        text: text.clone(),
+                        look,
+                    }),
+                }
+                if span == 2 {
+                    // Nothing may join a wide character's segment.
+                    paint.segs.push(Seg {
+                        col: here + 2,
+                        text: String::new(),
+                        look: Look {
+                            color: fg,
+                            bold: false,
+                            italic: false,
+                            underline: false,
+                            strike: false,
+                        },
+                    });
+                }
+            }
+            paint
+                .segs
+                .retain(|s| !s.text.trim().is_empty() || s.look.underline || s.look.strike);
+            out.rows.push(paint);
+        }
+        let _ = snap.clean();
+        out
+    }
+
+    fn mods(m: &gpui::Modifiers) -> key::Mods {
+        let mut out = key::Mods::empty();
+        if m.shift {
+            out |= key::Mods::SHIFT;
+        }
+        if m.alt {
+            out |= key::Mods::ALT;
+        }
+        if m.control {
+            out |= key::Mods::CTRL;
+        }
+        if m.platform {
+            out |= key::Mods::SUPER;
+        }
+        out
+    }
+
+    fn on_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        let ks = &ev.keystroke;
+        let m = &ks.modifiers;
+        if m.platform {
+            match ks.key.as_str() {
+                "c" => self.copy(cx),
+                "v" => self.paste(cx),
+                _ => return, // the app's: ⌘N, ⌘K, ⌘W…
+            }
+            cx.stop_propagation();
+            return;
+        }
+        if !matches!(self.link, Link::Attached) {
+            return;
+        }
+        cx.stop_propagation();
+        let Some((k, unshifted)) = map_key(&ks.key) else {
+            // A key libghostty does not name: send what it types.
+            if let Some(t) = ks.key_char.as_deref() {
+                self.send(t.as_bytes());
+            }
+            return;
+        };
+        let mods = Self::mods(m);
+        let text = ks
+            .key_char
+            .clone()
+            .filter(|t| !t.chars().any(char::is_control) && !m.control);
+        let mut consumed = key::Mods::empty();
+        if text.is_some() && unshifted != '\0' {
+            consumed |= mods & (key::Mods::SHIFT | key::Mods::ALT);
+        }
+        self.key_event
+            .set_action(if ev.is_held {
+                key::Action::Repeat
+            } else {
+                key::Action::Press
+            })
+            .set_key(k)
+            .set_mods(mods)
+            .set_consumed_mods(consumed)
+            .set_unshifted_codepoint(unshifted)
+            .set_utf8(text.clone());
+        let mut out = Vec::new();
+        let _ = self
+            .keys
+            .set_options_from_terminal(&self.term)
+            .encode_to_vec(&self.key_event, &mut out);
+        if out.is_empty() {
+            if let Some(t) = text {
+                out.extend_from_slice(t.as_bytes());
+            }
+        }
+        // Typing brings the view back to the bottom and drops a selection.
+        let _ = self.term.scroll_viewport(ScrollViewport::Bottom);
+        let _ = self.term.set_selection(None);
+        self.send(&out);
+        cx.notify();
+    }
+
+    fn copy(&mut self, cx: &mut Context<Self>) {
+        let Ok(Some(sel)) = self.term.selection() else {
+            return;
+        };
+        let Ok(mut f) = libghostty_vt::fmt::Formatter::new(&self.term) else {
+            return;
+        };
+        let ok = f
+            .set_format(libghostty_vt::fmt::Format::Plain)
+            .and_then(|f| f.set_unwrap(true))
+            .and_then(|f| f.set_selection(Some(sel)))
+            .is_ok();
+        if !ok {
+            return;
+        }
+        if let Ok(b) = f.format_alloc(None) {
+            let s = String::from_utf8_lossy(&b).into_owned();
+            if !s.is_empty() {
+                cx.write_to_clipboard(ClipboardItem::new_string(s));
+            }
+        }
+    }
+
+    fn paste(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
+            return;
+        };
+        // No escape characters from the clipboard: a pasted ESC[201~ could end bracketed paste early.
+        let clean: String = text.chars().filter(|c| *c != '\u{1b}').collect();
+        let bracketed = self.term.mode(Mode::BRACKETED_PASTE).unwrap_or(false);
+        let mut out = Vec::new();
+        if bracketed {
+            out.extend_from_slice(b"\x1b[200~");
+            out.extend_from_slice(clean.as_bytes());
+            out.extend_from_slice(b"\x1b[201~");
+        } else {
+            out.extend_from_slice(clean.replace("\r\n", "\r").replace('\n', "\r").as_bytes());
+        }
+        let _ = self.term.scroll_viewport(ScrollViewport::Bottom);
+        self.send(&out);
+        cx.notify();
+    }
+
+    /// A window position as pixels inside the canvas.
+    fn local(&self, p: gpui::Point<Pixels>) -> (f32, f32) {
+        (
+            f32::from(p.x - self.bounds.origin.x),
+            f32::from(p.y - self.bounds.origin.y),
+        )
+    }
+
+    fn viewport_point(&self, x: f32, y: f32) -> GPoint {
+        let cols = self.term.cols().unwrap_or(1);
+        let rows = self.term.rows().unwrap_or(1);
+        let cx =
+            (x / f32::from(self.cell.width)).clamp(0., f32::from(cols.saturating_sub(1))) as u16;
+        let cy =
+            (y / f32::from(self.cell.height)).clamp(0., f32::from(rows.saturating_sub(1))) as u32;
+        GPoint::Viewport(Coordinate { x: cx, y: cy })
+    }
+
+    /// Whether the program wants the mouse (and Shift is not held to select anyway).
+    fn mouse_to_program(&self, m: &gpui::Modifiers) -> bool {
+        !m.shift && self.term.is_mouse_tracking().unwrap_or(false)
+    }
+
+    fn encode_mouse(
+        &mut self,
+        action: mouse::Action,
+        button: Option<mouse::Button>,
+        pos: (f32, f32),
+        m: &gpui::Modifiers,
+        pressed: bool,
+    ) {
+        let (w, h) = (
+            f32::from(self.bounds.size.width),
+            f32::from(self.bounds.size.height),
+        );
+        self.mouse_event
+            .set_action(action)
+            .set_button(button)
+            .set_mods(Self::mods(m))
+            .set_position(mouse::Position { x: pos.0, y: pos.1 });
+        let sized = self
+            .mice
+            .set_options_from_terminal(&self.term)
+            .set_size(mouse::EncoderSize {
+                screen_width: w as u32,
+                screen_height: h as u32,
+                cell_width: f32::from(self.cell.width) as u32,
+                cell_height: f32::from(self.cell.height) as u32,
+                padding_top: 0,
+                padding_bottom: 0,
+                padding_left: 0,
+                padding_right: 0,
+            });
+        let Ok(enc) = sized else { return };
+        enc.set_any_button_pressed(pressed)
+            .set_track_last_cell(true);
+        let mut out = Vec::new();
+        let _ = self.mice.encode_to_vec(&self.mouse_event, &mut out);
+        self.send(&out);
+    }
+
+    fn on_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus);
+        let pos = self.local(ev.position);
+        if self.mouse_to_program(&ev.modifiers) {
+            self.encode_mouse(
+                mouse::Action::Press,
+                Some(mouse::Button::Left),
+                pos,
+                &ev.modifiers,
+                true,
+            );
+            return;
+        }
+        let point = self.viewport_point(pos.0, pos.1);
+        let width = f64::from(f32::from(self.cell.width));
+        let elapsed = self.started.elapsed();
+        if let Ok(grid_ref) = self.term.grid_ref(point) {
+            let sel = self
+                .press
+                .set_repeat_distance(width)
+                .and_then(|p| p.set_time(elapsed))
+                .and_then(|p| p.set_position(f64::from(pos.0), f64::from(pos.1)))
+                .and_then(|p| p.apply(&mut self.gesture, &self.term, grid_ref));
+            if let Ok(sel) = sel {
+                let _ = self.term.set_selection(sel);
+            }
+        }
+        self.selecting = true;
+        cx.notify();
+    }
+
+    fn on_move(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let pos = self.local(ev.position);
+        if self.mouse_to_program(&ev.modifiers) {
+            let pressed = ev.pressed_button.is_some();
+            let button = ev.pressed_button.map(|_| mouse::Button::Left);
+            self.encode_mouse(mouse::Action::Motion, button, pos, &ev.modifiers, pressed);
+            return;
+        }
+        if !self.selecting || ev.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
+        let point = self.viewport_point(pos.0, pos.1);
+        let geometry = Geometry {
+            columns: u32::from(self.term.cols().unwrap_or(1)),
+            cell_width: (f32::from(self.cell.width) as u32).max(1),
+            padding_left: 0,
+            screen_height: (f32::from(self.bounds.size.height) as u32).max(1),
+        };
+        if let Ok(grid_ref) = self.term.grid_ref(point) {
+            let sel = self
+                .drag
+                .set_rectangle(ev.modifiers.alt)
+                .and_then(|d| d.set_position(f64::from(pos.0), f64::from(pos.1)))
+                .and_then(|d| d.apply(&mut self.gesture, &self.term, grid_ref, geometry));
+            if let Ok(sel) = sel {
+                let _ = self.term.set_selection(sel);
+            }
+        }
+        cx.notify();
+    }
+
+    fn on_up(&mut self, ev: &MouseUpEvent, cx: &mut Context<Self>) {
+        let pos = self.local(ev.position);
+        if self.mouse_to_program(&ev.modifiers) {
+            self.encode_mouse(
+                mouse::Action::Release,
+                Some(mouse::Button::Left),
+                pos,
+                &ev.modifiers,
+                false,
+            );
+            return;
+        }
+        if self.selecting {
+            self.selecting = false;
+            let point = self.viewport_point(pos.0, pos.1);
+            let grid_ref = self.term.grid_ref(point).ok();
+            let _ = self.release.apply(&mut self.gesture, &self.term, grid_ref);
+            cx.notify();
+        }
+    }
+
+    fn on_scroll(&mut self, ev: &ScrollWheelEvent, cx: &mut Context<Self>) {
+        let lines = match ev.delta {
+            ScrollDelta::Lines(p) => p.y,
+            ScrollDelta::Pixels(p) => f32::from(p.y) / f32::from(self.cell.height).max(1.),
+        };
+        self.scroll_rest += lines;
+        let whole = self.scroll_rest.trunc();
+        if whole == 0. {
+            return;
+        }
+        self.scroll_rest -= whole;
+        if self.mouse_to_program(&ev.modifiers) {
+            let pos = self.local(ev.position);
+            let button = if whole > 0. {
+                mouse::Button::Four
+            } else {
+                mouse::Button::Five
+            };
+            for _ in 0..(whole.abs() as usize).min(10) {
+                self.encode_mouse(
+                    mouse::Action::Press,
+                    Some(button),
+                    pos,
+                    &ev.modifiers,
+                    false,
+                );
+                self.encode_mouse(
+                    mouse::Action::Release,
+                    Some(button),
+                    pos,
+                    &ev.modifiers,
+                    false,
+                );
+            }
+        } else if self.term.active_screen().ok() == Some(libghostty_vt::screen::Screen::Alternate) {
+            // A full-screen program that does not take the mouse: arrow keys, as other terminals do.
+            let up = whole > 0.;
+            let seq: &[u8] = match (up, self.term.mode(Mode::DECCKM).unwrap_or(false)) {
+                (true, true) => b"\x1bOA",
+                (true, false) => b"\x1b[A",
+                (false, true) => b"\x1bOB",
+                (false, false) => b"\x1b[B",
+            };
+            for _ in 0..(whole.abs() as usize).min(10) {
+                self.send(seq);
+            }
+        } else {
+            let _ = self
+                .term
+                .scroll_viewport(ScrollViewport::Delta(-(whole as isize)));
+            cx.notify();
+        }
+    }
+
+    fn banner(&self) -> Option<String> {
+        match &self.link {
+            Link::Ended(Some(0)) | Link::Ended(None) => Some("This terminal has ended.".into()),
+            Link::Ended(Some(code)) => Some(format!("This terminal has ended (exit code {code}).")),
+            Link::Lost(e) => Some(e.clone()),
+            _ => None,
+        }
+    }
+}
+
+fn mono(bold: bool, italic: bool) -> Font {
+    let mut f = gpui::font(MONO);
+    if bold {
+        f.weight = FontWeight::BOLD;
+    }
+    if italic {
+        f.style = FontStyle::Italic;
+    }
+    f
+}
+
+impl Render for TerminalView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.entity().downgrade();
+        let focused = self.focus.is_focused(_window);
+        let banner = self.banner();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(THEME.bg)
+            .child(
+                div()
+                    .id(SharedString::from(format!("term-{}", self.id)))
+                    .flex_1()
+                    .min_h_0()
+                    .p(px(PAD))
+                    .track_focus(&self.focus)
+                    .key_context("Terminal")
+                    .cursor_text()
+                    .on_key_down(cx.listener(|v, ev: &KeyDownEvent, _, cx| v.on_key(ev, cx)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|v, ev: &MouseDownEvent, w, cx| v.on_down(ev, w, cx)),
+                    )
+                    .on_mouse_move(cx.listener(|v, ev: &MouseMoveEvent, _, cx| v.on_move(ev, cx)))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|v, ev: &MouseUpEvent, _, cx| v.on_up(ev, cx)),
+                    )
+                    .on_scroll_wheel(
+                        cx.listener(|v, ev: &ScrollWheelEvent, _, cx| v.on_scroll(ev, cx)),
+                    )
+                    .child(
+                        canvas(
+                            move |bounds, window, cx| {
+                                let font_size = px(FONT_SIZE);
+                                let ts = window.text_system();
+                                let id = ts.resolve_font(&mono(false, false));
+                                let width = ts
+                                    .advance(id, font_size, 'M')
+                                    .map(|s| s.width)
+                                    .unwrap_or(px(8.));
+                                let cell = size(width, px((FONT_SIZE * 1.3).round()));
+                                this.update(cx, |v, cx| {
+                                    v.fit(bounds, cell, cx);
+                                    (v.frame(), cell)
+                                })
+                                .unwrap_or_else(|_| (Frame::default(), cell))
+                            },
+                            move |bounds,
+                                  (frame, cell): (Frame, gpui::Size<Pixels>),
+                                  window,
+                                  cx| {
+                                let font_size = px(FONT_SIZE);
+                                let origin = bounds.origin;
+                                let at = |col: u16, row: usize| {
+                                    point(
+                                        origin.x + cell.width * f32::from(col),
+                                        origin.y + cell.height * row as f32,
+                                    )
+                                };
+                                for (y, row) in frame.rows.iter().enumerate() {
+                                    for &(a, b, c) in &row.bgs {
+                                        window.paint_quad(fill(
+                                            Bounds::new(
+                                                at(a, y),
+                                                size(cell.width * f32::from(b - a), cell.height),
+                                            ),
+                                            c,
+                                        ));
+                                    }
+                                }
+                                if let Some((x, y, style, color)) = frame.cursor {
+                                    let o = at(x, usize::from(y));
+                                    let b = match (focused, style) {
+                                        (true, CursorStyle::Bar) => {
+                                            Bounds::new(o, size(px(2.), cell.height))
+                                        }
+                                        (true, CursorStyle::Underline) => Bounds::new(
+                                            point(o.x, o.y + cell.height - px(2.)),
+                                            size(cell.width, px(2.)),
+                                        ),
+                                        _ => Bounds::new(o, cell),
+                                    };
+                                    if focused && !matches!(style, CursorStyle::BlockHollow) {
+                                        let mut c = color;
+                                        c.a *= 0.75;
+                                        window.paint_quad(fill(b, c));
+                                    } else {
+                                        window.paint_quad(gpui::outline(
+                                            b,
+                                            color,
+                                            gpui::BorderStyle::Solid,
+                                        ));
+                                    }
+                                }
+                                for (y, row) in frame.rows.iter().enumerate() {
+                                    for s in &row.segs {
+                                        let run = TextRun {
+                                            len: s.text.len(),
+                                            font: mono(s.look.bold, s.look.italic),
+                                            color: s.look.color,
+                                            background_color: None,
+                                            underline: s.look.underline.then(|| UnderlineStyle {
+                                                thickness: px(1.),
+                                                color: Some(s.look.color),
+                                                wavy: false,
+                                            }),
+                                            strikethrough: s.look.strike.then(|| {
+                                                StrikethroughStyle {
+                                                    thickness: px(1.),
+                                                    color: Some(s.look.color),
+                                                }
+                                            }),
+                                        };
+                                        let line = window.text_system().shape_line(
+                                            SharedString::from(s.text.clone()),
+                                            font_size,
+                                            &[run],
+                                            None,
+                                        );
+                                        let _ = line.paint(at(s.col, y), cell.height, window, cx);
+                                    }
+                                }
+                            },
+                        )
+                        .size_full(),
+                    ),
+            )
+            .when_some(banner, |d, b| {
+                d.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .border_t_1()
+                        .border_color(THEME.border)
+                        .text_sm()
+                        .text_color(THEME.muted)
+                        .child(b),
+                )
+            })
+    }
+}
+
+/// gpui's key name to libghostty's key and the character it types unshifted ('\0' for none).
+fn map_key(k: &str) -> Option<(key::Key, char)> {
+    use key::Key as K;
+    let named = match k {
+        "enter" => K::Enter,
+        "tab" => K::Tab,
+        "space" => return Some((K::Space, ' ')),
+        "backspace" => K::Backspace,
+        "escape" => K::Escape,
+        "delete" => K::Delete,
+        "insert" => K::Insert,
+        "up" => K::ArrowUp,
+        "down" => K::ArrowDown,
+        "left" => K::ArrowLeft,
+        "right" => K::ArrowRight,
+        "home" => K::Home,
+        "end" => K::End,
+        "pageup" => K::PageUp,
+        "pagedown" => K::PageDown,
+        "f1" => K::F1,
+        "f2" => K::F2,
+        "f3" => K::F3,
+        "f4" => K::F4,
+        "f5" => K::F5,
+        "f6" => K::F6,
+        "f7" => K::F7,
+        "f8" => K::F8,
+        "f9" => K::F9,
+        "f10" => K::F10,
+        "f11" => K::F11,
+        "f12" => K::F12,
+        _ => {
+            let mut chars = k.chars();
+            let (Some(c), None) = (chars.next(), chars.next()) else {
+                return None;
+            };
+            let key = match c {
+                'a' => K::A,
+                'b' => K::B,
+                'c' => K::C,
+                'd' => K::D,
+                'e' => K::E,
+                'f' => K::F,
+                'g' => K::G,
+                'h' => K::H,
+                'i' => K::I,
+                'j' => K::J,
+                'k' => K::K,
+                'l' => K::L,
+                'm' => K::M,
+                'n' => K::N,
+                'o' => K::O,
+                'p' => K::P,
+                'q' => K::Q,
+                'r' => K::R,
+                's' => K::S,
+                't' => K::T,
+                'u' => K::U,
+                'v' => K::V,
+                'w' => K::W,
+                'x' => K::X,
+                'y' => K::Y,
+                'z' => K::Z,
+                '0' => K::Digit0,
+                '1' => K::Digit1,
+                '2' => K::Digit2,
+                '3' => K::Digit3,
+                '4' => K::Digit4,
+                '5' => K::Digit5,
+                '6' => K::Digit6,
+                '7' => K::Digit7,
+                '8' => K::Digit8,
+                '9' => K::Digit9,
+                '-' => K::Minus,
+                '=' => K::Equal,
+                '[' => K::BracketLeft,
+                ']' => K::BracketRight,
+                '\\' => K::Backslash,
+                ';' => K::Semicolon,
+                '\'' => K::Quote,
+                ',' => K::Comma,
+                '.' => K::Period,
+                '/' => K::Slash,
+                '`' => K::Backquote,
+                _ => return None,
+            };
+            return Some((key, c));
+        }
+    };
+    Some((named, '\0'))
+}

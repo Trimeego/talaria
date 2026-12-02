@@ -47,8 +47,10 @@ pub enum UiUpdate {
     Machines(Vec<SshHost>, Vec<String>),
     /// Show this profile (restored from the last run).
     Show(String),
-    /// A change to what Talaria knows of this Mac's Rex terminals.
+    /// A change to what Talaria knows of this Mac's terminals (Rex's and its own).
     Rex(RexApply),
+    /// Show one of Talaria's own terminals in the main pane, by block id.
+    ShowTerminal(String),
 }
 
 pub type RexApply = Box<dyn FnOnce(&mut talaria_core::terminals::RexView) + Send>;
@@ -378,6 +380,7 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
     let mut view = saved.view;
     let mut rex_sessions = saved.rex_sessions.clone();
     start_rex(ui.clone(), saved.rex_sessions.clone());
+    start_embedded(ui.clone());
     let _ = ui.send(UiUpdate::View(view));
     tokio::spawn(async move {
         let mut active: Option<String> = first_active;
@@ -527,7 +530,32 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
             Action::NewTerminal {
                 project,
                 claude,
+                embedded: true,
+                ..
+            } => {
+                let ui = ui.clone();
+                tokio::task::spawn_blocking(move || new_embedded(&ui, &project, claude));
+                continue;
+            }
+            Action::CloseTerminal(block) => {
+                if let Some(id) = talaria_terminal::host_id(&block).map(str::to_owned) {
+                    let ui = ui.clone();
+                    tokio::task::spawn_blocking(move || {
+                        if let Err(e) = talaria_terminal::client::close(
+                            &talaria_terminal::client::default_socket_path(),
+                            &id,
+                        ) {
+                            let _ = ui.send(UiUpdate::Rex(Box::new(move |v| v.error = Some(e))));
+                        }
+                    });
+                }
+                continue;
+            }
+            Action::NewTerminal {
+                project,
+                claude,
                 reuse,
+                embedded: false,
             } => {
                 let (ui, profile) = (ui.clone(), profile.clone());
                 tokio::spawn(
@@ -652,6 +680,95 @@ fn start_rex(ui: UnboundedSender<UiUpdate>, sessions: std::collections::BTreeMap
             }
         }
     });
+}
+
+/// Follows Talaria's own terminals (ADR 0011): while a host runs, every change to its list; when none
+/// does, an empty list, looking again each second (the app starts one when a terminal is opened).
+pub fn start_embedded(ui: UnboundedSender<UiUpdate>) {
+    std::thread::spawn(move || {
+        let path = talaria_terminal::client::default_socket_path();
+        let mut had = true;
+        loop {
+            match talaria_terminal::client::watch(&path) {
+                Ok(mut rx) => {
+                    while let Some(list) = rx.blocking_recv() {
+                        let ts = talaria_rex::Terminals {
+                            list: list.iter().map(talaria_terminal::to_terminal).collect(),
+                        };
+                        had = true;
+                        if ui
+                            .send(UiUpdate::Rex(Box::new(move |v| v.set_embedded(ts))))
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
+                }
+                Err(_) if had => {
+                    had = false;
+                    if ui
+                        .send(UiUpdate::Rex(Box::new(|v| {
+                            v.set_embedded(Default::default())
+                        })))
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+                Err(_) => {}
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
+}
+
+/// Opens one of Talaria's own terminals in a project's folder (starting the host if it is not
+/// running), then shows it. Claude Code is typed into the login shell, so the user's PATH applies.
+fn new_embedded(
+    ui: &UnboundedSender<UiUpdate>,
+    project: &talaria_core::projects::ProjectSummary,
+    claude: bool,
+) {
+    let fail = |e: String| {
+        let _ = ui.send(UiUpdate::Rex(Box::new(move |v| v.error = Some(e))));
+    };
+    let Some(dir) = project
+        .path
+        .clone()
+        .or_else(|| project.folders.first().cloned())
+    else {
+        return fail("This project has no folder to open a terminal in.".into());
+    };
+    let path = talaria_terminal::client::default_socket_path();
+    let exe = match std::env::current_exe() {
+        Ok(e) => e,
+        Err(e) => return fail(format!("Could not find Talaria's own executable: {e}")),
+    };
+    if let Err(e) = talaria_terminal::client::ensure_host(&path, &exe) {
+        return fail(e);
+    }
+    let (label, run) = if claude {
+        ("Claude Code", Some("claude"))
+    } else {
+        ("Terminal", None)
+    };
+    // The pane resizes it as it attaches.
+    let size = talaria_terminal::wire::Size {
+        cols: 100,
+        rows: 30,
+        cell_w: 8,
+        cell_h: 17,
+    };
+    match talaria_terminal::client::open(&path, &dir, label, run, size) {
+        Ok(id) => {
+            let _ = ui.send(UiUpdate::Rex(Box::new(|v| v.error = None)));
+            let _ = ui.send(UiUpdate::ShowTerminal(format!(
+                "{}{id}",
+                talaria_rex::EMBEDDED_PREFIX
+            )));
+        }
+        Err(e) => fail(e),
+    }
 }
 
 /// Opens a terminal for a project in its Rex session (made on first use, named after the project),
@@ -1375,6 +1492,7 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         | Action::RemoveRemote(_)
         | Action::SetView(_)
         | Action::NewTerminal { .. }
+        | Action::CloseTerminal(_)
         | Action::FocusTerminal(_) => {}
         Action::RefreshList => refresh_list(sup, &ui).await,
         Action::LoadProjects => refresh_projects(sup, &ui).await,

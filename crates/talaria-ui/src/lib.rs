@@ -5,6 +5,7 @@ mod composer;
 mod icons;
 mod quick;
 mod root;
+mod terminal_view;
 mod theme;
 
 use std::collections::HashMap;
@@ -182,9 +183,13 @@ pub enum Action {
         project: talaria_core::projects::ProjectSummary,
         claude: bool,
         reuse: Option<String>,
+        /// In Talaria's own terminal rather than Rex (ADR 0011).
+        embedded: bool,
     },
     /// Bring Rex forward at a terminal.
     FocusTerminal(talaria_rex::Terminal),
+    /// End one of Talaria's own terminals (its program, and the terminal with it), by block id.
+    CloseTerminal(String),
     Interrupt {
         session_id: String,
         execution_generation: i64,
@@ -241,8 +246,10 @@ pub struct Model {
     pub ssh_suggestions: Vec<String>,
     /// The window layout and the sidebar's grouping.
     pub view: talaria_core::projects::ViewPrefs,
-    /// This Mac's Rex terminals (shown in projects of local profiles).
+    /// This Mac's terminals, Rex's and Talaria's own (shown in projects of local profiles).
     pub rex: talaria_core::terminals::RexView,
+    /// The block id of the Talaria terminal in the main pane (shown while no session is selected).
+    pub terminal: Option<String>,
     actions: UnboundedSender<Dispatch>,
 }
 
@@ -259,8 +266,48 @@ impl Model {
             ssh_suggestions: Vec::new(),
             view: Default::default(),
             rex: Default::default(),
+            terminal: None,
             actions,
         }
+    }
+
+    /// Shows one of Talaria's own terminals in the main pane, in place of a session.
+    pub fn show_terminal(&mut self, block_id: &str, cx: &mut Context<Self>) {
+        self.rex.mark_seen(block_id);
+        self.terminal = Some(block_id.to_owned());
+        self.state.selected = None;
+        self.state.manage.panel = None;
+        cx.emit(Changed);
+        cx.notify();
+    }
+
+    /// The terminal shown in the main pane, if one is.
+    pub fn shown_terminal(&self) -> Option<&str> {
+        let shown = self.state.selected.is_none() && self.state.manage.panel.is_none();
+        self.terminal.as_deref().filter(|_| shown)
+    }
+
+    /// Opens a terminal in a project's folder, in Rex or in Talaria as the setting says.
+    pub fn open_terminal(
+        &self,
+        project: talaria_core::projects::ProjectSummary,
+        claude: bool,
+        reuse: Option<String>,
+    ) {
+        let embedded = !self.view.terminals.uses_rex(self.rex.available);
+        self.dispatch(Action::NewTerminal {
+            project,
+            claude,
+            reuse: reuse.filter(|_| !embedded),
+            embedded,
+        });
+    }
+
+    /// Why no terminal can open, when none can: Rex is chosen but not installed.
+    pub fn terminals_unavailable(&self) -> Option<&'static str> {
+        (self.view.terminals == talaria_core::terminals::TerminalBackend::Rex
+            && self.rex.available == Some(false))
+        .then_some("Terminals are set to open in Rex, which is not installed on this Mac.")
     }
 
     /// Sends an action for the profile on screen.

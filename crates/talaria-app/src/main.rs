@@ -13,6 +13,17 @@ use tokio::sync::mpsc::unbounded_channel;
 fn main() {
     // `talaria status ...` is a command-line client of the running app, not a second app.
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // The terminal host (ADR 0011): started by the app in a session of its own, it owns the terminals'
+    // PTYs so they outlive the app. It comes before the one-Talaria check: it is not a second app.
+    if args.first().map(String::as_str) == Some("terminal-host") {
+        let path = talaria_terminal::client::default_socket_path();
+        if let Err(e) = talaria_terminal::host::run(&path, Some(talaria_terminal::host::IDLE_EXIT))
+        {
+            eprintln!("terminal host: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if let Some(code) = talaria_status::cli::run(&args) {
         std::process::exit(i32::from(code));
     }
@@ -97,6 +108,11 @@ fn main() {
                                 macos::MacEvent::QuickEntry => {
                                     return talaria_ui::open_quick_entry(cx, model2.clone());
                                 }
+                                macos::MacEvent::Terminal(block)
+                                    if talaria_rex::is_embedded(&block) =>
+                                {
+                                    m.show_terminal(&block, cx);
+                                }
                                 macos::MacEvent::Terminal(block) => {
                                     // Rex comes forward, not Talaria.
                                     if let Some(t) = m.rex.get(&block).cloned() {
@@ -170,8 +186,23 @@ fn main() {
                                 m.set_machines(hosts, suggestions, cx)
                             }
                             backend::UiUpdate::Show(name) => m.switch_profile(&name, cx),
+                            backend::UiUpdate::ShowTerminal(block) => m.show_terminal(&block, cx),
                             backend::UiUpdate::Rex(apply) => {
                                 apply(&mut m.rex);
+                                // For screenshots: show the first of Talaria's own terminals on launch.
+                                if m.terminal.is_none()
+                                    && std::env::var_os("TALARIA_SHOW_TERMINAL").is_some()
+                                {
+                                    let first = m
+                                        .rex
+                                        .terminals
+                                        .list
+                                        .iter()
+                                        .find(|t| talaria_rex::is_embedded(&t.block_id));
+                                    if let Some(b) = first.map(|t| t.block_id.clone()) {
+                                        m.show_terminal(&b, cx);
+                                    }
+                                }
                                 let items: Vec<_> = terminal_items(m)
                                     .into_iter()
                                     .map(|t| talaria_status::Item {

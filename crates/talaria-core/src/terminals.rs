@@ -42,7 +42,39 @@ impl TerminalActivity {
     }
 }
 
-/// What Talaria knows of Rex.
+/// Where new terminals open (ADR 0011). Remembered with the layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TerminalBackend {
+    /// In Rex when it is installed, otherwise in Talaria.
+    #[default]
+    Auto,
+    Rex,
+    /// In Talaria's own terminals, Rex or not.
+    Embedded,
+}
+
+impl TerminalBackend {
+    /// Whether a new terminal goes to Rex, given whether Rex is on this Mac (None: not looked yet).
+    pub fn uses_rex(self, rex_available: Option<bool>) -> bool {
+        match self {
+            Self::Rex => true,
+            Self::Embedded => false,
+            Self::Auto => rex_available == Some(true),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Terminals: Rex when installed",
+            Self::Rex => "Terminals: always Rex",
+            Self::Embedded => "Terminals: in Talaria",
+        }
+    }
+}
+
+/// What Talaria knows of its terminals: Rex's and its own, in one list (ids of its own carry
+/// [`talaria_rex::EMBEDDED_PREFIX`]).
 #[derive(Debug, Clone, Default)]
 pub struct RexView {
     /// None until Talaria has looked; false when there is no `rex` on this Mac.
@@ -55,26 +87,44 @@ pub struct RexView {
     /// Per terminal, the report time of a `done` the user has seen.
     seen: HashMap<String, String>,
     primed: bool,
+    primed_embedded: bool,
 }
 
 impl RexView {
     /// Takes a fresh list. On the first one, anything already `done` counts as seen: Talaria was not
     /// running when it finished, and a wall of "Finished" on launch would mean nothing.
     pub fn set(&mut self, ts: Terminals) {
-        if !self.primed {
+        let first = !std::mem::replace(&mut self.primed, true);
+        self.replace(ts, first, false);
+        self.available = Some(true);
+        self.error = None;
+    }
+
+    /// Takes a fresh list of Talaria's own terminals, keeping Rex's. The first list after launch is
+    /// primed like Rex's: what finished while Talaria was closed is not news.
+    pub fn set_embedded(&mut self, ts: Terminals) {
+        let first = !std::mem::replace(&mut self.primed_embedded, true);
+        self.replace(ts, first, true);
+    }
+
+    /// Replaces one kind of terminal (embedded or Rex's) with `ts`, keeping the other.
+    fn replace(&mut self, ts: Terminals, prime: bool, embedded: bool) {
+        if prime {
             for t in &ts.list {
                 let s = t.status();
                 if s.state == State::Done {
                     self.seen.insert(t.block_id.clone(), s.updated_at);
                 }
             }
-            self.primed = true;
         }
+        let mut list: Vec<Terminal> = std::mem::take(&mut self.terminals.list)
+            .into_iter()
+            .filter(|t| talaria_rex::is_embedded(&t.block_id) != embedded)
+            .collect();
+        list.extend(ts.list);
         self.seen
-            .retain(|b, _| ts.list.iter().any(|t| &t.block_id == b));
-        self.terminals = ts;
-        self.available = Some(true);
-        self.error = None;
+            .retain(|b, _| list.iter().any(|t| &t.block_id == b));
+        self.terminals = Terminals { list };
     }
 
     pub fn get(&self, block: &str) -> Option<&Terminal> {
@@ -190,6 +240,42 @@ pub fn display_name(t: &Terminal) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn rex_and_embedded_lists_replace_only_their_own_and_the_setting_picks_a_backend() {
+        let mut v = RexView::default();
+        v.set(Terminals {
+            list: vec![term("block:r", "s", "/w", "idle", "1")],
+        });
+        v.set_embedded(Terminals {
+            list: vec![term("talaria:a-1", "talaria", "/w", "done", "1")],
+        });
+        assert_eq!(v.terminals.list.len(), 2);
+        let e = v.get("talaria:a-1").unwrap().clone();
+        assert_eq!(
+            v.activity(&e),
+            TerminalActivity::Idle,
+            "done before launch is not news"
+        );
+        v.set(Terminals::default());
+        assert_eq!(v.terminals.list.len(), 1, "a Rex list keeps Talaria's own");
+        v.set_embedded(Terminals {
+            list: vec![term("talaria:a-1", "talaria", "/w", "done", "2")],
+        });
+        let e = v.get("talaria:a-1").unwrap().clone();
+        assert_eq!(v.activity(&e), TerminalActivity::Finished);
+        v.set_embedded(Terminals::default());
+        assert!(v.terminals.list.is_empty());
+
+        use TerminalBackend as B;
+        assert!(B::Auto.uses_rex(Some(true)));
+        assert!(!B::Auto.uses_rex(Some(false)));
+        assert!(!B::Auto.uses_rex(None));
+        assert!(B::Rex.uses_rex(Some(false)));
+        assert!(!B::Embedded.uses_rex(Some(true)));
+        let prefs: crate::projects::ViewPrefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(prefs.terminals, B::Auto, "older state files read as Auto");
+    }
 
     fn term(block: &str, session: &str, cwd: &str, state: &str, at: &str) -> Terminal {
         let mut t = Terminal::new(block, session);

@@ -118,7 +118,7 @@ impl Root {
                 .find(|p| &p.id == id && p.path.is_some() && !p.is_home)
         });
         let local = talaria_core::machines::split(&m.state.profile).1.is_none();
-        if let (Some(p), true, false) = (entered, local, m.rex.available == Some(false)) {
+        if let (Some(p), true, None) = (entered, local, m.terminals_unavailable()) {
             out.push(cmd(
                 &format!("New terminal in {}", p.name),
                 Entry::NewTerminal(Box::new(p.clone()), false),
@@ -215,11 +215,7 @@ impl Root {
                     .terminals_of(&project.id, cx)
                     .first()
                     .map(|t| t.session_id.clone());
-                model.read(cx).dispatch(Action::NewTerminal {
-                    project: *project,
-                    claude,
-                    reuse,
-                });
+                model.read(cx).open_terminal(*project, claude, reuse);
             }
         }
     }
