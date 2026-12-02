@@ -64,8 +64,9 @@ impl Hub {
                 },
                 None => Record {
                     v: VERSION,
-                    connection: LOCAL.into(),
-                    profile: profile.to_owned(),
+                    // A remote's key is `<profile>@<ssh alias>` (ADR 0009): the alias is the connection.
+                    connection: profile.split_once('@').map_or(LOCAL, |(_, m)| m).into(),
+                    profile: profile.split_once('@').map_or(profile, |(p, _)| p).into(),
                     session_id: it.session_id.clone(),
                     title: it.title.clone(),
                     state: it.state,
@@ -183,6 +184,22 @@ mod tests {
             .last()
             .unwrap()
             .contains(r#""aggregate":"error""#));
+    }
+
+    #[test]
+    fn a_remote_session_names_its_machine_as_the_connection() {
+        let hub = Hub::new();
+        let (_, mut rx) = hub.subscribe();
+        hub.publish("default@lab", &[item("a", State::Working)]);
+        hub.publish("default", &[item("a", State::Idle)]);
+        let sent = drain(&mut rx);
+        assert!(
+            sent[0].contains(r#""connection":"lab","profile":"default""#),
+            "{sent:?}"
+        );
+        assert!(sent
+            .iter()
+            .any(|l| l.contains(r#""connection":"local","profile":"default""#)));
     }
 
     #[test]

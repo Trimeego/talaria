@@ -24,6 +24,8 @@ Live fixtures come from a throwaway `HERMES_HOME`: look at them before committin
 
 ## Crate rules
 
+- SSH remotes (`talaria_gateway::ssh`, `talaria_core::machines`, ADR 0009): a remote connection's key is `<profile>@<ssh alias>` (profile names never contain `@`); everything keyed by profile (states, drafts, status, actions) takes it as is. ssh runs with `BatchMode=yes` and a Talaria-owned `ControlPath`; every alias, path and profile is checked against a plain character set before it reaches ssh or a shell. Remotes are saved in `remotes.json` beside the state file. `TALARIA_SSH=<path>` swaps the ssh binary; `scripts/fake_ssh.py` stands in for a remote (it runs the command here and does the forward itself).
+
 - Control socket (`talaria_status::control`, `control.sock`, 0600, peer uid checked): one JSON request and reply per connection for `talaria open|send|sessions`; requests are validated before the app sees them, and the app answers on the UI thread (`talaria-app/src/control.rs`). `Action::SendExternal` opens a session only if its view is not `resumed`, since re-resuming rebuilds the transcript. To drive the real app without touching the user's state: `HOME=<tmp> HERMES_HOME=<tmp hermes home> target/debug/talaria`, then the CLI with the same `HOME`.
 - `talaria-status`: the status socket (`~/Library/Application Support/Talaria/status.sock`, 0600, read-only, no transcript text) and the `talaria status` client. gpui-free. The app binary runs CLI subcommands before starting the window.
 - Model/reasoning picks go through `session.mutate` (`Mutation::Model`/`Reasoning`), fenced on revision AND `execution_generation`; a mid-turn pick returns `status: deferred`. A real gateway reports an unpinned reasoning effort as `""`, not null.

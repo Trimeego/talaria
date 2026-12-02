@@ -116,6 +116,7 @@ impl Root {
             Panel::Tools => self.tools_view(cx),
             Panel::Mcp => self.mcp_view(cx),
             Panel::Commands => self.commands_view(cx),
+            Panel::Machines => self.machines_view(cx),
         };
         div()
             .flex_1()
@@ -665,6 +666,248 @@ impl Root {
             ))
             .child(body)
             .into_any_element()
+    }
+
+    fn machines_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use talaria_core::machines::{key, Health, LOCAL_NAME};
+        let (hosts, suggestions, local_health) = {
+            let m = self.model.read(cx);
+            (
+                m.machines.clone(),
+                m.ssh_suggestions.clone(),
+                m.machine_health(None),
+            )
+        };
+        let health_color = |h: &Health| match h {
+            Health::Connected => THEME.ok,
+            Health::Connecting | Health::Retrying(_) => THEME.working,
+            Health::Failed(_) => THEME.error,
+            Health::Idle => THEME.muted,
+        };
+        let confirm = self.confirm_remove.clone();
+        let mut list = div().flex().flex_col().gap_2().child(
+            row_box().child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(LOCAL_NAME),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(health_color(&local_health))
+                            .child(local_health.label()),
+                    ),
+            ),
+        );
+        for h in &hosts {
+            let health = self.model.read(cx).machine_health(Some(&h.alias));
+            let rm_key = format!("machine:{}", h.alias);
+            let confirming = confirm.as_deref() == Some(rm_key.as_str());
+            let (open_model, root) = (self.model.clone(), cx.entity());
+            let (alias_open, alias_rm, rm_key2) =
+                (h.alias.clone(), h.alias.clone(), rm_key.clone());
+            let mut detail = format!("ssh {}", h.alias);
+            if let Some(p) = &h.hermes {
+                detail.push_str(&format!(" · hermes: {p}"));
+            }
+            if let Some(p) = &h.hermes_home {
+                detail.push_str(&format!(" · HERMES_HOME: {p}"));
+            }
+            if h.auto_connect {
+                detail.push_str(" · connects at launch");
+            }
+            list = list.child(
+                row_box()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(h.name.clone()),
+                            )
+                            .child(
+                                link(format!("machine-open-{}", h.alias), "Open", THEME.link)
+                                    .on_click(move |_, _, cx| {
+                                        let k = key(
+                                            talaria_core::app::DEFAULT_PROFILE,
+                                            Some(&alias_open),
+                                        );
+                                        open_model.update(cx, |m, cx| {
+                                            m.switch_profile(&k, cx);
+                                            m.dispatch(Action::ShowPanel(None));
+                                        })
+                                    }),
+                            )
+                            .child(
+                                link(
+                                    format!("machine-rm-{}", h.alias),
+                                    if confirming {
+                                        "Click again to remove"
+                                    } else {
+                                        "Remove"
+                                    },
+                                    if confirming { THEME.error } else { THEME.muted },
+                                )
+                                .on_click(move |_, _, cx| {
+                                    let (alias, k) = (alias_rm.clone(), rm_key2.clone());
+                                    root.update(cx, |this, cx| {
+                                        this.confirm_then(k, cx, move |this, cx| {
+                                            this.model
+                                                .read(cx)
+                                                .dispatch(Action::RemoveRemote(alias))
+                                        })
+                                    })
+                                }),
+                            ),
+                    )
+                    .child(muted(detail))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(health_color(&health))
+                            .child(health.label()),
+                    ),
+            );
+        }
+        let auto = self.machine_auto;
+        let note = self.machine_note.clone();
+        let fresh: Vec<String> = suggestions
+            .into_iter()
+            .filter(|s| !hosts.iter().any(|h| &h.alias == s))
+            .collect();
+        let form = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded_md()
+            .bg(THEME.panel)
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Add a machine"),
+            )
+            .when(!fresh.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_1()
+                        .child(muted("From ~/.ssh/config:"))
+                        .children(fresh.into_iter().map(|alias| {
+                            let root = cx.entity();
+                            let a = alias.clone();
+                            link(format!("machine-suggest-{alias}"), alias, THEME.link).on_click(
+                                move |_, _, cx| {
+                                    let a = a.clone();
+                                    root.update(cx, |this, cx| {
+                                        this.machine_alias.update(cx, |c, cx| c.set_text(&a, cx));
+                                        if this.machine_name.read(cx).text().trim().is_empty() {
+                                            this.machine_name
+                                                .update(cx, |c, cx| c.set_text(&a, cx));
+                                        }
+                                        cx.notify();
+                                    })
+                                },
+                            )
+                        })),
+                )
+            })
+            .child(field("Name", self.machine_name.clone()))
+            .child(field("SSH host", self.machine_alias.clone()))
+            .child(field("hermes", self.machine_hermes.clone()))
+            .child(field("Home", self.machine_home.clone()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        link(
+                            "machine-auto",
+                            if auto {
+                                "☑ Connect at launch"
+                            } else {
+                                "☐ Connect at launch"
+                            },
+                            THEME.text,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.machine_auto = !this.machine_auto;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        link("machine-add", "Add machine", THEME.link)
+                            .on_click(cx.listener(|this, _, _, cx| this.add_machine(cx))),
+                    )
+                    .when_some(note, |d, n| {
+                        d.child(div().text_sm().text_color(THEME.error).child(n))
+                    }),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(muted(
+                "Talaria reaches another machine with your Mac's own ssh and signs in by itself, so the machine \
+                 must accept a key from your SSH agent (or one whose passphrase is saved in Keychain), and its \
+                 host key must already be known. Check first that `ssh <host>` works in Terminal without asking \
+                 anything. Password sign-in is not supported. Hermes must already be installed there; Talaria \
+                 installs nothing.",
+            ))
+            .child(list)
+            .child(form)
+            .into_any_element()
+    }
+
+    /// Checks the Add a machine form and sends it; the backend saves it and lists it.
+    pub(super) fn add_machine(&mut self, cx: &mut Context<Self>) {
+        let text = |e: &gpui::Entity<crate::composer::Composer>, cx: &Context<Self>| {
+            let t = e.read(cx).text().trim().to_owned();
+            (!t.is_empty()).then_some(t)
+        };
+        let alias = text(&self.machine_alias, cx).unwrap_or_default();
+        let host = talaria_core::machines::SshHost {
+            name: text(&self.machine_name, cx).unwrap_or_else(|| alias.clone()),
+            alias,
+            hermes: text(&self.machine_hermes, cx),
+            hermes_home: text(&self.machine_home, cx),
+            auto_connect: self.machine_auto,
+        };
+        let problem = if host.alias.is_empty() {
+            Some("Fill in the SSH host.")
+        } else {
+            host.problem()
+        };
+        if let Some(p) = problem {
+            self.machine_note = Some(p.to_owned());
+            cx.notify();
+            return;
+        }
+        self.machine_note = None;
+        self.model.read(cx).dispatch(Action::AddRemote(host));
+        for f in [
+            &self.machine_name,
+            &self.machine_alias,
+            &self.machine_hermes,
+            &self.machine_home,
+        ] {
+            f.update(cx, |c, cx| c.clear(cx));
+        }
+        self.machine_auto = false;
+        cx.notify();
     }
 
     fn commands_view(&self, cx: &mut Context<Self>) -> gpui::AnyElement {

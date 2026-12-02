@@ -146,7 +146,12 @@ fn main() {
                                 status.publish(&profile, &items);
                             }
                         }
-                        backend::UiUpdate::Profiles(list) => m.set_profiles(list, cx),
+                        backend::UiUpdate::Profiles(machine, list) => {
+                            m.set_profiles(machine, list, cx)
+                        }
+                        backend::UiUpdate::Machines(hosts, suggestions) => {
+                            m.set_machines(hosts, suggestions, cx)
+                        }
                         backend::UiUpdate::Show(name) => m.switch_profile(&name, cx),
                     })
                     .and_then(|()| {

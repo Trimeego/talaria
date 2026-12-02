@@ -5,6 +5,8 @@ pub struct Theme {
     pub sidebar: Rgba,
     pub panel: Rgba,
     pub border: Rgba,
+    /// The hairline between list rows: the border colour, barely there.
+    pub separator: Rgba,
     pub text: Rgba,
     pub muted: Rgba,
     /// Reserved: this session or card needs the user. Nothing else uses it.
@@ -44,6 +46,12 @@ pub const THEME: Theme = Theme {
         g: 0.220,
         b: 0.380,
         a: 1.0,
+    },
+    separator: Rgba {
+        r: 0.130,
+        g: 0.220,
+        b: 0.380,
+        a: 0.45,
     },
     text: Rgba {
         r: 0.910,

@@ -54,6 +54,8 @@ pub enum ConnState {
     Reconnecting {
         attempt: u32,
         delay: Duration,
+        /// Why, in plain words, when the last attempt said (an SSH remote that cannot be reached).
+        reason: Option<String>,
     },
     /// A refusal that retrying will not fix; `message` is shown verbatim. Waits for [`Supervisor::retry`].
     Failed {
@@ -219,6 +221,7 @@ async fn run<C: Connector>(
     let mut mode = AttachMode::Start;
     let mut attempt = 0u32;
 
+    let mut reason: Option<String> = None;
     loop {
         attempt += 1;
         let _ = msg_tx.send(Msg::State(ConnState::Connecting { attempt }));
@@ -261,13 +264,19 @@ async fn run<C: Connector>(
                 attempt = 0;
                 continue;
             }
-            Err(e) => tracing::warn!("connect attempt {attempt} failed: {e}"),
+            Err(e) => {
+                tracing::warn!("connect attempt {attempt} failed: {e}");
+                if let GatewayError::Attach(AttachError::Unreachable(m)) = &e {
+                    reason = Some(m.clone());
+                }
+            }
         }
 
         let delay = backoff(&cfg, attempt.max(1));
         let _ = msg_tx.send(Msg::State(ConnState::Reconnecting {
             attempt: attempt.max(1),
             delay,
+            reason: reason.take(),
         }));
         let sleep = tokio::time::sleep(delay);
         tokio::pin!(sleep);

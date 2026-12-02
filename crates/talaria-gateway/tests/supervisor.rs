@@ -297,7 +297,7 @@ async fn transient_failures_retry_with_backoff() {
     let (_sup, mut rx) = Supervisor::spawn(conn.clone(), cfg());
     let mut delays = vec![];
     while delays.len() < 2 {
-        if let Msg::State(ConnState::Reconnecting { attempt, delay }) = msg(&mut rx).await {
+        if let Msg::State(ConnState::Reconnecting { attempt, delay, .. }) = msg(&mut rx).await {
             delays.push((attempt, delay));
         }
     }

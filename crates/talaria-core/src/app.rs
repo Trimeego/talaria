@@ -150,6 +150,15 @@ pub struct ProfileInfo {
     pub is_default: bool,
     pub model: Option<String>,
     pub provider: Option<String>,
+    /// The SSH remote it lives on (its alias); None is this Mac.
+    pub machine: Option<String>,
+}
+
+impl ProfileInfo {
+    /// The connection key (`work`, `default@lab`): what states, drafts and actions are filed under.
+    pub fn key(&self) -> String {
+        crate::machines::key(&self.name, self.machine.as_deref())
+    }
 }
 
 /// Reads a `profiles.list` result. Rows without a usable name are skipped; the default profile is
@@ -177,6 +186,7 @@ pub fn parse_profiles(result: &serde_json::Value) -> Vec<ProfileInfo> {
                     .and_then(|v| v.as_str())
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned),
+                machine: None,
                 name,
             })
         })

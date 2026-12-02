@@ -64,6 +64,12 @@ pub struct Root {
     slash_dismissed: Option<String>,
     /// The new-scheduled-task form on the Scheduled tasks screen.
     cron_name: Entity<Composer>,
+    machine_name: Entity<Composer>,
+    machine_alias: Entity<Composer>,
+    machine_hermes: Entity<Composer>,
+    machine_home: Entity<Composer>,
+    machine_auto: bool,
+    machine_note: Option<String>,
     cron_schedule: Entity<Composer>,
     cron_prompt: Entity<Composer>,
     /// A management row ("cron:<id>", "mcp:<name>") whose Remove awaits a second click.
@@ -102,6 +108,10 @@ impl Root {
         let search_box = cx.new(|cx| Composer::new(cx, "Search sessions"));
         let palette_box = cx.new(|cx| Composer::new(cx, "Type a command, a session or a screen"));
         let cron_name = cx.new(|cx| Composer::new(cx, "Morning summary"));
+        let machine_name = cx.new(|cx| Composer::new(cx, "Lab box"));
+        let machine_alias = cx.new(|cx| Composer::new(cx, "lab, or me@lab.example.com"));
+        let machine_hermes = cx.new(|cx| Composer::new(cx, "hermes (on the login PATH)"));
+        let machine_home = cx.new(|cx| Composer::new(cx, "default (~/.hermes)"));
         let cron_schedule = cx.new(|cx| Composer::new(cx, "weekdays at 9am"));
         let cron_prompt = cx.new(|cx| Composer::new(cx, "Summarize my unread email"));
         let mut subs = vec![cx.observe(&model, |this, model, cx| {
@@ -241,6 +251,18 @@ impl Root {
                 ComposerEvent::MenuDismiss | ComposerEvent::Interrupt => this.close_palette(cx),
             }),
         );
+        for field in [
+            &machine_name,
+            &machine_alias,
+            &machine_hermes,
+            &machine_home,
+        ] {
+            subs.push(cx.subscribe(field, |this, _, ev: &ComposerEvent, cx| {
+                if matches!(ev, ComposerEvent::Submit(_)) {
+                    this.add_machine(cx);
+                }
+            }));
+        }
         for field in [&cron_name, &cron_schedule, &cron_prompt] {
             subs.push(cx.subscribe(field, |this, _, ev: &ComposerEvent, cx| {
                 if matches!(ev, ComposerEvent::Submit(_)) {
@@ -265,6 +287,12 @@ impl Root {
             slash_sel: 0,
             slash_dismissed: None,
             cron_name,
+            machine_name,
+            machine_alias,
+            machine_hermes,
+            machine_home,
+            machine_auto: false,
+            machine_note: None,
             cron_schedule,
             cron_prompt,
             confirm_remove: None,
@@ -814,22 +842,48 @@ impl Root {
             state.sidebar_sections()
         };
         let model = self.model.clone();
-        // One chip per profile when there is more than one; a dot marks one that needs the user.
-        let chips: Vec<(String, bool, bool)> = {
+        // Profiles grouped by machine (this Mac, then each SSH remote, with its health), shown when
+        // there is more than one profile or any remote; a dot on a chip marks one that needs the user.
+        type Chip = (String, String, bool, bool);
+        let groups: Vec<(String, Option<gpui::Rgba>, Vec<Chip>)> = {
+            use talaria_core::machines::{key, Health, LOCAL_NAME};
             let m = self.model.read(cx);
-            if m.profiles.len() > 1 {
-                m.profiles
-                    .iter()
-                    .map(|p| {
-                        (
-                            p.name.clone(),
-                            p.name == m.state.profile,
-                            m.parked_needs_you(&p.name),
-                        )
-                    })
-                    .collect()
-            } else {
+            let chip = |k: String, name: String| {
+                let active = k == m.state.profile;
+                let needs = m.parked_needs_you(&k);
+                (k, name, active, needs)
+            };
+            let dot = |h: Health| match h {
+                Health::Connected => Some(THEME.ok),
+                Health::Connecting | Health::Retrying(_) => Some(THEME.working),
+                Health::Failed(_) => Some(THEME.error),
+                Health::Idle => None,
+            };
+            if m.profiles.len() <= 1 && m.machines.is_empty() {
                 Vec::new()
+            } else {
+                let local: Vec<Chip> = m
+                    .profiles
+                    .iter()
+                    .filter(|p| p.machine.is_none())
+                    .map(|p| chip(p.key(), p.name.clone()))
+                    .collect();
+                let mut g = vec![(LOCAL_NAME.to_owned(), None, local)];
+                for h in &m.machines {
+                    let mut chips: Vec<Chip> = m
+                        .profiles
+                        .iter()
+                        .filter(|p| p.machine.as_deref() == Some(h.alias.as_str()))
+                        .map(|p| chip(p.key(), p.name.clone()))
+                        .collect();
+                    if chips.is_empty() {
+                        // Not connected yet: its default profile, which connects when picked.
+                        let d = talaria_core::app::DEFAULT_PROFILE;
+                        chips.push(chip(key(d, Some(&h.alias)), d.to_owned()));
+                    }
+                    g.push((h.name.clone(), dot(m.machine_health(Some(&h.alias))), chips));
+                }
+                g
             }
         };
         let mut list = div().id("session-list").flex_1().overflow_y_scroll();
@@ -871,6 +925,12 @@ impl Root {
                     r.title.clone()
                 };
                 let loud = matches!(activity, Activity::NeedsInput | Activity::Error);
+                let subtitle = match activity {
+                    Activity::NeedsInput => "Waiting for your answer".to_owned(),
+                    Activity::Error => "Last turn failed".to_owned(),
+                    Activity::Working => "Working…".to_owned(),
+                    Activity::Idle => r.preview.clone().unwrap_or_default(),
+                };
                 list = list.child(
                     div()
                         .id(SharedString::from(format!("s-{}", r.session_id)))
@@ -878,7 +938,9 @@ impl Root {
                         .relative()
                         .cursor_pointer()
                         .px_3()
-                        .py_2()
+                        .py(px(5.))
+                        .border_b_1()
+                        .border_color(THEME.separator)
                         .flex()
                         .gap_2()
                         .items_start()
@@ -891,33 +953,29 @@ impl Root {
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .gap_1()
                                 .child(
                                     div()
                                         .truncate()
+                                        .text_sm()
                                         .text_color(THEME.text)
                                         .when(loud, |d| d.font_weight(FontWeight::SEMIBOLD))
                                         .child(title),
                                 )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .truncate()
-                                        .text_color(match activity {
-                                            Activity::NeedsInput => THEME.accent,
-                                            Activity::Error => THEME.error,
-                                            Activity::Working => THEME.working,
-                                            Activity::Idle => THEME.muted,
-                                        })
-                                        .child(match activity {
-                                            Activity::NeedsInput => {
-                                                "Waiting for your answer".to_owned()
-                                            }
-                                            Activity::Error => "Last turn failed".to_owned(),
-                                            Activity::Working => "Working…".to_owned(),
-                                            Activity::Idle => r.preview.clone().unwrap_or_default(),
-                                        }),
-                                ),
+                                // An idle row with no preview is one line, not a line and a gap.
+                                .when(!subtitle.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .text_xs()
+                                            .truncate()
+                                            .text_color(match activity {
+                                                Activity::NeedsInput => THEME.accent,
+                                                Activity::Error => THEME.error,
+                                                Activity::Working => THEME.working,
+                                                Activity::Idle => THEME.muted,
+                                            })
+                                            .child(subtitle),
+                                    )
+                                }),
                         )
                         .child(actions)
                         .on_click(move |_, _, cx| {
@@ -1036,33 +1094,55 @@ impl Root {
                             }),
                     ),
             )
-            .when(!chips.is_empty(), |d| {
-                d.child(div().flex().flex_wrap().gap_1().px_3().pb_2().children(
-                    chips.into_iter().map(|(name, active, needs)| {
-                        let m = model.clone();
-                        let target = name.clone();
+            .when(!groups.is_empty(), |d| {
+                d.child(div().flex().flex_col().gap_1().px_3().pb_2().children(
+                    groups.into_iter().map(|(machine, health, chips)| {
+                        let model = model.clone();
                         div()
-                            .id(SharedString::from(format!("profile-{name}")))
-                            .cursor_pointer()
                             .flex()
-                            .gap_1()
-                            .items_center()
-                            .px_2()
-                            .py_1()
-                            .rounded_md()
-                            .text_xs()
-                            .when(active, |d| d.bg(THEME.panel).text_color(THEME.text))
-                            .when(!active, |d| {
-                                d.text_color(THEME.muted)
-                                    .hover(|d| d.text_color(THEME.text))
-                            })
-                            .when(needs, |d| {
-                                d.child(div().size(px(6.)).rounded_full().bg(THEME.accent))
-                            })
-                            .child(name)
-                            .on_click(move |_, _, cx| {
-                                m.update(cx, |m, cx| m.switch_profile(&target, cx))
-                            })
+                            .flex_col()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .text_xs()
+                                    .text_color(THEME.muted)
+                                    .when_some(health, |d, c| {
+                                        d.child(div().size(px(6.)).rounded_full().bg(c))
+                                    })
+                                    .child(machine),
+                            )
+                            .child(div().flex().flex_wrap().gap_1().children(
+                                chips.into_iter().map(move |(key, name, active, needs)| {
+                                    let m = model.clone();
+                                    let target = key.clone();
+                                    div()
+                                        .id(SharedString::from(format!("profile-{key}")))
+                                        .cursor_pointer()
+                                        .flex()
+                                        .gap_1()
+                                        .items_center()
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_md()
+                                        .text_xs()
+                                        .when(active, |d| d.bg(THEME.panel).text_color(THEME.text))
+                                        .when(!active, |d| {
+                                            d.text_color(THEME.muted)
+                                                .hover(|d| d.text_color(THEME.text))
+                                        })
+                                        .when(needs, |d| {
+                                            d.child(
+                                                div().size(px(6.)).rounded_full().bg(THEME.accent),
+                                            )
+                                        })
+                                        .child(name)
+                                        .on_click(move |_, _, cx| {
+                                            m.update(cx, |m, cx| m.switch_profile(&target, cx))
+                                        })
+                                }),
+                            ))
                     }),
                 ))
             })

@@ -15,6 +15,8 @@ use crate::app::SessionRow;
 pub enum Panel {
     /// Every slash command, by category (what `/help` opens).
     Commands,
+    /// This Mac and the SSH remotes (M3).
+    Machines,
     Scheduled,
     Inbox,
     Skills,
@@ -24,22 +26,24 @@ pub enum Panel {
 
 impl Panel {
     /// Every screen, as the palette lists them.
-    pub const ALL: [Panel; 6] = [
+    pub const ALL: [Panel; 7] = [
         Panel::Inbox,
         Panel::Scheduled,
         Panel::Skills,
         Panel::Tools,
         Panel::Mcp,
+        Panel::Machines,
         Panel::Commands,
     ];
 
     /// The screens listed under the sidebar (Commands is reached by `/help` and the palette).
-    pub const NAV: [Panel; 5] = [
+    pub const NAV: [Panel; 6] = [
         Panel::Inbox,
         Panel::Scheduled,
         Panel::Skills,
         Panel::Tools,
         Panel::Mcp,
+        Panel::Machines,
     ];
 
     pub fn label(self) -> &'static str {
@@ -50,6 +54,7 @@ impl Panel {
             Panel::Tools => "Tools",
             Panel::Mcp => "MCP servers",
             Panel::Commands => "Commands",
+            Panel::Machines => "Machines",
         }
     }
 }

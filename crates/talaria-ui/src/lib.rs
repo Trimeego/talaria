@@ -150,6 +150,10 @@ pub enum Action {
     },
     /// Connect a profile's gateway if it is not connected, and remember it as the one on screen.
     ConnectProfile,
+    /// Add an SSH remote, or change the one with the same alias. Saved in Talaria's own file.
+    AddRemote(talaria_core::machines::SshHost),
+    /// Forget an SSH remote: its connections close and its profiles leave the sidebar.
+    RemoveRemote(String),
     Interrupt {
         session_id: String,
         execution_generation: i64,
@@ -199,7 +203,11 @@ pub struct Model {
     pub state: AppState,
     /// Every other profile's state, kept (not cleared) while another is shown.
     parked: HashMap<String, AppState>,
+    /// Every machine's profiles: this Mac's, then each remote's, as their gateways list them.
     pub profiles: Vec<ProfileInfo>,
+    /// The SSH remotes the user added, and the hosts `~/.ssh/config` names (suggestions).
+    pub machines: Vec<talaria_core::machines::SshHost>,
+    pub ssh_suggestions: Vec<String>,
     actions: UnboundedSender<Dispatch>,
 }
 
@@ -212,6 +220,8 @@ impl Model {
             state: AppState::new(),
             parked: HashMap::new(),
             profiles: Vec::new(),
+            machines: Vec::new(),
+            ssh_suggestions: Vec::new(),
             actions,
         }
     }
@@ -255,10 +265,82 @@ impl Model {
         cx.notify();
     }
 
-    pub fn set_profiles(&mut self, profiles: Vec<ProfileInfo>, cx: &mut Context<Self>) {
-        self.profiles = profiles;
+    /// One machine's profiles (None: this Mac), replacing what that machine listed before.
+    pub fn set_profiles(
+        &mut self,
+        machine: Option<String>,
+        list: Vec<ProfileInfo>,
+        cx: &mut Context<Self>,
+    ) {
+        self.profiles.retain(|p| p.machine != machine);
+        self.profiles.extend(list.into_iter().map(|mut p| {
+            p.machine = machine.clone();
+            p
+        }));
+        // This Mac first, then remotes in the order they were added.
+        let order = |m: &Option<String>| match m {
+            None => 0,
+            Some(a) => {
+                1 + self
+                    .machines
+                    .iter()
+                    .position(|h| &h.alias == a)
+                    .unwrap_or(usize::MAX - 1)
+            }
+        };
+        let ranks: Vec<usize> = self.profiles.iter().map(|p| order(&p.machine)).collect();
+        let mut idx: Vec<usize> = (0..self.profiles.len()).collect();
+        idx.sort_by_key(|&i| ranks[i]);
+        self.profiles = idx.into_iter().map(|i| self.profiles[i].clone()).collect();
         cx.emit(Changed);
         cx.notify();
+    }
+
+    /// The remotes list changed (added, edited, removed). A removed machine's profiles go, and if
+    /// one of them was on screen, this Mac's default profile is shown instead.
+    pub fn set_machines(
+        &mut self,
+        hosts: Vec<talaria_core::machines::SshHost>,
+        suggestions: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let aliases: Vec<String> = hosts.iter().map(|h| h.alias.clone()).collect();
+        let known = |m: &Option<String>| m.as_ref().is_none_or(|a| aliases.contains(a));
+        self.profiles.retain(|p| known(&p.machine));
+        let gone: Vec<String> = self
+            .parked
+            .keys()
+            .filter(|k| !known(&talaria_core::machines::split(k).1.map(str::to_owned)))
+            .cloned()
+            .collect();
+        for k in gone {
+            self.parked.remove(&k);
+        }
+        self.machines = hosts;
+        self.ssh_suggestions = suggestions;
+        let on_screen = talaria_core::machines::split(&self.state.profile)
+            .1
+            .map(str::to_owned);
+        if !known(&on_screen) {
+            self.switch_profile(talaria_core::app::DEFAULT_PROFILE, cx);
+            let removed = std::mem::take(&mut self.parked);
+            self.parked = removed
+                .into_iter()
+                .filter(|(k, _)| known(&talaria_core::machines::split(k).1.map(str::to_owned)))
+                .collect();
+        }
+        cx.emit(Changed);
+        cx.notify();
+    }
+
+    /// How one machine's connections are doing (None: this Mac).
+    pub fn machine_health(&self, machine: Option<&str>) -> talaria_core::machines::Health {
+        use talaria_core::machines::{split, Health};
+        Health::best(
+            self.all_states()
+                .filter(|s| split(&s.profile).1 == machine)
+                .map(|s| Health::from_conn(s.conn.as_ref())),
+        )
     }
 
     /// Shows another profile. Its state is parked, not cleared, and its gateway is connected if it is

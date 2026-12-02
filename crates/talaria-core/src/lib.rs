@@ -6,6 +6,7 @@ pub mod attention;
 pub use talaria_gateway::attach::is_plain_profile_name;
 pub mod editor;
 pub mod highlight;
+pub mod machines;
 pub mod manage;
 pub mod markdown;
 pub mod palette;

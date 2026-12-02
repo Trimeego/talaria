@@ -58,11 +58,21 @@ impl Root {
         let profile_items = m
             .profiles
             .iter()
-            .filter(|p| p.name != m.state.profile)
-            .map(|p| Item {
-                label: format!("Switch to profile: {}", p.name),
-                detail: p.model.clone().unwrap_or_default(),
-                entry: Entry::Profile(p.name.clone()),
+            .filter(|p| p.key() != m.state.profile)
+            .map(|p| {
+                let on = match &p.machine {
+                    Some(a) => m
+                        .machines
+                        .iter()
+                        .find(|h| &h.alias == a)
+                        .map_or(a.clone(), |h| h.name.clone()),
+                    None => talaria_core::machines::LOCAL_NAME.to_owned(),
+                };
+                Item {
+                    label: format!("Switch to profile: {} ({on})", p.name),
+                    detail: p.model.clone().unwrap_or_default(),
+                    entry: Entry::Profile(p.key()),
+                }
             });
         if self.palette == Some(PaletteMode::Profiles) {
             return profile_items.collect();

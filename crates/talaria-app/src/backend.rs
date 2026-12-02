@@ -3,12 +3,14 @@
 
 use std::{sync::Arc, time::Duration};
 
+use talaria_core::machines::{Remotes, SshHost};
 use talaria_core::manage::Panel;
 use talaria_core::{
     app::{parse_profiles, AppState, ProfileInfo, DEFAULT_PROFILE},
     session::Settled,
     store::{Persisted, ProfileSaved, Store},
 };
+use talaria_gateway::ssh::SshAttacher;
 use talaria_gateway::{
     attach::LocalAttacher,
     connector::WsConnector,
@@ -37,8 +39,10 @@ type Apply = Box<dyn FnOnce(&mut AppState) + Send>;
 pub enum UiUpdate {
     /// A change to one profile's state. Applied to that profile's state whether or not it is on screen.
     State { profile: String, apply: Apply },
-    /// The profiles `profiles.list` reported.
-    Profiles(Vec<ProfileInfo>),
+    /// The profiles one machine's `profiles.list` reported (None: this Mac).
+    Profiles(Option<String>, Vec<ProfileInfo>),
+    /// The SSH remotes, and the hosts `~/.ssh/config` names (suggestions for adding one).
+    Machines(Vec<SshHost>, Vec<String>),
     /// Show this profile (restored from the last run).
     Show(String),
 }
@@ -92,6 +96,21 @@ enum PersistMsg {
 
 static PERSIST: std::sync::OnceLock<UnboundedSender<PersistMsg>> = std::sync::OnceLock::new();
 
+/// Where Talaria keeps the SSH remotes the user added.
+fn remotes_path() -> std::path::PathBuf {
+    state_dir().join("remotes.json")
+}
+
+/// The concrete hosts in `~/.ssh/config`, read fresh (suggestions only; ssh reads its config itself).
+fn ssh_suggestions() -> Vec<String> {
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
+    std::fs::read_to_string(home.join(".ssh/config"))
+        .map(|t| talaria_core::machines::ssh_config_hosts(&t))
+        .unwrap_or_default()
+}
+
 fn state_dir() -> std::path::PathBuf {
     let home = std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
@@ -118,27 +137,89 @@ struct Hub {
     restored: Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<PromptIntent>>>>,
     /// Drafts and Inbox state from the last run, by profile, given back when the profile is first used.
     saved: std::sync::Mutex<std::collections::BTreeMap<String, ProfileSaved>>,
+    /// The SSH remotes the user added.
+    remotes: std::sync::Mutex<Remotes>,
+    /// Each remote's attacher by alias, kept to close its tunnel and control connection.
+    tunnels: std::sync::Mutex<std::collections::HashMap<String, SshAttacher>>,
 }
 
 impl Hub {
+    /// Closes every connection to a remote, and its tunnel and control connection.
+    async fn forget_machine(&self, alias: &str) {
+        let gone: Vec<Arc<Supervisor>> = {
+            let mut sups = self.sups.lock().unwrap();
+            let keys: Vec<String> = sups
+                .keys()
+                .filter(|k| talaria_core::machines::split(k).1 == Some(alias))
+                .cloned()
+                .collect();
+            keys.into_iter().filter_map(|k| sups.remove(&k)).collect()
+        };
+        for s in gone {
+            s.shutdown();
+        }
+        let tunnel = self.tunnels.lock().unwrap().remove(alias);
+        if let Some(t) = tunnel {
+            t.disconnect().await;
+        }
+    }
+
     /// The supervisor for `profile`, started if this is its first use.
     fn ensure(&self, profile: &str) -> Arc<Supervisor> {
         let mut sups = self.sups.lock().unwrap();
         if let Some(s) = sups.get(profile) {
             return s.clone();
         }
-        let named = (profile != DEFAULT_PROFILE).then(|| profile.to_owned());
-        let connector = WsConnector {
-            attacher: LocalAttacher {
-                profile: named.clone(),
-                ..LocalAttacher::default()
-            },
-        };
+        let (name, machine) = talaria_core::machines::split(profile);
+        let named = (name != DEFAULT_PROFILE).then(|| name.to_owned());
         let cfg = SupervisorConfig {
-            profile: named,
+            profile: named.clone(),
             ..SupervisorConfig::default()
         };
-        let (sup, msgs) = Supervisor::spawn(connector, cfg);
+        let (sup, msgs) = match machine {
+            None => Supervisor::spawn(
+                WsConnector {
+                    attacher: LocalAttacher {
+                        profile: named,
+                        ..LocalAttacher::default()
+                    },
+                },
+                cfg,
+            ),
+            Some(alias) => {
+                // A remote not (or no longer) in the list still gets a working attacher under its alias.
+                let host = self
+                    .remotes
+                    .lock()
+                    .unwrap()
+                    .find(alias)
+                    .cloned()
+                    .unwrap_or(SshHost {
+                        name: alias.to_owned(),
+                        alias: alias.to_owned(),
+                        hermes: None,
+                        hermes_home: None,
+                        auto_connect: false,
+                    });
+                let mut attacher = SshAttacher::new(host, state_dir().join("ssh"));
+                attacher.profile = named;
+                // For tests: another ssh (scripts/fake_ssh.py stands in for a remote).
+                if let Some(ssh) = std::env::var_os("TALARIA_SSH") {
+                    attacher.ssh = ssh.into();
+                }
+                self.tunnels
+                    .lock()
+                    .unwrap()
+                    .entry(alias.to_owned())
+                    .or_insert_with(|| attacher.clone());
+                // TRD: a dropped tunnel retries with backoff, capped at 60 s.
+                let cfg = SupervisorConfig {
+                    backoff_max: Duration::from_secs(60),
+                    ..cfg
+                };
+                Supervisor::spawn(WsConnector { attacher }, cfg)
+            }
+        };
         let sup = Arc::new(sup);
         sups.insert(profile.to_owned(), sup.clone());
         // Before any gateway message, so the first save of this profile already includes them.
@@ -202,7 +283,8 @@ impl Hub {
                 }
                 if connected {
                     refresh_list(&sup, &ui).await;
-                    refresh_profiles(&sup, &raw_ui).await;
+                    let machine = talaria_core::machines::split(&profile).1.map(str::to_owned);
+                    refresh_profiles(&sup, &raw_ui, machine).await;
                     // Resend what a previous run left unconfirmed, once; the gateway dedupes by input_id.
                     let pending = restored
                         .lock()
@@ -224,7 +306,11 @@ impl Hub {
 }
 
 /// What `profiles.list` says; any connected gateway lists them all.
-async fn refresh_profiles(sup: &Supervisor, ui: &UnboundedSender<UiUpdate>) {
+async fn refresh_profiles(
+    sup: &Supervisor,
+    ui: &UnboundedSender<UiUpdate>,
+    machine: Option<String>,
+) {
     let Some(rpc) = sup.rpc() else { return };
     match rpc
         .call_raw(
@@ -235,7 +321,7 @@ async fn refresh_profiles(sup: &Supervisor, ui: &UnboundedSender<UiUpdate>) {
         .await
     {
         Ok(v) => {
-            let _ = ui.send(UiUpdate::Profiles(parse_profiles(&v)));
+            let _ = ui.send(UiUpdate::Profiles(machine, parse_profiles(&v)));
         }
         Err(e) => tracing::warn!("profiles.list failed: {e}"),
     }
@@ -248,7 +334,7 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
     let start = saved
         .active_profile
         .clone()
-        .filter(|p| talaria_core::is_plain_profile_name(p))
+        .filter(|p| talaria_core::machines::is_valid_key(p))
         .unwrap_or_else(|| DEFAULT_PROFILE.to_owned());
     saved.migrate_drafts(&start);
     let (persist_tx, mut persist_rx) = tokio::sync::mpsc::unbounded_channel::<PersistMsg>();
@@ -313,7 +399,17 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
         sups: Default::default(),
         restored: Arc::new(std::sync::Mutex::new(by_profile.clone())),
         saved: std::sync::Mutex::new(saved.profiles.clone()),
+        remotes: std::sync::Mutex::new(Remotes::load(&remotes_path())),
+        tunnels: Default::default(),
     });
+    let send_machines = {
+        let (hub, ui) = (hub.clone(), ui.clone());
+        move || {
+            let hosts = hub.remotes.lock().unwrap().hosts.clone();
+            let _ = ui.send(UiUpdate::Machines(hosts, ssh_suggestions()));
+        }
+    };
+    send_machines();
     for (profile, intents) in &by_profile {
         let intents = intents.clone();
         let _ = Ui::new(ui.clone(), profile).send(UiUpdate::new(move |s| {
@@ -329,11 +425,64 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
     for profile in by_profile.keys() {
         hub.ensure(profile);
     }
+    let auto: Vec<String> = hub
+        .remotes
+        .lock()
+        .unwrap()
+        .hosts
+        .iter()
+        .filter(|h| h.auto_connect)
+        .map(|h| talaria_core::machines::key(DEFAULT_PROFILE, Some(&h.alias)))
+        .collect();
+    for k in auto {
+        hub.ensure(&k);
+    }
 
     while let Some(Dispatch { profile, action }) = actions.recv().await {
-        if !talaria_core::is_plain_profile_name(&profile) {
+        if !talaria_core::machines::is_valid_key(&profile) {
             tracing::warn!("dropping an action for an invalid profile name");
             continue;
+        }
+        // The remotes list belongs to no one connection.
+        match action {
+            Action::AddRemote(host) => {
+                let r = {
+                    let mut remotes = hub.remotes.lock().unwrap();
+                    remotes
+                        .upsert(host.clone())
+                        .map(|()| remotes.save(&remotes_path()))
+                };
+                match r {
+                    Ok(Ok(())) => {
+                        // An edited host reconnects with its new settings next time it is used.
+                        hub.forget_machine(&host.alias).await;
+                        if host.auto_connect {
+                            hub.ensure(&talaria_core::machines::key(
+                                DEFAULT_PROFILE,
+                                Some(&host.alias),
+                            ));
+                        }
+                    }
+                    Ok(Err(e)) => tracing::warn!("could not save remotes: {e}"),
+                    Err(p) => tracing::warn!("refused a remote: {p}"),
+                }
+                send_machines();
+                continue;
+            }
+            Action::RemoveRemote(alias) => {
+                {
+                    let mut remotes = hub.remotes.lock().unwrap();
+                    remotes.hosts.retain(|h| h.alias != alias);
+                    if let Err(e) = remotes.save(&remotes_path()) {
+                        tracing::warn!("could not save remotes: {e}");
+                    }
+                }
+                hub.forget_machine(&alias).await;
+                send_machines();
+                continue;
+            }
+            Action::ShowPanel(Some(Panel::Machines)) => send_machines(),
+            _ => {}
         }
         if matches!(action, Action::ConnectProfile) {
             if let Some(tx) = PERSIST.get() {
@@ -679,10 +828,11 @@ async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
         Panel::Tools => s.manage.toolsets.reloading(),
         Panel::Mcp => s.manage.mcp.reloading(),
         Panel::Commands => s.manage.commands.reloading(),
-        Panel::Inbox => {}
+        Panel::Inbox | Panel::Machines => {}
     }));
     match panel {
         Panel::Inbox => refresh_list(sup, ui).await,
+        Panel::Machines => {} // the remotes list is the app's, sent from the dispatch loop
         Panel::Commands => {
             // Bound to the open session when there is one, so its project's skills and plugins count.
             let (tx, rx) = tokio::sync::oneshot::channel();
@@ -845,7 +995,8 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
     let sup = &*sup;
     match action {
         // Handled by the router before it reaches a connection.
-        Action::ConnectProfile => {}
+        // Handled in the dispatch loop: they belong to no one connection.
+        Action::ConnectProfile | Action::AddRemote(_) | Action::RemoveRemote(_) => {}
         Action::RefreshList => refresh_list(sup, &ui).await,
         Action::RetryConnection => sup.retry(),
         Action::Draft { session_id, text } => {

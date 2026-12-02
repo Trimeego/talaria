@@ -258,20 +258,25 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
         }));
     }
     // A second profile with a session waiting on the user, so the switcher shows its marker.
-    let _ = ui.send(UiUpdate::Profiles(vec![
-        talaria_core::app::ProfileInfo {
-            name: "default".into(),
-            is_default: true,
-            model: Some("claude-sonnet-5-5".into()),
-            provider: None,
-        },
-        talaria_core::app::ProfileInfo {
-            name: "work".into(),
-            is_default: false,
-            model: None,
-            provider: None,
-        },
-    ]));
+    let _ = ui.send(UiUpdate::Profiles(
+        None,
+        vec![
+            talaria_core::app::ProfileInfo {
+                name: "default".into(),
+                is_default: true,
+                model: Some("claude-sonnet-5-5".into()),
+                provider: None,
+                machine: None,
+            },
+            talaria_core::app::ProfileInfo {
+                name: "work".into(),
+                is_default: false,
+                model: None,
+                provider: None,
+                machine: None,
+            },
+        ],
+    ));
     let work_rows: Vec<talaria_protocol::types::CanonicalSessionListRow> = serde_json::from_value(
         json!([row("w-ask", "Draft the vendor email", "", 5.0, false, true)]),
     )
@@ -289,6 +294,64 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             s.apply_list(g, &work_rows);
         }),
     });
+
+    // Two SSH remotes: one connected with a profile, one that cannot be reached, so the sidebar groups by
+    // machine and the Machines screen shows both states (`TALARIA_DEMO=machines` opens it).
+    let host = |name: &str, alias: &str, auto: bool| talaria_core::machines::SshHost {
+        name: name.into(),
+        alias: alias.into(),
+        hermes: None,
+        hermes_home: None,
+        auto_connect: auto,
+    };
+    let _ = ui.send(UiUpdate::Machines(
+        vec![
+            host("Lab box", "lab", true),
+            host("GPU server", "gpu", false),
+        ],
+        vec![
+            "lab".into(),
+            "gpu".into(),
+            "polar".into(),
+            "common-non-prod".into(),
+        ],
+    ));
+    let _ = ui.send(UiUpdate::Profiles(
+        Some("lab".into()),
+        vec![talaria_core::app::ProfileInfo {
+            name: "default".into(),
+            is_default: true,
+            model: Some("hermes-4-405b".into()),
+            provider: None,
+            machine: None,
+        }],
+    ));
+    let handshake: Vec<Value> = serde_json::from_str(HANDSHAKE).expect("handshake fixture");
+    let runtime: RuntimeDescribeResult =
+        serde_json::from_value(handshake[4]["frame"]["result"].clone()).expect("runtime");
+    let _ = ui.send(UiUpdate::State {
+        profile: "default@lab".into(),
+        apply: Box::new(move |s| {
+            let _ = s.apply(Msg::State(ConnState::Connected {
+                runtime: Box::new(runtime),
+            }));
+        }),
+    });
+    let _ = ui.send(UiUpdate::State {
+        profile: "default@gpu".into(),
+        apply: Box::new(|s| {
+            let _ = s.apply(Msg::State(ConnState::Reconnecting {
+                attempt: 3,
+                delay: std::time::Duration::from_secs(8),
+                reason: Some("GPU server cannot be reached over SSH right now.".into()),
+            }));
+        }),
+    });
+    if std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "machines") {
+        send(Box::new(|s| {
+            s.show_panel(Some(talaria_core::manage::Panel::Machines))
+        }));
+    }
 
     // A short session of code in several languages, for checking syntax colours (`TALARIA_DEMO=code`).
     if std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "code") {
