@@ -485,6 +485,16 @@ impl SessionView {
                     stamp,
                 );
             }
+            // A gateway notice (credits, a slow start, a model switch): shown in the conversation.
+            "notification.show" => {
+                if let Some(t) = str_field(p, "text").filter(|t| !t.trim().is_empty()) {
+                    let body = match str_field(p, "detail").filter(|d| !d.trim().is_empty()) {
+                        Some(d) => format!("{t}\n{d}"),
+                        None => t.to_owned(),
+                    };
+                    self.transcript.push_notice(&body);
+                }
+            }
             "reasoning.delta" | "thinking.delta" => {
                 self.transcript
                     .reasoning_delta(str_field(p, "text").unwrap_or(""));
@@ -822,6 +832,29 @@ mod tests {
         let rec: crate::store::IntentRecord = (&again).into();
         let back: PromptIntent = rec.into();
         assert_eq!(back.display.as_deref(), Some("/work fix it"));
+    }
+
+    #[test]
+    fn a_gateway_notice_appears_in_the_conversation() {
+        let mut v = SessionView::new("s1");
+        v.apply_event(&ev(
+            "notification.show",
+            json!({ "text": "Low credits", "level": "warn", "kind": "agent", "detail": "Top up soon." }),
+        ));
+        v.apply_event(&ev(
+            "notification.show",
+            json!({ "text": " ", "level": "info", "kind": "ttl" }),
+        ));
+        let notices: Vec<_> = v
+            .transcript
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Notice { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(notices, ["Low credits\nTop up soon."]);
     }
 
     #[test]

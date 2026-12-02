@@ -489,6 +489,36 @@ async fn edit(sup: &Supervisor, ui: &Ui, id: &str, m: Mutation) -> Option<serde_
     None
 }
 
+/// Creates a session (in `cwd` when chosen), opens and selects it. Returns its id.
+async fn create_session(sup: &Supervisor, ui: &Ui, cwd: Option<String>) -> Option<String> {
+    let body = match cwd {
+        Some(c) => serde_json::json!({ "cwd": c, "cwd_explicit": true }),
+        None => serde_json::json!({}),
+    };
+    let params = match serde_json::from_value::<CanonicalCreateParams>(body) {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!("session.create params: {e}");
+            return None;
+        }
+    };
+    match sup.call::<SessionCreate>(&params).await {
+        Ok(snap) => {
+            let id = snap.session_id.clone();
+            let sel = id.clone();
+            let _ = ui.send(UiUpdate::new(move |s| s.select(&sel)));
+            // Track it so events keep flowing, then show it.
+            open(sup, ui, &id).await;
+            refresh_list(sup, ui).await;
+            Some(id)
+        }
+        Err(e) => {
+            tracing::warn!("session.create failed: {e}");
+            None
+        }
+    }
+}
+
 /// `edit` for callers that do not need the receipt.
 async fn edit_only(sup: &Supervisor, ui: &Ui, id: &str, m: Mutation) {
     edit(sup, ui, id, m).await;
@@ -635,27 +665,11 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             open(sup, &ui, &id).await;
         }
         Action::NewSession { cwd } => {
-            let body = match cwd {
-                Some(c) => serde_json::json!({ "cwd": c, "cwd_explicit": true }),
-                None => serde_json::json!({}),
-            };
-            let params = match serde_json::from_value::<CanonicalCreateParams>(body) {
-                Ok(p) => p,
-                Err(e) => return tracing::warn!("session.create params: {e}"),
-            };
-            match sup.call::<SessionCreate>(&params).await {
-                Ok(snap) => {
-                    let id = snap.session_id.clone();
-                    let sel = id.clone();
-                    let _ = ui.send(UiUpdate::new(move |s| s.select(&sel)));
-                    // Track it so events keep flowing, then show it.
-                    open(sup, &ui, &id).await;
-                    refresh_list(sup, &ui).await;
-                }
-                Err(e) => {
-                    let m = e.to_string();
-                    tracing::warn!("session.create failed: {m}");
-                }
+            create_session(sup, &ui, cwd).await;
+        }
+        Action::QuickEntry { text } => {
+            if let Some(id) = create_session(sup, &ui, None).await {
+                submit(sup, &ui, &id, text, None, false).await;
             }
         }
         Action::Submit {

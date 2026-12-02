@@ -1,0 +1,472 @@
+//! macOS surfaces outside the window: the Dock badge, user notifications and the menu-bar item.
+//! Everything here runs on the main thread (gpui's), and reports clicks back over a channel.
+
+use std::cell::RefCell;
+
+use objc2::{
+    define_class, msg_send, rc::Retained, runtime::ProtocolObject, sel, MainThreadMarker,
+    MainThreadOnly,
+};
+use objc2_app_kit::{
+    NSApplication, NSImage, NSMenu, NSMenuItem, NSStatusBar, NSStatusItem,
+    NSVariableStatusItemLength,
+};
+use objc2_foundation::{NSBundle, NSDictionary, NSObject, NSObjectProtocol, NSString};
+use objc2_user_notifications::{
+    UNAuthorizationOptions, UNMutableNotificationContent, UNNotification,
+    UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
+    UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+};
+use talaria_core::attention::{Busy, Waiting};
+use talaria_core::session::Activity;
+use talaria_gateway::prompt::PromptKind;
+use tokio::sync::mpsc::UnboundedSender;
+
+/// What the user clicked outside the window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MacEvent {
+    /// Bring the window forward, on this session when given.
+    Open {
+        profile: Option<String>,
+        session_id: Option<String>,
+    },
+    NewSession,
+    /// The global hotkey (or its menu item): open the quick-entry panel.
+    QuickEntry,
+}
+
+thread_local! {
+    static EVENTS: RefCell<Option<UnboundedSender<MacEvent>>> = const { RefCell::new(None) };
+    static STATE: RefCell<Option<Surfaces>> = const { RefCell::new(None) };
+}
+
+fn send(e: MacEvent) {
+    EVENTS.with(|t| {
+        if let Some(tx) = t.borrow().as_ref() {
+            let _ = tx.send(e);
+        }
+    });
+}
+
+/// "profile\tsession" in a menu item's represented object or a notification's user info.
+fn encode(profile: &str, session: &str) -> Retained<NSString> {
+    NSString::from_str(&format!("{profile}\t{session}"))
+}
+
+fn decode(s: &NSString) -> MacEvent {
+    let s = s.to_string();
+    let (p, id) = s.split_once('\t').unwrap_or(("", &s));
+    MacEvent::Open {
+        profile: Some(p.to_owned()).filter(|p| !p.is_empty()),
+        session_id: Some(id.to_owned()).filter(|i| !i.is_empty()),
+    }
+}
+
+define_class!(
+    // Receives menu-bar clicks and notification clicks.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "TalariaMacTarget"]
+    struct Target;
+
+    impl Target {
+        #[unsafe(method(openSession:))]
+        fn open_session(&self, item: &NSMenuItem) {
+            let obj = item.representedObject();
+            match obj.and_then(|o| o.downcast::<NSString>().ok()) {
+                Some(s) => send(decode(&s)),
+                None => send(MacEvent::Open { profile: None, session_id: None }),
+            }
+        }
+
+        #[unsafe(method(newSession:))]
+        fn new_session(&self, _item: &NSMenuItem) {
+            send(MacEvent::NewSession);
+        }
+
+        #[unsafe(method(quickEntry:))]
+        fn quick_entry(&self, _item: &NSMenuItem) {
+            send(MacEvent::QuickEntry);
+        }
+    }
+
+    unsafe impl NSObjectProtocol for Target {}
+
+    unsafe impl UNUserNotificationCenterDelegate for Target {
+        #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+        fn did_receive(
+            &self,
+            _center: &UNUserNotificationCenter,
+            response: &UNNotificationResponse,
+            handler: &block2::DynBlock<dyn Fn()>,
+        ) {
+            let info = response.notification().request().content().userInfo();
+            let key = NSString::from_str("target");
+            let target = info
+                .objectForKey(&key)
+                .and_then(|o| o.downcast::<NSString>().ok());
+            send(match target {
+                Some(s) => decode(&s),
+                None => MacEvent::Open { profile: None, session_id: None },
+            });
+            handler.call(());
+        }
+
+        // A notification that arrives while Talaria is frontmost still shows (we only post one when
+        // the window is not focused, so it is wanted).
+        #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
+        fn will_present(
+            &self,
+            _center: &UNUserNotificationCenter,
+            _n: &UNNotification,
+            handler: &block2::DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
+        ) {
+            handler.call((UNNotificationPresentationOptions::Banner
+                | UNNotificationPresentationOptions::Sound,));
+        }
+    }
+);
+
+impl Target {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(());
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+struct Surfaces {
+    target: Retained<Target>,
+    status: Retained<NSStatusItem>,
+    /// Notifications need a bundle id; a bare `cargo run` binary has none and would crash asking.
+    notify: bool,
+    last_badge: Option<String>,
+    last_menu: Option<(Vec<Waiting>, Vec<Busy>)>,
+}
+
+/// Sets up the badge, notifications and the menu-bar item. Call once on the main thread.
+pub fn init(events: UnboundedSender<MacEvent>) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    EVENTS.with(|t| *t.borrow_mut() = Some(events));
+    let target = Target::new(mtm);
+    let notify = NSBundle::mainBundle().bundleIdentifier().is_some();
+    if notify {
+        let center = UNUserNotificationCenter::currentNotificationCenter();
+        center.setDelegate(Some(ProtocolObject::from_ref(&*target)));
+        let done = block2::RcBlock::new(
+            |_granted: objc2::runtime::Bool, _err: *mut objc2_foundation::NSError| {},
+        );
+        center.requestAuthorizationWithOptions_completionHandler(
+            UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+            &done,
+        );
+    } else {
+        tracing::info!("not running from an app bundle: system notifications are off");
+    }
+    let status = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
+    if let Some(button) = status.button(mtm) {
+        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            &NSString::from_str("bird"),
+            Some(&NSString::from_str("Talaria")),
+        );
+        match image {
+            Some(img) => {
+                img.setTemplate(true);
+                button.setImage(Some(&img));
+            }
+            None => button.setTitle(&NSString::from_str("Talaria")),
+        }
+    }
+    STATE.with(|s| {
+        *s.borrow_mut() = Some(Surfaces {
+            target,
+            status,
+            notify,
+            last_badge: None,
+            last_menu: None,
+        })
+    });
+    update(&[], &[]);
+    hotkey::register();
+}
+
+/// Brings the badge and the menu-bar item up to date. Cheap when nothing changed.
+pub fn update(waiting: &[Waiting], busy: &[Busy]) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    STATE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let Some(s) = guard.as_mut() else { return };
+        let badge = talaria_core::attention::badge(waiting);
+        if badge != s.last_badge {
+            let tile = NSApplication::sharedApplication(mtm).dockTile();
+            tile.setBadgeLabel(badge.as_deref().map(NSString::from_str).as_deref());
+            if let Some(button) = s.status.button(mtm) {
+                // The count beside the menu-bar glyph: the one place it shows without the Dock.
+                button.setTitle(&NSString::from_str(
+                    &badge
+                        .as_deref()
+                        .map(|b| format!(" {b}"))
+                        .unwrap_or_default(),
+                ));
+            }
+            s.last_badge = badge;
+        }
+        let menu_state = (waiting.to_vec(), busy.to_vec());
+        if s.last_menu.as_ref() != Some(&menu_state) {
+            s.status
+                .setMenu(Some(&build_menu(mtm, &s.target, waiting, busy)));
+            s.last_menu = Some(menu_state);
+        }
+    });
+}
+
+fn item(
+    mtm: MainThreadMarker,
+    title: &str,
+    action: Option<objc2::runtime::Sel>,
+    target: Option<&Target>,
+) -> Retained<NSMenuItem> {
+    let it = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            NSMenuItem::alloc(mtm),
+            &NSString::from_str(title),
+            action,
+            &NSString::from_str(""),
+        )
+    };
+    if let Some(t) = target {
+        unsafe { it.setTarget(Some(t)) };
+    } else if action.is_none() {
+        it.setEnabled(false);
+    }
+    it
+}
+
+fn shorten(s: &str, n: usize) -> String {
+    let one_line = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if one_line.chars().count() > n {
+        format!("{}…", one_line.chars().take(n).collect::<String>())
+    } else {
+        one_line
+    }
+}
+
+fn build_menu(
+    mtm: MainThreadMarker,
+    target: &Target,
+    waiting: &[Waiting],
+    busy: &[Busy],
+) -> Retained<NSMenu> {
+    let menu = NSMenu::new(mtm);
+    menu.setAutoenablesItems(false);
+    if waiting.is_empty() && busy.is_empty() {
+        menu.addItem(&item(mtm, "Nothing needs you", None, None));
+    }
+    if !waiting.is_empty() {
+        menu.addItem(&item(mtm, "Needs you", None, None));
+        for w in waiting {
+            let what = match w.kind {
+                PromptKind::Approval => "Approve",
+                PromptKind::Clarify => "Answer",
+            };
+            let it = item(
+                mtm,
+                &format!(
+                    "{what}: {} — {}",
+                    shorten(&w.title, 32),
+                    shorten(&w.text, 40)
+                ),
+                Some(sel!(openSession:)),
+                Some(target),
+            );
+            unsafe { it.setRepresentedObject(Some(&encode(&w.profile, &w.session_id))) };
+            menu.addItem(&it);
+        }
+    }
+    for (label, kind) in [
+        ("Working", Activity::Working),
+        ("Last turn failed", Activity::Error),
+    ] {
+        let rows: Vec<&Busy> = busy.iter().filter(|b| b.activity == kind).collect();
+        if rows.is_empty() {
+            continue;
+        }
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        menu.addItem(&item(mtm, label, None, None));
+        for b in rows {
+            let it = item(
+                mtm,
+                &shorten(&b.title, 48),
+                Some(sel!(openSession:)),
+                Some(target),
+            );
+            unsafe { it.setRepresentedObject(Some(&encode(&b.profile, &b.session_id))) };
+            menu.addItem(&it);
+        }
+    }
+    menu.addItem(&NSMenuItem::separatorItem(mtm));
+    menu.addItem(&item(
+        mtm,
+        "Open Talaria",
+        Some(sel!(openSession:)),
+        Some(target),
+    ));
+    menu.addItem(&item(
+        mtm,
+        "New Session",
+        Some(sel!(newSession:)),
+        Some(target),
+    ));
+    menu.addItem(&item(
+        mtm,
+        &format!("Quick Entry…  {HOTKEY_LABEL}"),
+        Some(sel!(quickEntry:)),
+        Some(target),
+    ));
+    menu.addItem(&NSMenuItem::separatorItem(mtm));
+    // Sent up the responder chain to NSApplication, which quits.
+    let quit = item(mtm, "Quit Talaria", Some(sel!(terminate:)), None);
+    quit.setEnabled(true);
+    menu.addItem(&quit);
+    menu
+}
+
+/// Posts one notification per new prompt. Only call while the window is not focused.
+pub fn notify(fresh: &[Waiting]) {
+    let on = STATE.with(|s| s.borrow().as_ref().is_some_and(|s| s.notify));
+    if !on {
+        return;
+    }
+    let center = UNUserNotificationCenter::currentNotificationCenter();
+    for w in fresh {
+        let content = UNMutableNotificationContent::new();
+        let heading = match w.kind {
+            PromptKind::Approval => "Approval needed",
+            PromptKind::Clarify => "Hermes has a question",
+        };
+        content.setTitle(&NSString::from_str(heading));
+        content.setSubtitle(&NSString::from_str(&w.title));
+        content.setBody(&NSString::from_str(&shorten(&w.text, 200)));
+        content.setThreadIdentifier(&NSString::from_str(&w.session_id));
+        let info: Retained<NSDictionary<NSString, objc2::runtime::AnyObject>> =
+            NSDictionary::from_retained_objects(
+                &[&*NSString::from_str("target")],
+                &[Retained::into_super(Retained::into_super(encode(
+                    &w.profile,
+                    &w.session_id,
+                )))],
+            );
+        // userInfo is typed loosely (`[AnyHashable: Any]`); a string-keyed dictionary is one.
+        let info: Retained<NSDictionary<objc2::runtime::AnyObject, objc2::runtime::AnyObject>> =
+            unsafe { Retained::cast_unchecked(info) };
+        unsafe { content.setUserInfo(&info) };
+        let id = NSString::from_str(&format!("{}:{}:{}", w.profile, w.session_id, w.prompt_id));
+        let req = UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
+        center.addNotificationRequest_withCompletionHandler(&req, None);
+    }
+}
+
+/// How the quick-entry hotkey is shown in menus.
+pub const HOTKEY_LABEL: &str = "⌃⌥Space";
+
+/// The global quick-entry hotkey, through Carbon's `RegisterEventHotKey`: it works without the
+/// Accessibility permission an event tap would need, and only ever sees this one key combination.
+mod hotkey {
+    use std::ffi::c_void;
+
+    type OSStatus = i32;
+    type EventTargetRef = *mut c_void;
+    type EventHandlerRef = *mut c_void;
+    type EventHandlerCallRef = *mut c_void;
+    type EventRef = *mut c_void;
+    type EventHotKeyRef = *mut c_void;
+
+    #[repr(C)]
+    struct EventTypeSpec {
+        event_class: u32,
+        event_kind: u32,
+    }
+
+    #[repr(C)]
+    struct EventHotKeyID {
+        signature: u32,
+        id: u32,
+    }
+
+    type Handler = extern "C" fn(EventHandlerCallRef, EventRef, *mut c_void) -> OSStatus;
+
+    #[link(name = "Carbon", kind = "framework")]
+    unsafe extern "C" {
+        fn GetApplicationEventTarget() -> EventTargetRef;
+        fn InstallEventHandler(
+            target: EventTargetRef,
+            handler: Handler,
+            num_types: u32,
+            list: *const EventTypeSpec,
+            user_data: *mut c_void,
+            out_ref: *mut EventHandlerRef,
+        ) -> OSStatus;
+        fn RegisterEventHotKey(
+            key_code: u32,
+            modifiers: u32,
+            id: EventHotKeyID,
+            target: EventTargetRef,
+            options: u32,
+            out_ref: *mut EventHotKeyRef,
+        ) -> OSStatus;
+    }
+
+    const fn four_cc(s: &[u8; 4]) -> u32 {
+        (s[0] as u32) << 24 | (s[1] as u32) << 16 | (s[2] as u32) << 8 | s[3] as u32
+    }
+
+    const K_EVENT_CLASS_KEYBOARD: u32 = four_cc(b"keyb");
+    const K_EVENT_HOT_KEY_PRESSED: u32 = 5;
+    const KEY_SPACE: u32 = 49;
+    const OPTION_KEY: u32 = 1 << 11;
+    const CONTROL_KEY: u32 = 1 << 12;
+
+    extern "C" fn on_hotkey(_: EventHandlerCallRef, _: EventRef, _: *mut c_void) -> OSStatus {
+        super::send(super::MacEvent::QuickEntry);
+        0
+    }
+
+    pub fn register() {
+        let spec = EventTypeSpec {
+            event_class: K_EVENT_CLASS_KEYBOARD,
+            event_kind: K_EVENT_HOT_KEY_PRESSED,
+        };
+        let mut handler: EventHandlerRef = std::ptr::null_mut();
+        let mut hot: EventHotKeyRef = std::ptr::null_mut();
+        // SAFETY: plain Carbon calls on the main thread; the refs live as long as the app.
+        unsafe {
+            let target = GetApplicationEventTarget();
+            let a = InstallEventHandler(
+                target,
+                on_hotkey,
+                1,
+                &spec,
+                std::ptr::null_mut(),
+                &mut handler,
+            );
+            let b = RegisterEventHotKey(
+                KEY_SPACE,
+                CONTROL_KEY | OPTION_KEY,
+                EventHotKeyID {
+                    signature: four_cc(b"TLRA"),
+                    id: 1,
+                },
+                target,
+                0,
+                &mut hot,
+            );
+            if a != 0 || b != 0 {
+                // Another app holds the combination; the menu item still opens the panel.
+                eprintln!("quick-entry hotkey not registered (handler {a}, hotkey {b})");
+            }
+        }
+    }
+}

@@ -2,6 +2,7 @@
 
 mod actions;
 mod composer;
+mod quick;
 mod root;
 mod theme;
 
@@ -13,6 +14,7 @@ use talaria_gateway::prompt::PromptRef;
 use tokio::sync::mpsc::UnboundedSender;
 
 pub use actions::init;
+pub use quick::open_quick_entry;
 pub use root::{open_main_window, Root};
 
 /// What the user asked for. The app layer performs it against the gateway and reports back through
@@ -79,6 +81,10 @@ pub enum Action {
         session_id: String,
         text: String,
         queued: bool,
+    },
+    /// Start a new session and send `text` in it (the quick-entry panel).
+    QuickEntry {
+        text: String,
     },
     /// What is typed in the sidebar search ("" clears it).
     Search {
@@ -242,6 +248,11 @@ impl Model {
     /// Whether a profile other than the one on screen has something waiting on the user.
     pub fn parked_needs_you(&self, profile: &str) -> bool {
         self.parked.get(profile).is_some_and(|s| s.needs_you())
+    }
+
+    /// Every profile's state: the one on screen, then the parked ones.
+    pub fn all_states(&self) -> impl Iterator<Item = &AppState> {
+        std::iter::once(&self.state).chain(self.parked.values())
     }
 
     pub fn needs_you_elsewhere(&self) -> bool {
