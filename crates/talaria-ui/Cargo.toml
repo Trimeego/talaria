@@ -1,0 +1,11 @@
+[package]
+name = "talaria-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+talaria-core = { path = "../talaria-core" }
+talaria-gateway = { path = "../talaria-gateway" }
+gpui = "0.2.2"
+tokio.workspace = true

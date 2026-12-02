@@ -1,0 +1,91 @@
+use gpui::{rgb, Rgba};
+
+pub struct Theme {
+    pub bg: Rgba,
+    pub sidebar: Rgba,
+    pub panel: Rgba,
+    pub border: Rgba,
+    pub text: Rgba,
+    pub muted: Rgba,
+    pub accent: Rgba,
+    pub code_bg: Rgba,
+    pub user_bg: Rgba,
+    pub error: Rgba,
+    pub ok: Rgba,
+}
+
+pub const THEME: Theme = Theme {
+    bg: Rgba {
+        r: 0.043,
+        g: 0.106,
+        b: 0.227,
+        a: 1.0,
+    },
+    sidebar: Rgba {
+        r: 0.035,
+        g: 0.086,
+        b: 0.188,
+        a: 1.0,
+    },
+    panel: Rgba {
+        r: 0.075,
+        g: 0.153,
+        b: 0.290,
+        a: 1.0,
+    },
+    border: Rgba {
+        r: 0.130,
+        g: 0.220,
+        b: 0.380,
+        a: 1.0,
+    },
+    text: Rgba {
+        r: 0.910,
+        g: 0.929,
+        b: 0.961,
+        a: 1.0,
+    },
+    muted: Rgba {
+        r: 0.560,
+        g: 0.620,
+        b: 0.720,
+        a: 1.0,
+    },
+    accent: Rgba {
+        r: 1.0,
+        g: 0.478,
+        b: 0.102,
+        a: 1.0,
+    },
+    code_bg: Rgba {
+        r: 0.027,
+        g: 0.067,
+        b: 0.149,
+        a: 1.0,
+    },
+    user_bg: Rgba {
+        r: 0.098,
+        g: 0.190,
+        b: 0.345,
+        a: 1.0,
+    },
+    error: Rgba {
+        r: 0.95,
+        g: 0.36,
+        b: 0.36,
+        a: 1.0,
+    },
+    ok: Rgba {
+        r: 0.35,
+        g: 0.78,
+        b: 0.52,
+        a: 1.0,
+    },
+};
+
+#[allow(dead_code)]
+pub fn hex(v: u32) -> Rgba {
+    rgb(v)
+}
+
+pub const MONO: &str = "Menlo";

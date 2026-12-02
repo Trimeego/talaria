@@ -1,0 +1,672 @@
+//! The main window: sidebar, transcript and composer.
+
+use gpui::{
+    div, prelude::*, px, App, Bounds, Context, Entity, FontWeight, IntoElement, ParentElement,
+    SharedString, Styled, Subscription, Window, WindowBounds, WindowOptions,
+};
+use talaria_core::{
+    app::SessionRow,
+    markdown::{self, Block},
+    session::{Activity, SessionView},
+    transcript::{Delivery, Row, ToolState},
+};
+use talaria_gateway::{prompt::PromptKind, supervisor::ConnState};
+
+use crate::{
+    composer::{Composer, ComposerEvent},
+    theme::{MONO, THEME},
+    Action, Model,
+};
+
+pub struct Root {
+    model: Entity<Model>,
+    composer: Entity<Composer>,
+    _subs: Vec<Subscription>,
+}
+
+pub fn open_main_window(cx: &mut App, model: Entity<Model>) {
+    let bounds = Bounds::centered(None, gpui::size(px(1100.), px(760.)), cx);
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..Default::default()
+        },
+        |window, cx| {
+            let root = cx.new(|cx| Root::new(model, cx));
+            let focus = root.read(cx).composer.clone();
+            window.focus(&gpui::Focusable::focus_handle(focus.read(cx), cx));
+            root
+        },
+    )
+    .expect("open the main window");
+    cx.activate(true);
+}
+
+impl Root {
+    pub fn new(model: Entity<Model>, cx: &mut Context<Self>) -> Self {
+        let composer = cx.new(Composer::new);
+        let mut subs = vec![cx.observe(&model, |_, _, cx| cx.notify())];
+        subs.push(
+            cx.subscribe(&composer, |this, composer, ev: &ComposerEvent, cx| {
+                let selected = this.model.read(cx).state.selected.clone();
+                let Some(session_id) = selected else { return };
+                match ev {
+                    ComposerEvent::Submit(text) => {
+                        let queued = this
+                            .model
+                            .read(cx)
+                            .state
+                            .open
+                            .get(&session_id)
+                            .is_some_and(|v| v.running);
+                        this.model.read(cx).dispatch(Action::Submit {
+                            session_id,
+                            text: text.clone(),
+                            queued,
+                        });
+                        composer.update(cx, |c, cx| c.clear(cx));
+                    }
+                    ComposerEvent::Interrupt => {
+                        let running = this
+                            .model
+                            .read(cx)
+                            .state
+                            .open
+                            .get(&session_id)
+                            .filter(|v| v.running)
+                            .map(|v| v.execution_generation);
+                        if let Some(execution_generation) = running {
+                            this.model.read(cx).dispatch(Action::Interrupt {
+                                session_id,
+                                execution_generation,
+                            });
+                        }
+                    }
+                }
+            }),
+        );
+        Self {
+            model,
+            composer,
+            _subs: subs,
+        }
+    }
+
+    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = &self.model.read(cx).state;
+        let selected = state.selected.clone();
+        let conn = match &state.conn {
+            None | Some(ConnState::Connecting { .. }) => ("Connecting…".to_owned(), THEME.muted),
+            Some(ConnState::Connected { .. }) => ("Connected".to_owned(), THEME.ok),
+            Some(ConnState::Reconnecting { .. }) => ("Reconnecting…".to_owned(), THEME.accent),
+            Some(ConnState::Failed { .. }) => ("Not connected".to_owned(), THEME.error),
+        };
+        let rows: Vec<SessionRow> = state.sessions.clone();
+        let model = self.model.clone();
+        div()
+            .w(px(280.))
+            .h_full()
+            .flex()
+            .flex_col()
+            .bg(THEME.sidebar)
+            .border_r_1()
+            .border_color(THEME.border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_3()
+                    .py_3()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(THEME.accent)
+                            .child("Talaria"),
+                    )
+                    .child(
+                        div()
+                            .id("new-session")
+                            .cursor_pointer()
+                            .px_2()
+                            .rounded_md()
+                            .bg(THEME.panel)
+                            .text_color(THEME.text)
+                            .child("+ New")
+                            .on_click({
+                                let model = model.clone();
+                                move |_, _, cx| model.read(cx).dispatch(Action::NewSession)
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .id("session-list")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .children(rows.into_iter().map(|r| {
+                        let is_sel = selected.as_deref() == Some(r.session_id.as_str());
+                        let id = r.session_id.clone();
+                        let model = model.clone();
+                        let title = if r.title.is_empty() {
+                            "Untitled".to_owned()
+                        } else {
+                            r.title.clone()
+                        };
+                        div()
+                            .id(SharedString::from(format!("s-{}", r.session_id)))
+                            .cursor_pointer()
+                            .px_3()
+                            .py_2()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .when(is_sel, |d| d.bg(THEME.panel))
+                            .hover(|d| d.bg(THEME.panel))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .text_color(THEME.text)
+                                    .when(r.pinned, |d| {
+                                        d.child(div().text_color(THEME.accent).child("●"))
+                                    })
+                                    .child(div().flex_1().truncate().child(title))
+                                    .when(r.running, |d| {
+                                        d.child(div().text_color(THEME.accent).child("…"))
+                                    }),
+                            )
+                            .when_some(r.preview.clone(), |d, p| {
+                                d.child(div().text_xs().text_color(THEME.muted).truncate().child(p))
+                            })
+                            .on_click(move |_, _, cx| {
+                                model.read(cx).dispatch(Action::Select(id.clone()))
+                            })
+                    })),
+            )
+            .child(
+                div()
+                    .px_3()
+                    .py_2()
+                    .border_t_1()
+                    .border_color(THEME.border)
+                    .text_xs()
+                    .text_color(conn.1)
+                    .child(conn.0),
+            )
+    }
+
+    fn blocks(blocks: &[Block]) -> gpui::Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(blocks.iter().map(|b| {
+                match b {
+                    Block::Paragraph(spans) => div().child(spans_text(spans)),
+                    Block::Heading { level, spans } => div()
+                        .font_weight(FontWeight::BOLD)
+                        .text_size(px(match level {
+                            1 => 22.,
+                            2 => 19.,
+                            _ => 16.,
+                        }))
+                        .child(spans_text(spans)),
+                    Block::Code { text, .. } => div()
+                        .px_3()
+                        .py_2()
+                        .rounded_md()
+                        .bg(THEME.code_bg)
+                        .font_family(MONO)
+                        .text_sm()
+                        .overflow_hidden()
+                        .child(text.clone()),
+                    Block::Quote(inner) => div()
+                        .pl_3()
+                        .border_l_2()
+                        .border_color(THEME.border)
+                        .text_color(THEME.muted)
+                        .child(Self::blocks(inner)),
+                    Block::List { start, items } => {
+                        div().flex().flex_col().gap_1().pl_4().children(
+                            items.iter().enumerate().map(|(i, item)| {
+                                let marker = match start {
+                                    Some(s) => format!("{}.", s + i as u64),
+                                    None => "•".to_owned(),
+                                };
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(div().text_color(THEME.muted).child(marker))
+                                    .child(div().flex_1().child(Self::blocks(item)))
+                            }),
+                        )
+                    }
+                    Block::Rule => div().h(px(1.)).bg(THEME.border),
+                }
+            }))
+    }
+
+    fn row(&self, row: &Row, view: &SessionView) -> gpui::AnyElement {
+        match row {
+            Row::User {
+                text,
+                delivery,
+                input_id,
+                ..
+            } => {
+                let status: Option<(String, gpui::Rgba)> = match delivery {
+                    Delivery::Sending => Some(("Sending…".into(), THEME.muted)),
+                    Delivery::Retrying => {
+                        Some(("Reconnecting, will send again…".into(), THEME.accent))
+                    }
+                    Delivery::Queued => {
+                        Some(("Queued behind the running turn".into(), THEME.muted))
+                    }
+                    Delivery::Failed(m) => Some((format!("Not sent: {m}"), THEME.error)),
+                    Delivery::Persisted => None,
+                };
+                let failed = matches!(delivery, Delivery::Failed(_));
+                let model = self.model.clone();
+                let session_id = view.session_id.clone();
+                let input_id = input_id.clone();
+                div()
+                    .flex()
+                    .justify_end()
+                    .child(
+                        div()
+                            .max_w(px(620.))
+                            .px_3()
+                            .py_2()
+                            .rounded_lg()
+                            .bg(THEME.user_bg)
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().child(text.clone()))
+                            .when_some(status, |d, (s, c)| {
+                                d.child(div().text_xs().text_color(c).child(s))
+                            })
+                            .when(failed && input_id.is_some(), |d| {
+                                let input_id = input_id.clone().unwrap_or_default();
+                                let (m1, s1, i1) =
+                                    (model.clone(), session_id.clone(), input_id.clone());
+                                d.child(
+                                    div()
+                                        .flex()
+                                        .gap_3()
+                                        .text_xs()
+                                        .child(
+                                            div()
+                                                .id("retry-input")
+                                                .cursor_pointer()
+                                                .text_color(THEME.accent)
+                                                .child("Retry")
+                                                .on_click(move |_, _, cx| {
+                                                    m1.read(cx).dispatch(Action::RetryInput {
+                                                        session_id: s1.clone(),
+                                                        input_id: i1.clone(),
+                                                    })
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("discard-input")
+                                                .cursor_pointer()
+                                                .text_color(THEME.muted)
+                                                .child("Discard")
+                                                .on_click(move |_, _, cx| {
+                                                    model.read(cx).dispatch(Action::DiscardInput {
+                                                        session_id: session_id.clone(),
+                                                        input_id: input_id.clone(),
+                                                    })
+                                                }),
+                                        ),
+                                )
+                            }),
+                    )
+                    .into_any_element()
+            }
+            Row::Assistant { text, .. } => div()
+                .text_color(THEME.text)
+                .child(Self::blocks(&markdown::parse(text)))
+                .into_any_element(),
+            Row::Reasoning { text, open, .. } => div()
+                .text_sm()
+                .text_color(THEME.muted)
+                .pl_3()
+                .border_l_2()
+                .border_color(THEME.border)
+                .child(if *open {
+                    format!("Thinking… {text}")
+                } else {
+                    "Thought for a moment".to_owned()
+                })
+                .into_any_element(),
+            Row::Tool {
+                name,
+                context,
+                state,
+                percent,
+                summary,
+                ..
+            } => div()
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .bg(THEME.panel)
+                .text_sm()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_color(if *state == ToolState::Running {
+                                    THEME.accent
+                                } else {
+                                    THEME.ok
+                                })
+                                .child(if *state == ToolState::Running {
+                                    "▸"
+                                } else {
+                                    "✓"
+                                }),
+                        )
+                        .child(div().font_family(MONO).child(name.clone()))
+                        .when_some(context.clone(), |d, c| {
+                            d.child(div().flex_1().truncate().text_color(THEME.muted).child(c))
+                        })
+                        .when_some(*percent, |d, p| {
+                            d.child(div().text_color(THEME.muted).child(format!("{p}%")))
+                        }),
+                )
+                .when_some(summary.clone(), |d, s| {
+                    d.child(div().text_xs().text_color(THEME.muted).child(s))
+                })
+                .into_any_element(),
+            Row::Notice { text, .. } => div()
+                .text_sm()
+                .text_color(THEME.muted)
+                .child(text.clone())
+                .into_any_element(),
+            Row::Error { message, .. } => div()
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .border_1()
+                .border_color(THEME.error)
+                .text_color(THEME.error)
+                .child(message.clone())
+                .into_any_element(),
+        }
+    }
+
+    fn prompts(&self, view: &SessionView) -> Vec<gpui::AnyElement> {
+        view.prompts
+            .iter()
+            .map(|p| {
+                let busy = view.answering.contains(&p.prompt.prompt_id);
+                let title = match p.kind {
+                    PromptKind::Approval => "Approval needed",
+                    PromptKind::Clarify => "Hermes is asking",
+                };
+                let body = p
+                    .command
+                    .clone()
+                    .or_else(|| p.question.clone())
+                    .or_else(|| p.description.clone());
+                let model = self.model.clone();
+                div()
+                    .px_3()
+                    .py_3()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(THEME.accent)
+                    .bg(THEME.panel)
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(THEME.accent)
+                            .child(title),
+                    )
+                    .when_some(body, |d, b| {
+                        d.child(div().font_family(MONO).text_sm().child(b))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .children(p.choices.iter().enumerate().map(|(i, choice)| {
+                                let (model, prompt, choice) =
+                                    (model.clone(), p.prompt.clone(), choice.clone());
+                                let kind = p.kind;
+                                div()
+                                    .id(SharedString::from(format!(
+                                        "choice-{}-{i}",
+                                        p.prompt.prompt_id
+                                    )))
+                                    .px_3()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(THEME.user_bg)
+                                    .when(busy, |d| d.opacity(0.5))
+                                    .when(!busy, |d| {
+                                        d.cursor_pointer().hover(|d| d.bg(THEME.border))
+                                    })
+                                    .child(choice.clone())
+                                    .on_click(move |_, _, cx| {
+                                        if busy {
+                                            return;
+                                        }
+                                        let a = match kind {
+                                            PromptKind::Approval => Action::Approve {
+                                                prompt: prompt.clone(),
+                                                choice: choice.clone(),
+                                            },
+                                            PromptKind::Clarify => Action::Clarify {
+                                                prompt: prompt.clone(),
+                                                answer: choice.clone(),
+                                            },
+                                        };
+                                        model.read(cx).dispatch(a);
+                                    })
+                            })),
+                    )
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    fn main_pane(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let model = self.model.clone();
+        let state = &model.read(cx).state;
+        let failed = match &state.conn {
+            Some(ConnState::Failed { message }) => Some(message.clone()),
+            _ => None,
+        };
+        let Some(view) = state.selected_view().cloned() else {
+            return div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .text_color(THEME.muted)
+                .child(
+                    div()
+                        .text_color(THEME.text)
+                        .text_size(px(20.))
+                        .child("Pick a session or start a new one"),
+                )
+                .when_some(failed, |d, m| {
+                    d.child(div().text_color(THEME.error).max_w(px(560.)).child(m))
+                        .child(
+                            div()
+                                .id("retry-conn")
+                                .cursor_pointer()
+                                .px_3()
+                                .py_1()
+                                .rounded_md()
+                                .bg(THEME.panel)
+                                .text_color(THEME.text)
+                                .child("Retry")
+                                .on_click({
+                                    let model = model.clone();
+                                    move |_, _, cx| model.read(cx).dispatch(Action::RetryConnection)
+                                }),
+                        )
+                })
+                .into_any_element();
+        };
+        let title = view
+            .title
+            .clone()
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| "Untitled".into());
+        let activity = match view.activity() {
+            Activity::Idle => ("", THEME.muted),
+            Activity::Working => ("Working…", THEME.accent),
+            Activity::NeedsInput => ("Needs your input", THEME.accent),
+            Activity::Error => ("Last turn failed", THEME.error),
+        };
+        let rows: Vec<gpui::AnyElement> = view
+            .transcript
+            .rows
+            .iter()
+            .map(|r| self.row(r, &view))
+            .collect();
+        let prompts = self.prompts(&view);
+        div()
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .px_4()
+                    .py_3()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(THEME.border)
+                    .child(
+                        div()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(THEME.text)
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_3()
+                            .items_center()
+                            .when_some(view.status_text.clone(), |d, s| {
+                                d.child(div().text_xs().text_color(THEME.muted).child(s))
+                            })
+                            .child(div().text_xs().text_color(activity.1).child(activity.0))
+                            .when(view.running, |d| {
+                                let model = self.model.clone();
+                                let id = view.session_id.clone();
+                                let generation = view.execution_generation;
+                                d.child(
+                                    div()
+                                        .id("interrupt")
+                                        .cursor_pointer()
+                                        .px_2()
+                                        .rounded_md()
+                                        .bg(THEME.panel)
+                                        .text_color(THEME.text)
+                                        .child("Stop")
+                                        .on_click(move |_, _, cx| {
+                                            model.read(cx).dispatch(Action::Interrupt {
+                                                session_id: id.clone(),
+                                                execution_generation: generation,
+                                            })
+                                        }),
+                                )
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .id("transcript")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .px_4()
+                    .py_3()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .text_color(THEME.text)
+                    .children(rows)
+                    .children(prompts),
+            )
+            .child(
+                div()
+                    .px_4()
+                    .py_3()
+                    .border_t_1()
+                    .border_color(THEME.border)
+                    .child(self.composer.clone()),
+            )
+            .into_any_element()
+    }
+}
+
+fn spans_text(spans: &[markdown::Span]) -> gpui::StyledText {
+    use gpui::{HighlightStyle, StyledText, UnderlineStyle};
+    let mut text = String::new();
+    let mut runs = Vec::new();
+    for s in spans {
+        let start = text.len();
+        text.push_str(&s.text);
+        let mut h = HighlightStyle::default();
+        if s.style.bold {
+            h.font_weight = Some(FontWeight::BOLD);
+        }
+        if s.style.italic {
+            h.font_style = Some(gpui::FontStyle::Italic);
+        }
+        if s.style.code {
+            h.background_color = Some(THEME.code_bg.into());
+        }
+        if s.style.link {
+            h.color = Some(THEME.accent.into());
+            h.underline = Some(UnderlineStyle {
+                thickness: px(1.),
+                ..Default::default()
+            });
+        }
+        if s.style.strike {
+            h.strikethrough = Some(gpui::StrikethroughStyle {
+                thickness: px(1.),
+                ..Default::default()
+            });
+        }
+        if h != HighlightStyle::default() {
+            runs.push((start..text.len(), h));
+        }
+    }
+    StyledText::new(text).with_highlights(runs)
+}
+
+impl gpui::Render for Root {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .bg(THEME.bg)
+            .text_color(THEME.text)
+            .child(self.sidebar(cx))
+            .child(self.main_pane(cx))
+    }
+}

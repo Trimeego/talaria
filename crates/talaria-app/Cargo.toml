@@ -1,0 +1,19 @@
+[package]
+name = "talaria-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "talaria"
+path = "src/main.rs"
+
+[dependencies]
+talaria-core = { path = "../talaria-core" }
+talaria-gateway = { path = "../talaria-gateway" }
+talaria-protocol = { path = "../talaria-protocol" }
+talaria-ui = { path = "../talaria-ui" }
+gpui = "0.2.2"
+tokio.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
