@@ -19,6 +19,24 @@ const MAX_LINE: usize = 4096;
 /// Binds the status socket (directory 0700, socket 0600, a stale socket replaced) and serves it until
 /// the task is dropped. Only the owning user may connect, checked again per connection.
 pub async fn serve(hub: Arc<Hub>, path: &Path) -> io::Result<()> {
+    let (listener, me) = bind_owner_only(path, "status").await?;
+    loop {
+        let (stream, _) = listener.accept().await?;
+        match stream.peer_cred() {
+            Ok(c) if c.uid() == me => {}
+            _ => continue, // someone else's process: drop the connection
+        }
+        let hub = hub.clone();
+        tokio::spawn(async move {
+            let _ = client(hub, stream).await;
+        });
+    }
+}
+
+/// Binds a socket only its owner can use: folder 0700, socket 0600, a leftover socket from a crash
+/// replaced, a live one left alone (`AddrInUse`). Returns the listener and the owner's uid, which
+/// every connection's peer must match.
+pub(crate) async fn bind_owner_only(path: &Path, what: &str) -> io::Result<(UnixListener, u32)> {
     if let Some(dir) = path.parent() {
         std::fs::DirBuilder::new()
             .recursive(true)
@@ -32,7 +50,7 @@ pub async fn serve(hub: Arc<Hub>, path: &Path) -> io::Result<()> {
         if UnixStream::connect(path).await.is_ok() {
             return Err(io::Error::new(
                 io::ErrorKind::AddrInUse,
-                "another Talaria is already serving the status socket",
+                format!("another Talaria is already serving the {what} socket"),
             ));
         }
         std::fs::remove_file(path)?;
@@ -41,17 +59,7 @@ pub async fn serve(hub: Arc<Hub>, path: &Path) -> io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     // The socket was just created by this process, so its owner is this user.
     let me = std::fs::metadata(path)?.uid();
-    loop {
-        let (stream, _) = listener.accept().await?;
-        match stream.peer_cred() {
-            Ok(c) if c.uid() == me => {}
-            _ => continue, // someone else's process: drop the connection
-        }
-        let hub = hub.clone();
-        tokio::spawn(async move {
-            let _ = client(hub, stream).await;
-        });
-    }
+    Ok((listener, me))
 }
 
 async fn client(hub: Arc<Hub>, stream: UnixStream) -> io::Result<()> {

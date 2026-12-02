@@ -10,8 +10,8 @@ window. The client code lives in `talaria-status::cli`, gpui-free and tested on 
 
 ## Why
 
-- One file to sign, notarize and update. The installer menu item links `/usr/local/bin/talaria` to the executable
-  inside `Talaria.app`, and that link always matches the running app's version, so the socket protocol on both
+- One file to sign, notarize and update. The installer menu item (Talaria → Install Command Line Tool…) links `~/.local/bin/talaria`, as the TRD
+  says, to the executable inside `Talaria.app`, and that link always matches the running app's version, so the socket protocol on both
   ends is the same build.
 - A separate binary would need its own signing and notarization, a second artifact in each release, and a
   version check between the two.

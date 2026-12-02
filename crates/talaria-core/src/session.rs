@@ -85,6 +85,8 @@ pub struct SessionView {
     /// Rows the user opened (tool detail, reasoning). Survives streaming; cleared with the session.
     pub expanded: std::collections::HashSet<crate::transcript::RowKey>,
     pub last_error: Option<String>,
+    /// A snapshot arrived: this connection resumed the session, so it accepts input.
+    pub resumed: bool,
 }
 
 /// How a tool call is shown: its text form, else its arguments as JSON, else the preview.
@@ -146,6 +148,7 @@ fn s(v: &Value, k: &str) -> Option<String> {
 impl SessionView {
     pub fn new(session_id: &str) -> Self {
         Self {
+            resumed: false,
             session_id: session_id.to_owned(),
             title: None,
             model: None,
@@ -360,6 +363,7 @@ impl SessionView {
     // ----- snapshots --------------------------------------------------------------------------------
 
     pub fn apply_snapshot(&mut self, snap: &CanonicalSnapshot, reason: Option<SnapshotReason>) {
+        self.resumed = true;
         self.revision = snap.revision;
         self.execution_generation = snap.execution_generation;
         self.running = snap.running;

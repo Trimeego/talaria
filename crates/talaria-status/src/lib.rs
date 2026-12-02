@@ -5,7 +5,9 @@
 //! aggregate, then the server closes) or `{"op":"subscribe"}` (the same, then live updates).
 
 pub mod cli;
+pub mod control;
 mod hub;
+pub mod install;
 mod server;
 mod time;
 

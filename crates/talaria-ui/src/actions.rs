@@ -13,6 +13,7 @@ actions!(
         ExportHtml,
         FindSessions,
         CommandPalette,
+        InstallCli,
         SwitchProfile,
         CloseWindow,
         Minimize,
@@ -122,6 +123,8 @@ pub fn init(cx: &mut App) {
         Menu {
             name: "Talaria".into(),
             items: vec![
+                MenuItem::action("Install Command Line Tool…", InstallCli),
+                MenuItem::separator(),
                 MenuItem::os_submenu("Services", gpui::SystemMenuType::Services),
                 MenuItem::separator(),
                 MenuItem::action("Quit Talaria", Quit),

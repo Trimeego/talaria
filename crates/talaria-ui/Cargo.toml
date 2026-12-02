@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+talaria-status = { path = "../talaria-status" }
 talaria-core = { path = "../talaria-core" }
 talaria-gateway = { path = "../talaria-gateway" }
 gpui = "0.2.2"

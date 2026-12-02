@@ -796,6 +796,30 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         Action::NewSession { cwd } => {
             create_session(sup, &ui, cwd).await;
         }
+        Action::SendExternal { session_id, text } => {
+            let state_of = |ui: &Ui, sid: String| {
+                let (tx, rx) = tokio::sync::oneshot::channel();
+                let _ = ui.send(UiUpdate::new(move |s| {
+                    let v = s.open.get(&sid);
+                    let _ = tx.send((v.is_some_and(|v| v.resumed), v.is_some_and(|v| v.running)));
+                }));
+                rx
+            };
+            let (mut resumed, mut running) = state_of(&ui, session_id.clone())
+                .await
+                .unwrap_or((false, false));
+            // The gateway takes input only for a session this connection resumed; resuming one that
+            // is already open would rebuild its transcript mid-stream, so only when needed.
+            if !resumed {
+                open(sup, &ui, &session_id).await;
+                (resumed, running) = state_of(&ui, session_id.clone())
+                    .await
+                    .unwrap_or((false, false));
+            }
+            if resumed {
+                submit(sup, &ui, &session_id, text, None, running).await;
+            }
+        }
         Action::NewSessionWithDraft { text } => {
             if let Some(id) = create_session(sup, &ui, None).await {
                 let _ = ui.send(UiUpdate::new(move |s| s.prefill = Some((id, text))));

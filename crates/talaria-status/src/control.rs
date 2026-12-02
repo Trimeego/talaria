@@ -1,0 +1,198 @@
+//! The control socket: `talaria open`, `send` and `sessions` ask the running app to act. Owner-only
+//! (0600, peer uid checked), one JSON request line and one JSON reply line per connection. Unlike the
+//! status socket it can submit prompts, so it is a separate file the app may later gate further.
+
+use std::{io, os::unix::fs::MetadataExt, path::Path, time::Duration};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::UnixStream,
+    sync::{mpsc, oneshot},
+};
+
+use crate::server::bind_owner_only;
+
+/// A prompt is at most this long (bytes); the request line a little more.
+pub const MAX_TEXT: usize = 64 * 1024;
+const MAX_LINE: usize = MAX_TEXT + 1024;
+/// How long the app has to answer before the client is told it did not.
+const APP_PATIENCE: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Request {
+    /// Bring the app forward, on this session when given.
+    Open {
+        #[serde(default)]
+        session_id: Option<String>,
+    },
+    /// Submit `text`: in `session_id`, in a new session, or in the session on screen.
+    Send {
+        text: String,
+        #[serde(default)]
+        session_id: Option<String>,
+        #[serde(default)]
+        new: bool,
+    },
+    /// Recent sessions across profiles.
+    Sessions,
+}
+
+impl Request {
+    /// Refuses requests the app should never see: empty or oversized prompts, odd session ids.
+    pub fn validate(&self) -> Result<(), String> {
+        let id_ok = |id: &Option<String>| {
+            id.as_deref().is_none_or(|i| {
+                !i.is_empty()
+                    && i.len() <= 200
+                    && i.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || "-_.:".contains(c))
+            })
+        };
+        match self {
+            Request::Open { session_id } if !id_ok(session_id) => Err("bad session id".into()),
+            Request::Send {
+                text,
+                session_id,
+                new,
+            } => {
+                if text.trim().is_empty() {
+                    Err("nothing to send".into())
+                } else if text.len() > MAX_TEXT {
+                    Err(format!("the prompt is over {MAX_TEXT} bytes"))
+                } else if !id_ok(session_id) {
+                    Err("bad session id".into())
+                } else if *new && session_id.is_some() {
+                    Err("give --session or --new, not both".into())
+                } else {
+                    Ok(())
+                }
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+/// One request for the app, with where its answer goes.
+pub struct Call {
+    pub request: Request,
+    pub reply: oneshot::Sender<Value>,
+}
+
+pub fn default_control_path() -> std::path::PathBuf {
+    crate::default_socket_path().with_file_name("control.sock")
+}
+
+/// Serves the control socket until the task is dropped, handing each valid request to the app.
+pub async fn serve_control(path: &Path, app: mpsc::UnboundedSender<Call>) -> io::Result<()> {
+    let (listener, me) = bind_owner_only(path, "control").await?;
+    loop {
+        let (stream, _) = listener.accept().await?;
+        match stream.peer_cred() {
+            Ok(c) if c.uid() == me => {}
+            _ => continue,
+        }
+        let app = app.clone();
+        tokio::spawn(async move {
+            let _ = client(app, stream).await;
+        });
+    }
+}
+
+async fn client(app: mpsc::UnboundedSender<Call>, stream: UnixStream) -> io::Result<()> {
+    let (r, mut w) = stream.into_split();
+    let mut lines = BufReader::new(r.take(MAX_LINE as u64)).lines();
+    let reply = match lines.next_line().await {
+        Ok(Some(line)) => answer(&app, &line).await,
+        Ok(None) => return Ok(()),
+        Err(_) => json!({ "ok": false, "error": "request too long or not text" }),
+    };
+    w.write_all(reply.to_string().as_bytes()).await?;
+    w.write_all(b"\n").await?;
+    w.shutdown().await
+}
+
+async fn answer(app: &mpsc::UnboundedSender<Call>, line: &str) -> Value {
+    let request: Request = match serde_json::from_str(line) {
+        Ok(r) => r,
+        Err(e) => return json!({ "ok": false, "error": format!("bad request: {e}") }),
+    };
+    if let Err(e) = request.validate() {
+        return json!({ "ok": false, "error": e });
+    }
+    let (tx, rx) = oneshot::channel();
+    if app.send(Call { request, reply: tx }).is_err() {
+        return json!({ "ok": false, "error": "Talaria is shutting down" });
+    }
+    match tokio::time::timeout(APP_PATIENCE, rx).await {
+        Ok(Ok(v)) => v,
+        _ => json!({ "ok": false, "error": "Talaria did not answer in time" }),
+    }
+}
+
+/// Sends one request and returns the reply. For the CLI and tests.
+pub async fn request(path: &Path, req: &Request) -> Result<Value, String> {
+    let mut s = UnixStream::connect(path).await.map_err(|e| {
+        format!("Talaria is not running, or its control socket is unreachable ({e})")
+    })?;
+    // A socket not owned by this user is not ours, whoever made it.
+    let owner = std::fs::metadata(path).map_err(|e| e.to_string())?.uid();
+    // SAFETY: getuid has no preconditions and cannot fail.
+    if owner != unsafe { libc_getuid() } {
+        return Err("the control socket belongs to another user".into());
+    }
+    let mut line = serde_json::to_string(req).map_err(|e| e.to_string())?;
+    line.push('\n');
+    s.write_all(line.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    let mut r = BufReader::new(s);
+    let mut out = String::new();
+    r.read_line(&mut out).await.map_err(|e| e.to_string())?;
+    serde_json::from_str(&out).map_err(|_| "Talaria sent an unreadable answer".to_owned())
+}
+
+unsafe extern "C" {
+    #[link_name = "getuid"]
+    fn libc_getuid() -> u32;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requests_parse_and_validate() {
+        let r: Request = serde_json::from_str(r#"{"op":"send","text":"hi","new":true}"#).unwrap();
+        assert_eq!(
+            r,
+            Request::Send {
+                text: "hi".into(),
+                session_id: None,
+                new: true
+            }
+        );
+        assert!(r.validate().is_ok());
+        let both = Request::Send {
+            text: "hi".into(),
+            session_id: Some("s1".into()),
+            new: true,
+        };
+        assert!(both.validate().is_err());
+        let blank = Request::Send {
+            text: "  ".into(),
+            session_id: None,
+            new: false,
+        };
+        assert!(blank.validate().is_err());
+        let odd = Request::Open {
+            session_id: Some("../../etc".into()),
+        };
+        assert!(odd.validate().is_err());
+        let r: Request = serde_json::from_str(r#"{"op":"sessions"}"#).unwrap();
+        assert_eq!(r, Request::Sessions);
+        assert!(serde_json::from_str::<Request>(r#"{"op":"shell","cmd":"rm"}"#).is_err());
+    }
+}

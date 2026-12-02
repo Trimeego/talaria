@@ -1,4 +1,5 @@
-//! `talaria status [--json] [--watch]`: reads the running app's status socket. No gpui, no gateway.
+//! The `talaria` command line: `status` reads the status socket; `open`, `send` and `sessions` ask the
+//! running app through its control socket. No gpui, no gateway.
 
 use std::{io::Write, path::Path, process::ExitCode};
 
@@ -9,7 +10,12 @@ use tokio::{
 
 use crate::{default_socket_path, Aggregate, Record, State};
 
-const USAGE: &str = "usage: talaria status [--json] [--watch]";
+const USAGE: &str = "usage:
+  talaria status [--json] [--watch]       what every session is doing
+  talaria open [<session>]                bring Talaria forward, on a session
+  talaria send <text> [--session <id> | --new]
+                                          send a prompt (text '-' reads standard input)
+  talaria sessions [--json]               recent sessions";
 
 /// Runs a CLI subcommand if `args` (after the program name) is one. `None` means start the app.
 pub fn run(args: &[String]) -> Option<u8> {
@@ -31,12 +37,123 @@ pub fn run(args: &[String]) -> Option<u8> {
                 watch,
             ))))
         }
+        Some(cmd @ ("open" | "send" | "sessions")) => {
+            let req = match parse_control(cmd, &args[1..]) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("{e}\n{USAGE}");
+                    return Some(2);
+                }
+            };
+            let json = cmd == "sessions" && args.iter().any(|a| a == "--json");
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime");
+            Some(control(
+                rt.block_on(crate::control::request(
+                    &crate::control::default_control_path(),
+                    &req,
+                )),
+                json,
+            ))
+        }
         Some("--help" | "-h" | "help") => {
             println!("{USAGE}");
             Some(0)
         }
         _ => None,
     }
+}
+
+/// The control request a command line asks for.
+pub fn parse_control(cmd: &str, rest: &[String]) -> Result<crate::control::Request, String> {
+    use crate::control::Request;
+    match cmd {
+        "open" => match rest {
+            [] => Ok(Request::Open { session_id: None }),
+            [id] if !id.starts_with('-') => Ok(Request::Open {
+                session_id: Some(id.clone()),
+            }),
+            _ => Err("open takes at most one session id".into()),
+        },
+        "sessions" => {
+            if rest.iter().all(|a| a == "--json") {
+                Ok(Request::Sessions)
+            } else {
+                Err("sessions takes only --json".into())
+            }
+        }
+        "send" => {
+            let (mut words, mut session_id, mut new) = (Vec::new(), None, false);
+            let mut it = rest.iter();
+            while let Some(a) = it.next() {
+                match a.as_str() {
+                    "--new" => new = true,
+                    "--session" => {
+                        session_id = Some(it.next().ok_or("--session needs an id")?.clone())
+                    }
+                    _ => words.push(a.clone()),
+                }
+            }
+            let mut text = words.join(" ");
+            if text == "-" {
+                text.clear();
+                std::io::Read::read_to_string(&mut std::io::stdin(), &mut text)
+                    .map_err(|e| format!("could not read standard input: {e}"))?;
+            }
+            let req = Request::Send {
+                text,
+                session_id,
+                new,
+            };
+            req.validate()?;
+            Ok(req)
+        }
+        _ => Err(format!("unknown command {cmd}")),
+    }
+}
+
+/// Prints a control reply; the exit code is 0 only when the app said ok.
+fn control(reply: Result<serde_json::Value, String>, json: bool) -> u8 {
+    let v = match reply {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("{e}");
+            return 1;
+        }
+    };
+    if v.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
+        eprintln!(
+            "{}",
+            v.get("error")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("Talaria refused the request")
+        );
+        return 1;
+    }
+    if json {
+        println!("{}", v.get("sessions").cloned().unwrap_or_default());
+        return 0;
+    }
+    if let Some(rows) = v.get("sessions").and_then(serde_json::Value::as_array) {
+        if rows.is_empty() {
+            println!("no sessions");
+        }
+        for r in rows {
+            let s = |k: &str| r.get(k).and_then(serde_json::Value::as_str).unwrap_or("");
+            println!(
+                "{:<11} {}/{}  {}",
+                s("state"),
+                s("profile"),
+                s("session_id"),
+                s("title")
+            );
+        }
+    } else if let Some(m) = v.get("message").and_then(serde_json::Value::as_str) {
+        println!("{m}");
+    }
+    0
 }
 
 fn exit_code(c: ExitCode) -> u8 {

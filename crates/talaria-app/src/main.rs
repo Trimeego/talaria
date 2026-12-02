@@ -1,6 +1,7 @@
 //! Talaria: wires the gateway supervisor (tokio, on its own threads) to the gpui window.
 
 mod backend;
+mod control;
 mod demo;
 #[cfg(target_os = "macos")]
 mod macos;
@@ -43,6 +44,13 @@ fn main() {
             }
         });
     }
+    let (ctl_tx, mut ctl_rx) = unbounded_channel::<talaria_status::control::Call>();
+    rt.spawn(async move {
+        let path = talaria_status::control::default_control_path();
+        if let Err(e) = talaria_status::control::serve_control(&path, ctl_tx).await {
+            eprintln!("control socket: {e}");
+        }
+    });
     if std::env::var_os("TALARIA_DEMO").is_some() {
         // Canned sessions, no gateway: for looking at the interface.
         demo::run(ui_tx);
@@ -90,6 +98,21 @@ fn main() {
                     });
                     if r.is_err() {
                         break;
+                    }
+                }
+            })
+            .detach();
+        }
+        {
+            let model = model.clone();
+            cx.spawn(async move |cx| {
+                while let Some(call) = ctl_rx.recv().await {
+                    let reply = model.update(cx, |m, cx| control::handle(m, call.request, cx));
+                    match reply {
+                        Ok(v) => {
+                            let _ = call.reply.send(v);
+                        }
+                        Err(_) => break,
                     }
                 }
             })

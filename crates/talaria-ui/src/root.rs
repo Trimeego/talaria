@@ -2243,6 +2243,17 @@ impl gpui::Render for Root {
                     }
                 }),
             )
+            .on_action(cx.listener(|this, _: &crate::actions::InstallCli, _, cx| {
+                let line = match std::env::current_exe() {
+                    Ok(exe) => talaria_status::install::install_link(
+                        &exe,
+                        &talaria_status::install::default_bin_dir(),
+                    )
+                    .unwrap_or_else(|e| e),
+                    Err(e) => format!("Could not find Talaria's own executable: {e}"),
+                };
+                this.show_toast(line, None, cx);
+            }))
             .on_action(
                 cx.listener(|this, _: &crate::actions::SwitchProfile, _, cx| {
                     this.open_palette(palette_view::PaletteMode::Profiles, cx)

@@ -5808,6 +5808,7 @@ dependencies = [
  "gpui",
  "talaria-core",
  "talaria-gateway",
+ "talaria-status",
  "tokio",
 ]
 

@@ -107,6 +107,11 @@ pub enum Action {
     ReloadSkills {
         session_id: String,
     },
+    /// Send `text` in a session from outside the window (`talaria send`): opened first if needed.
+    SendExternal {
+        session_id: String,
+        text: String,
+    },
     /// Start a new session with `text` in its message box, unsent.
     NewSessionWithDraft {
         text: String,
