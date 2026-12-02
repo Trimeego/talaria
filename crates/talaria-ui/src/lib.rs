@@ -1,5 +1,6 @@
 //! gpui views for Talaria. Views read [`Model`] and dispatch [`Action`]s; they never call the gateway.
 
+mod actions;
 mod composer;
 mod root;
 mod theme;
@@ -9,6 +10,7 @@ use talaria_core::app::AppState;
 use talaria_gateway::prompt::PromptRef;
 use tokio::sync::mpsc::UnboundedSender;
 
+pub use actions::init;
 pub use root::{open_main_window, Root};
 
 /// What the user asked for. The app layer performs it against the gateway and reports back through

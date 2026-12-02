@@ -2,6 +2,7 @@
 //! state changes and effects; the UI only reads state and dispatches actions.
 
 pub mod app;
+pub mod editor;
 pub mod markdown;
 pub mod session;
 pub mod store;

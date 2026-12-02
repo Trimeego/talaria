@@ -1,22 +1,30 @@
-//! A multi-line text box. Plain key handling for now: typed text, backspace, arrows, home/end, paste.
-//! No IME composition yet (marked text); that is tracked as an M1 gap.
+//! The message box: a wrapping multi-line text field with selection, undo, word and line motion,
+//! mouse selection and input-method (IME) composition. The editing rules live in
+//! `talaria_core::editor`; this file maps them to pixels and platform events.
+
+use std::ops::Range;
 
 use gpui::{
-    div, prelude::*, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
-    Window,
+    div, fill, point, prelude::*, px, relative, size, App, AvailableSpace, Bounds, ClipboardItem,
+    Context, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter,
+    FocusHandle, Focusable, GlobalElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, ShapedLine, SharedString, Style, TextRun, UTF16Selection,
+    UnderlineStyle, Window, WrappedLine,
 };
+use talaria_core::editor::Editor;
 
-use crate::theme::THEME;
+use crate::{actions as a, theme::THEME};
 
 pub struct Composer {
-    pub text: String,
-    /// Byte offset of the caret.
-    cursor: usize,
+    ed: Editor,
     focus: FocusHandle,
+    layout: Option<Layout>,
+    selecting: bool,
+    /// The x the caret keeps while moving up and down through lines of different lengths.
+    goal_x: Option<Pixels>,
 }
 
 pub enum ComposerEvent {
-    /// Enter: send. `queue` when the session is already running a turn.
     Submit(String),
     Interrupt,
 }
@@ -24,124 +32,646 @@ pub enum ComposerEvent {
 impl EventEmitter<ComposerEvent> for Composer {}
 
 impl Focusable for Composer {
-    fn focus_handle(&self, _cx: &gpui::App) -> FocusHandle {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+/// The last laid-out text, kept for mouse hit-testing and vertical motion.
+struct Layout {
+    lines: Vec<WrappedLine>,
+    /// Byte offset where each line starts.
+    starts: Vec<usize>,
+    origin: Point<Pixels>,
+    line_height: Pixels,
+}
+
+impl Layout {
+    fn line_top(&self, i: usize) -> Pixels {
+        self.lines[..i]
+            .iter()
+            .fold(px(0.), |a, l| a + l.size(self.line_height).height)
+    }
+
+    fn index_for_point(&self, p: Point<Pixels>, text_len: usize) -> usize {
+        let rel = p - self.origin;
+        let mut top = px(0.);
+        for (i, l) in self.lines.iter().enumerate() {
+            let h = l.size(self.line_height).height;
+            if rel.y < top + h {
+                let local = point(rel.x, rel.y - top);
+                let idx = l
+                    .closest_index_for_position(local, self.line_height)
+                    .unwrap_or_else(|e| e);
+                return (self.starts[i] + idx).min(text_len);
+            }
+            top += h;
+        }
+        text_len
+    }
+
+    /// Position of a byte offset relative to the text origin.
+    fn point_for_index(&self, idx: usize) -> Point<Pixels> {
+        let mut i = self.starts.partition_point(|&s| s <= idx).saturating_sub(1);
+        i = i.min(self.lines.len().saturating_sub(1));
+        let local = idx.saturating_sub(self.starts[i]);
+        let p = self.lines[i]
+            .position_for_index(local, self.line_height)
+            .unwrap_or_default();
+        point(p.x, self.line_top(i) + p.y)
     }
 }
 
 impl Composer {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
-            text: String::new(),
-            cursor: 0,
+            ed: Editor::new(),
             focus: cx.focus_handle(),
+            layout: None,
+            selecting: false,
+            goal_x: None,
         }
     }
 
+    pub fn text(&self) -> &str {
+        self.ed.text()
+    }
+
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.text = text.to_owned();
-        self.cursor = self.text.len();
+        self.ed.reset(text);
+        self.goal_x = None;
         cx.notify();
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
-        self.text.clear();
-        self.cursor = 0;
+        self.set_text("", cx);
+    }
+
+    fn touched(&mut self, cx: &mut Context<Self>) {
+        self.goal_x = None;
         cx.notify();
     }
 
-    fn prev(&self) -> usize {
-        self.text[..self.cursor]
-            .char_indices()
-            .next_back()
-            .map_or(0, |(i, _)| i)
+    fn vertical(&mut self, dir: i32, extend: bool, cx: &mut Context<Self>) {
+        let Some(layout) = &self.layout else { return };
+        let here = layout.point_for_index(self.ed.head());
+        let goal = *self.goal_x.get_or_insert(here.x);
+        let target_y = here.y + layout.line_height * dir as f32 + layout.line_height * 0.5;
+        let total: Pixels = layout.line_top(layout.lines.len());
+        let to = if target_y < px(0.) {
+            0
+        } else if target_y >= total {
+            self.ed.text().len()
+        } else {
+            layout.index_for_point(layout.origin + point(goal, target_y), self.ed.text().len())
+        };
+        self.ed.move_to(to, extend);
+        cx.notify();
     }
 
-    fn next(&self) -> usize {
-        self.text[self.cursor..]
-            .chars()
-            .next()
-            .map_or(self.cursor, |c| self.cursor + c.len_utf8())
-    }
-
-    fn insert(&mut self, s: &str) {
-        self.text.insert_str(self.cursor, s);
-        self.cursor += s.len();
-    }
-
-    fn on_key(&mut self, ev: &KeyDownEvent, _w: &mut Window, cx: &mut Context<Self>) {
-        let k = &ev.keystroke;
-        let m = &k.modifiers;
-        match k.key.as_str() {
-            "enter" if m.shift => self.insert("\n"),
-            "enter" => {
-                let t = self.text.trim().to_owned();
-                if !t.is_empty() {
-                    cx.emit(ComposerEvent::Submit(t));
-                }
-            }
-            "escape" => cx.emit(ComposerEvent::Interrupt),
-            "backspace" => {
-                let p = self.prev();
-                self.text.replace_range(p..self.cursor, "");
-                self.cursor = p;
-            }
-            "delete" => {
-                let n = self.next();
-                self.text.replace_range(self.cursor..n, "");
-            }
-            "left" => self.cursor = self.prev(),
-            "right" => self.cursor = self.next(),
-            "home" => self.cursor = 0,
-            "end" => self.cursor = self.text.len(),
-            "v" if m.platform => {
-                if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                    self.insert(&t);
-                }
-            }
-            "a" if m.platform => self.cursor = self.text.len(),
-            "c" if m.platform => {
-                cx.write_to_clipboard(ClipboardItem::new_string(self.text.clone()))
-            }
-            _ => {
-                // Only plain typing: a platform or control chord is not text.
-                if !m.platform && !m.control {
-                    if let Some(c) = &k.key_char {
-                        self.insert(c);
-                    }
-                }
-            }
+    fn copy(&self, cx: &mut Context<Self>) {
+        if self.ed.has_selection() {
+            cx.write_to_clipboard(ClipboardItem::new_string(
+                self.ed.selected_text().to_owned(),
+            ));
         }
-        cx.notify();
+    }
+
+    fn on_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus);
+        let Some(layout) = &self.layout else { return };
+        let idx = layout.index_for_point(ev.position, self.ed.text().len());
+        match ev.click_count {
+            1 => self.ed.move_to(idx, ev.modifiers.shift),
+            2 => self.ed.select_word_at(idx),
+            _ => self.ed.select_line_at(idx),
+        }
+        self.selecting = true;
+        self.touched(cx);
+    }
+
+    fn on_mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.selecting {
+            return;
+        }
+        let Some(layout) = &self.layout else { return };
+        let idx = layout.index_for_point(ev.position, self.ed.text().len());
+        self.ed.move_to(idx, true);
+        self.touched(cx);
+    }
+
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+        self.selecting = false;
+    }
+}
+
+macro_rules! handlers {
+    ($($name:ident : $act:ident => |$s:ident, $cx:ident| $body:expr;)*) => {
+        impl Composer {$(
+            fn $name(&mut self, _: &a::$act, _: &mut Window, $cx: &mut Context<Self>) {
+                let $s = self;
+                $body;
+                $s.touched($cx);
+            }
+        )*}
+    };
+}
+
+handlers! {
+    backspace: Backspace => |s, cx| s.ed.delete_back();
+    delete: Delete => |s, cx| s.ed.delete_forward();
+    delete_word_back: DeleteWordBack => |s, cx| s.ed.delete_word_back();
+    delete_to_line_start: DeleteToLineStart => |s, cx| s.ed.delete_to_line_start();
+    left: Left => |s, cx| s.ed.left(false);
+    right: Right => |s, cx| s.ed.right(false);
+    select_left: SelectLeft => |s, cx| s.ed.left(true);
+    select_right: SelectRight => |s, cx| s.ed.right(true);
+    word_left: WordLeft => |s, cx| s.ed.word_left(false);
+    word_right: WordRight => |s, cx| s.ed.word_right(false);
+    select_word_left: SelectWordLeft => |s, cx| s.ed.word_left(true);
+    select_word_right: SelectWordRight => |s, cx| s.ed.word_right(true);
+    line_start: LineStart => |s, cx| s.ed.line_start(false);
+    line_end: LineEnd => |s, cx| s.ed.line_end(false);
+    select_line_start: SelectLineStart => |s, cx| s.ed.line_start(true);
+    select_line_end: SelectLineEnd => |s, cx| s.ed.line_end(true);
+    doc_start: DocStart => |s, cx| s.ed.doc_start(false);
+    doc_end: DocEnd => |s, cx| s.ed.doc_end(false);
+    select_doc_start: SelectDocStart => |s, cx| s.ed.doc_start(true);
+    select_doc_end: SelectDocEnd => |s, cx| s.ed.doc_end(true);
+    select_all: SelectAll => |s, cx| s.ed.select_all();
+    newline: Newline => |s, cx| s.ed.insert("\n");
+}
+
+impl Composer {
+    fn up(&mut self, _: &a::Up, _: &mut Window, cx: &mut Context<Self>) {
+        self.vertical(-1, false, cx);
+    }
+    fn down(&mut self, _: &a::Down, _: &mut Window, cx: &mut Context<Self>) {
+        self.vertical(1, false, cx);
+    }
+    fn select_up(&mut self, _: &a::SelectUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.vertical(-1, true, cx);
+    }
+    fn select_down(&mut self, _: &a::SelectDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.vertical(1, true, cx);
+    }
+    fn cut(&mut self, _: &a::Cut, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(s) = self.ed.cut() {
+            cx.write_to_clipboard(ClipboardItem::new_string(s));
+        }
+        self.touched(cx);
+    }
+    fn copy_action(&mut self, _: &a::Copy, _: &mut Window, cx: &mut Context<Self>) {
+        self.copy(cx);
+    }
+    fn paste(&mut self, _: &a::Paste, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
+            // Pasted line breaks stay; stray carriage returns do not.
+            self.ed.insert(&t.replace("\r\n", "\n").replace('\r', "\n"));
+        }
+        self.touched(cx);
+    }
+    fn undo(&mut self, _: &a::Undo, _: &mut Window, cx: &mut Context<Self>) {
+        self.ed.undo();
+        self.touched(cx);
+    }
+    fn redo(&mut self, _: &a::Redo, _: &mut Window, cx: &mut Context<Self>) {
+        self.ed.redo();
+        self.touched(cx);
+    }
+    fn submit(&mut self, _: &a::Submit, _: &mut Window, cx: &mut Context<Self>) {
+        // Enter while an input method is composing commits the composition, not the message.
+        if self.ed.marked().is_some() {
+            return;
+        }
+        let t = self.ed.text().trim().to_owned();
+        if !t.is_empty() {
+            cx.emit(ComposerEvent::Submit(t));
+        }
+    }
+    fn interrupt(&mut self, _: &a::Interrupt, _: &mut Window, cx: &mut Context<Self>) {
+        cx.emit(ComposerEvent::Interrupt);
+    }
+}
+
+impl EntityInputHandler for Composer {
+    fn text_for_range(
+        &mut self,
+        range: Range<usize>,
+        adjusted: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let r = self.ed.range_from_utf16(&range);
+        *adjusted = Some(self.ed.range_to_utf16(&r));
+        Some(self.ed.text()[r].to_owned())
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        Some(UTF16Selection {
+            range: self.ed.range_to_utf16(&self.ed.selection()),
+            reversed: self.ed.head() < self.ed.anchor(),
+        })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        self.ed.marked().map(|r| self.ed.range_to_utf16(&r))
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {
+        self.ed.unmark();
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let r = range.map(|r| self.ed.range_from_utf16(&r));
+        self.ed.ime_replace(r, text);
+        self.touched(cx);
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        new_text: &str,
+        new_selected: Option<Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let r = range.map(|r| self.ed.range_from_utf16(&r));
+        // The selection inside the new text is in UTF-16 units of that text.
+        let sel = new_selected.map(|w| {
+            let units: Vec<u16> = new_text.encode_utf16().collect();
+            let to_byte = |u: usize| String::from_utf16_lossy(&units[..u.min(units.len())]).len();
+            to_byte(w.start)..to_byte(w.end)
+        });
+        self.ed.ime_mark(r, new_text, sel);
+        self.touched(cx);
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        element_bounds: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        // The candidate window sits at the composing text.
+        let layout = self.layout.as_ref()?;
+        let r = self.ed.range_from_utf16(&range_utf16);
+        let a = layout.point_for_index(r.start);
+        let b = layout.point_for_index(r.end);
+        let _ = element_bounds;
+        Some(Bounds::new(
+            layout.origin + a,
+            size((b.x - a.x).max(px(2.)), layout.line_height),
+        ))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        p: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        let layout = self.layout.as_ref()?;
+        let byte = layout.index_for_point(p, self.ed.text().len());
+        Some(self.ed.utf16_of(byte))
     }
 }
 
 impl gpui::Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus.is_focused(window);
-        let (before, after) = self.text.split_at(self.cursor);
-        let empty = self.text.is_empty();
         div()
             .id("composer")
             .key_context("Composer")
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::on_key))
-            .min_h_8()
+            .on_action(cx.listener(Self::backspace))
+            .on_action(cx.listener(Self::delete))
+            .on_action(cx.listener(Self::delete_word_back))
+            .on_action(cx.listener(Self::delete_to_line_start))
+            .on_action(cx.listener(Self::left))
+            .on_action(cx.listener(Self::right))
+            .on_action(cx.listener(Self::up))
+            .on_action(cx.listener(Self::down))
+            .on_action(cx.listener(Self::select_left))
+            .on_action(cx.listener(Self::select_right))
+            .on_action(cx.listener(Self::select_up))
+            .on_action(cx.listener(Self::select_down))
+            .on_action(cx.listener(Self::word_left))
+            .on_action(cx.listener(Self::word_right))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
+            .on_action(cx.listener(Self::line_start))
+            .on_action(cx.listener(Self::line_end))
+            .on_action(cx.listener(Self::select_line_start))
+            .on_action(cx.listener(Self::select_line_end))
+            .on_action(cx.listener(Self::doc_start))
+            .on_action(cx.listener(Self::doc_end))
+            .on_action(cx.listener(Self::select_doc_start))
+            .on_action(cx.listener(Self::select_doc_end))
+            .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(Self::newline))
+            .on_action(cx.listener(Self::cut))
+            .on_action(cx.listener(Self::copy_action))
+            .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::redo))
+            .on_action(cx.listener(Self::submit))
+            .on_action(cx.listener(Self::interrupt))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .max_h_40()
             .overflow_y_scroll()
             .px_3()
             .py_2()
             .rounded_md()
             .border_1()
-            .border_color(if focused { THEME.accent } else { THEME.border })
+            .border_color(if focused { THEME.focus } else { THEME.border })
             .bg(THEME.panel)
             .text_color(THEME.text)
-            .child(if empty {
-                div()
-                    .text_color(THEME.muted)
-                    .child("Message Hermes  (Enter sends, Shift+Enter for a new line)")
-            } else {
-                div().child(format!("{before}{}{after}", if focused { "▏" } else { "" }))
+            .cursor_text()
+            .child(TextArea {
+                composer: cx.entity(),
             })
+    }
+}
+
+struct TextArea {
+    composer: Entity<Composer>,
+}
+
+struct Prepaint {
+    lines: Vec<WrappedLine>,
+    selection: Vec<Bounds<Pixels>>,
+    caret: Option<Bounds<Pixels>>,
+    placeholder: bool,
+}
+
+fn runs_for(
+    text: &str,
+    style: &gpui::TextStyle,
+    color: gpui::Hsla,
+    marked: Option<Range<usize>>,
+) -> Vec<TextRun> {
+    let base = TextRun {
+        len: text.len(),
+        font: style.font(),
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let Some(m) = marked.filter(|m| m.end <= text.len() && !m.is_empty()) else {
+        return vec![base];
+    };
+    let mut v = vec![
+        TextRun {
+            len: m.start,
+            ..base.clone()
+        },
+        TextRun {
+            len: m.end - m.start,
+            underline: Some(UnderlineStyle {
+                color: Some(color),
+                thickness: px(1.),
+                wavy: false,
+            }),
+            ..base.clone()
+        },
+        TextRun {
+            len: text.len() - m.end,
+            ..base
+        },
+    ];
+    v.retain(|r| r.len > 0);
+    v
+}
+
+impl gpui::IntoElement for TextArea {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+const PLACEHOLDER: &str = "Message Hermes. Enter sends; Shift+Enter adds a line.";
+
+impl Element for TextArea {
+    type RequestLayoutState = ();
+    type PrepaintState = Prepaint;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let c = self.composer.read(cx);
+        let text: SharedString = if c.ed.is_empty() {
+            PLACEHOLDER.into()
+        } else {
+            c.ed.text().to_owned().into()
+        };
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let line_height = window.line_height();
+        let mut layout = Style::default();
+        layout.size.width = relative(1.).into();
+        let id = window.request_measured_layout(layout, move |known, avail, window, _| {
+            let width = known.width.or(match avail.width {
+                AvailableSpace::Definite(w) => Some(w),
+                _ => None,
+            });
+            let runs = runs_for(&text, &style, style.color, None);
+            let lines = window
+                .text_system()
+                .shape_text(text.clone(), font_size, &runs, width, None)
+                .unwrap_or_default();
+            let height: Pixels = lines
+                .iter()
+                .fold(px(0.), |a, l| a + l.size(line_height).height);
+            size(width.unwrap_or_default(), height.max(line_height))
+        });
+        (id, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Prepaint {
+        let c = self.composer.read(cx);
+        let placeholder = c.ed.is_empty();
+        let text: SharedString = if placeholder {
+            PLACEHOLDER.into()
+        } else {
+            c.ed.text().to_owned().into()
+        };
+        let style = window.text_style();
+        let color = if placeholder {
+            THEME.muted.into()
+        } else {
+            style.color
+        };
+        let runs = runs_for(&text, &style, color, c.ed.marked());
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let line_height = window.line_height();
+        let lines: Vec<WrappedLine> = window
+            .text_system()
+            .shape_text(
+                text.clone(),
+                font_size,
+                &runs,
+                Some(bounds.size.width),
+                None,
+            )
+            .map(|v| v.into_iter().collect())
+            .unwrap_or_default();
+
+        let mut starts = Vec::with_capacity(lines.len());
+        let mut at = 0;
+        for l in &lines {
+            starts.push(at);
+            at += l.len() + 1;
+        }
+        let layout = Layout {
+            lines,
+            starts,
+            origin: bounds.origin,
+            line_height,
+        };
+
+        let sel = c.ed.selection();
+        let mut selection = Vec::new();
+        let mut caret = None;
+        if !placeholder {
+            if sel.is_empty() {
+                let p = layout.point_for_index(c.ed.head());
+                caret = Some(Bounds::new(bounds.origin + p, size(px(1.5), line_height)));
+            } else {
+                let t = c.ed.text();
+                let mut run: Option<Bounds<Pixels>> = None;
+                for (off, ch) in t[sel.clone()].char_indices() {
+                    let i = sel.start + off;
+                    let a = layout.point_for_index(i);
+                    let (b, newline) = if ch == '\n' {
+                        (point(a.x + px(6.), a.y), true)
+                    } else {
+                        (layout.point_for_index(i + ch.len_utf8()), false)
+                    };
+                    let rect = Bounds::new(
+                        bounds.origin + a,
+                        size(
+                            if b.y == a.y {
+                                (b.x - a.x).max(px(0.))
+                            } else {
+                                bounds.size.width - a.x
+                            },
+                            line_height,
+                        ),
+                    );
+                    run = match run.take() {
+                        Some(mut r)
+                            if r.origin.y == rect.origin.y
+                                && (r.right() - rect.left()).abs() < px(1.) =>
+                        {
+                            r.size.width = rect.right() - r.left();
+                            Some(r)
+                        }
+                        Some(r) => {
+                            selection.push(r);
+                            Some(rect)
+                        }
+                        None => Some(rect),
+                    };
+                    if newline {
+                        if let Some(r) = run.take() {
+                            selection.push(r);
+                        }
+                    }
+                }
+                selection.extend(run);
+            }
+        }
+        let lines_out: Vec<WrappedLine> = layout.lines.clone();
+        self.composer.update(cx, |c, _| c.layout = Some(layout));
+        Prepaint {
+            lines: lines_out,
+            selection,
+            caret,
+            placeholder,
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        pre: &mut Prepaint,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let focus = self.composer.read(cx).focus.clone();
+        window.handle_input(
+            &focus,
+            ElementInputHandler::new(bounds, self.composer.clone()),
+            cx,
+        );
+        for r in pre.selection.drain(..) {
+            window.paint_quad(fill(r, THEME.selection));
+        }
+        let lh = window.line_height();
+        let mut y = bounds.origin.y;
+        for l in &pre.lines {
+            let _ = l.paint(
+                point(bounds.origin.x, y),
+                lh,
+                gpui::TextAlign::Left,
+                Some(bounds),
+                window,
+                cx,
+            );
+            y += l.size(lh).height;
+        }
+        if focus.is_focused(window) && !pre.placeholder {
+            if let Some(c) = pre.caret.take() {
+                window.paint_quad(fill(c, THEME.focus));
+            }
+        } else if focus.is_focused(window) {
+            // An empty box still shows where typing will land.
+            window.paint_quad(fill(
+                Bounds::new(bounds.origin, size(px(1.5), lh)),
+                THEME.focus,
+            ));
+        }
+        let _: Option<ShapedLine> = None;
     }
 }

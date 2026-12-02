@@ -5618,6 +5618,7 @@ dependencies = [
  "talaria-protocol",
  "tokio",
  "tracing",
+ "unicode-segmentation",
 ]
 
 [[package]]

@@ -17,6 +17,7 @@ fn main() {
     rt.spawn(backend::run(actions_rx, ui_tx));
 
     Application::new().run(move |cx: &mut App| {
+        talaria_ui::init(cx);
         let model = cx.new(|_| Model::new(actions_tx));
         open_main_window(cx, model.clone());
         cx.spawn(async move |cx| {

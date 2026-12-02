@@ -12,6 +12,8 @@ pub struct Theme {
     pub user_bg: Rgba,
     pub error: Rgba,
     pub ok: Rgba,
+    pub focus: Rgba,
+    pub selection: Rgba,
 }
 
 pub const THEME: Theme = Theme {
@@ -80,6 +82,18 @@ pub const THEME: Theme = Theme {
         g: 0.78,
         b: 0.52,
         a: 1.0,
+    },
+    focus: Rgba {
+        r: 0.38,
+        g: 0.62,
+        b: 1.0,
+        a: 1.0,
+    },
+    selection: Rgba {
+        r: 0.38,
+        g: 0.62,
+        b: 1.0,
+        a: 0.35,
     },
 };
 

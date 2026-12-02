@@ -57,7 +57,7 @@ impl Root {
             // Switching sessions: keep what was typed for the old one, show the new one's draft.
             let selected = model.read(cx).state.selected.clone();
             if selected != this.draft_for {
-                let typed = this.composer.read(cx).text.clone();
+                let typed = this.composer.read(cx).text().to_owned();
                 if let Some(old) = this.draft_for.take() {
                     model.read(cx).dispatch(Action::Draft {
                         session_id: old,
@@ -313,12 +313,13 @@ impl Root {
             )
     }
 
-    fn blocks(blocks: &[Block]) -> gpui::Div {
+    fn blocks(blocks: &[Block], prefix: &str) -> gpui::Div {
         div()
             .flex()
             .flex_col()
             .gap_2()
-            .children(blocks.iter().map(|b| {
+            .children(blocks.iter().enumerate().map(|(n, b)| {
+                let id = format!("{prefix}-{n}");
                 match b {
                     Block::Paragraph(spans) => div().child(spans_text(spans)),
                     Block::Heading { level, spans } => div()
@@ -329,21 +330,40 @@ impl Root {
                             _ => 16.,
                         }))
                         .child(spans_text(spans)),
-                    Block::Code { text, .. } => div()
-                        .px_3()
-                        .py_2()
-                        .rounded_md()
-                        .bg(THEME.code_bg)
-                        .font_family(MONO)
-                        .text_sm()
-                        .overflow_hidden()
-                        .child(text.clone()),
+                    Block::Code { text, .. } => {
+                        let copy = text.clone();
+                        div().child(
+                            div()
+                                .id(SharedString::from(format!("code-{id}")))
+                                .group("code")
+                                .relative()
+                                .rounded_md()
+                                .bg(THEME.code_bg)
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("codescroll-{id}")))
+                                        .px_3()
+                                        .py_2()
+                                        .font_family(MONO)
+                                        .text_sm()
+                                        // Long lines scroll sideways; nothing is cut off.
+                                        .overflow_x_scroll()
+                                        .child(text.clone()),
+                                )
+                                .child(
+                                    copy_button(format!("copy-{id}"), "Copy", copy, "code")
+                                        .absolute()
+                                        .top_1()
+                                        .right_1(),
+                                ),
+                        )
+                    }
                     Block::Quote(inner) => div()
                         .pl_3()
                         .border_l_2()
                         .border_color(THEME.border)
                         .text_color(THEME.muted)
-                        .child(Self::blocks(inner)),
+                        .child(Self::blocks(inner, &id)),
                     Block::List { start, items } => {
                         div().flex().flex_col().gap_1().pl_4().children(
                             items.iter().enumerate().map(|(i, item)| {
@@ -355,7 +375,7 @@ impl Root {
                                     .flex()
                                     .gap_2()
                                     .child(div().text_color(THEME.muted).child(marker))
-                                    .child(div().flex_1().child(Self::blocks(item)))
+                                    .child(div().flex_1().child(Self::blocks(item, &id)))
                             }),
                         )
                     }
@@ -444,9 +464,21 @@ impl Root {
                     )
                     .into_any_element()
             }
-            Row::Assistant { text, .. } => div()
+            Row::Assistant { key, text, open } => div()
+                .id(SharedString::from(format!("msg-{}", key.0)))
+                .group("msg")
+                .relative()
                 .text_color(THEME.text)
-                .child(Self::blocks(&markdown::parse(text)))
+                .child(Self::blocks(&markdown::parse(text), &format!("a{}", key.0)))
+                // A reply still streaming has nothing final to copy yet.
+                .when(!*open, |d| {
+                    d.child(
+                        copy_button(format!("copymsg-{}", key.0), "Copy", text.clone(), "msg")
+                            .absolute()
+                            .top_0()
+                            .right_0(),
+                    )
+                })
                 .into_any_element(),
             Row::Reasoning { text, open, .. } => div()
                 .text_sm()
@@ -841,4 +873,29 @@ impl gpui::Render for Root {
             .child(self.sidebar(cx))
             .child(self.main_pane(cx))
     }
+}
+
+/// A small "Copy" control that appears when its group is hovered and confirms in place.
+fn copy_button(
+    id: String,
+    label: &str,
+    text: String,
+    group: &'static str,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(SharedString::from(id))
+        .invisible()
+        .group_hover(group, |s| s.visible())
+        .cursor_pointer()
+        .px_2()
+        .rounded_md()
+        .text_xs()
+        .bg(THEME.panel)
+        .text_color(THEME.muted)
+        .hover(|d| d.text_color(THEME.text))
+        .child(label.to_owned())
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+        })
 }

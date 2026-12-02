@@ -1,0 +1,145 @@
+//! Keyboard actions and the bindings that trigger them. Text editing follows macOS conventions.
+
+use gpui::{actions, App, KeyBinding, Menu, MenuItem, OsAction};
+
+actions!(
+    talaria,
+    [
+        Quit,
+        NewSession,
+        CloseWindow,
+        Minimize,
+        Zoom,
+        // text editing
+        Backspace,
+        Delete,
+        DeleteWordBack,
+        DeleteToLineStart,
+        Left,
+        Right,
+        Up,
+        Down,
+        SelectLeft,
+        SelectRight,
+        SelectUp,
+        SelectDown,
+        WordLeft,
+        WordRight,
+        SelectWordLeft,
+        SelectWordRight,
+        LineStart,
+        LineEnd,
+        SelectLineStart,
+        SelectLineEnd,
+        DocStart,
+        DocEnd,
+        SelectDocStart,
+        SelectDocEnd,
+        SelectAll,
+        Cut,
+        Copy,
+        Paste,
+        Undo,
+        Redo,
+        Submit,
+        Newline,
+        Interrupt,
+    ]
+);
+
+/// Registers key bindings and the menu bar. Call once at startup.
+pub fn init(cx: &mut App) {
+    let c = Some("Composer");
+    cx.bind_keys([
+        KeyBinding::new("backspace", Backspace, c),
+        KeyBinding::new("shift-backspace", Backspace, c),
+        KeyBinding::new("delete", Delete, c),
+        KeyBinding::new("alt-backspace", DeleteWordBack, c),
+        KeyBinding::new("cmd-backspace", DeleteToLineStart, c),
+        KeyBinding::new("left", Left, c),
+        KeyBinding::new("right", Right, c),
+        KeyBinding::new("up", Up, c),
+        KeyBinding::new("down", Down, c),
+        KeyBinding::new("shift-left", SelectLeft, c),
+        KeyBinding::new("shift-right", SelectRight, c),
+        KeyBinding::new("shift-up", SelectUp, c),
+        KeyBinding::new("shift-down", SelectDown, c),
+        KeyBinding::new("alt-left", WordLeft, c),
+        KeyBinding::new("alt-right", WordRight, c),
+        KeyBinding::new("alt-shift-left", SelectWordLeft, c),
+        KeyBinding::new("alt-shift-right", SelectWordRight, c),
+        KeyBinding::new("cmd-left", LineStart, c),
+        KeyBinding::new("cmd-right", LineEnd, c),
+        KeyBinding::new("ctrl-a", LineStart, c),
+        KeyBinding::new("ctrl-e", LineEnd, c),
+        KeyBinding::new("home", LineStart, c),
+        KeyBinding::new("end", LineEnd, c),
+        KeyBinding::new("cmd-shift-left", SelectLineStart, c),
+        KeyBinding::new("cmd-shift-right", SelectLineEnd, c),
+        KeyBinding::new("cmd-up", DocStart, c),
+        KeyBinding::new("cmd-down", DocEnd, c),
+        KeyBinding::new("cmd-shift-up", SelectDocStart, c),
+        KeyBinding::new("cmd-shift-down", SelectDocEnd, c),
+        KeyBinding::new("cmd-a", SelectAll, c),
+        KeyBinding::new("cmd-x", Cut, c),
+        KeyBinding::new("cmd-c", Copy, c),
+        KeyBinding::new("cmd-v", Paste, c),
+        KeyBinding::new("cmd-z", Undo, c),
+        KeyBinding::new("cmd-shift-z", Redo, c),
+        KeyBinding::new("enter", Submit, c),
+        KeyBinding::new("shift-enter", Newline, c),
+        KeyBinding::new("escape", Interrupt, c),
+        // window and app
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-n", NewSession, None),
+        KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("cmd-m", Minimize, None),
+    ]);
+
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    // Closing the only window ends the app: there is nothing to reopen into yet.
+    cx.on_window_closed(|cx| {
+        if cx.windows().is_empty() {
+            cx.quit();
+        }
+    })
+    .detach();
+
+    cx.set_menus(vec![
+        Menu {
+            name: "Talaria".into(),
+            items: vec![
+                MenuItem::os_submenu("Services", gpui::SystemMenuType::Services),
+                MenuItem::separator(),
+                MenuItem::action("Quit Talaria", Quit),
+            ],
+        },
+        Menu {
+            name: "File".into(),
+            items: vec![
+                MenuItem::action("New Session", NewSession),
+                MenuItem::separator(),
+                MenuItem::action("Close Window", CloseWindow),
+            ],
+        },
+        Menu {
+            name: "Edit".into(),
+            items: vec![
+                MenuItem::os_action("Undo", Undo, OsAction::Undo),
+                MenuItem::os_action("Redo", Redo, OsAction::Redo),
+                MenuItem::separator(),
+                MenuItem::os_action("Cut", Cut, OsAction::Cut),
+                MenuItem::os_action("Copy", Copy, OsAction::Copy),
+                MenuItem::os_action("Paste", Paste, OsAction::Paste),
+                MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+            ],
+        },
+        Menu {
+            name: "Window".into(),
+            items: vec![
+                MenuItem::action("Minimize", Minimize),
+                MenuItem::action("Zoom", Zoom),
+            ],
+        },
+    ]);
+}
