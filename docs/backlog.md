@@ -17,6 +17,22 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
   is not checked out elsewhere, a folder name that cannot collide, and removing a lane's worktree later
   (refused while it has uncommitted changes or running sessions). Check whether Hermes offers a gateway
   method for worktrees before running git ourselves.
+- **Providers screen** (requested 2026-12-02), like Hermes Desktop's Settings, Providers, as a management
+  screen beside Tools and MCP servers (Settings menu and ⌘K), per profile:
+  - *Accounts:* connected sign-ins with their state (Connected), Disconnect; sign-in itself happens in a
+    terminal for most (Desktop says so), so offer "Sign in…" that opens a Talaria terminal running the
+    provider's login command.
+  - *API keys:* the provider list with a masked field each; `model.save_key` saves, `model.disconnect`
+    removes every credential for a provider; `model.options` gives the inventory and what is configured.
+  - *Custom endpoints:* name, provider id, URL, API mode (auto, Chat Completions, Responses, Anthropic
+    Messages), default model, context, key (blank keeps the current one), use for new chats, discover
+    models, Test. Probably `config.get`/`config.set` or `profiles.configure`; confirm against the contract
+    and Desktop's calls before building. `setup.runtime_check` can back Test.
+  - *Local models:* Desktop's one-click local engine and model download; find which calls it uses (it may not
+    be the gateway) before promising it.
+  - Secrets: a key typed here goes to the gateway and nowhere else; never logged, never in Talaria's state
+    file or drafts, never echoed back (the field shows only that a key is set). Screenshots for the status
+    page use a throwaway HERMES_HOME.
 
 ## Next up
 
