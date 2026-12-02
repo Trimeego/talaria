@@ -181,6 +181,77 @@ pub fn parse_detail(v: &Value) -> Option<ProjectDetail> {
     Some(ProjectDetail { summary, repos })
 }
 
+/// Hermes Desktop's project colours: twelve hues, 30° apart, at its saturation and lightness.
+pub fn swatches() -> Vec<String> {
+    (0..12)
+        .map(|i| format!("hsl({} 68% 58%)", i * 30))
+        .collect()
+}
+
+/// A change to a project's name or look. `Some(None)` clears the icon or colour.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ProjectEdit {
+    pub name: Option<String>,
+    pub icon: Option<Option<String>>,
+    pub color: Option<Option<String>>,
+}
+
+/// The gateway call that applies `edit` to `p`. A real project is patched with `projects.update`
+/// (null leaves a field alone, `""` clears it). A folder group Hermes made automatically has no
+/// record to patch, so, as Hermes Desktop does, the change adopts it: `projects.create` with the
+/// folder, carrying its current look so setting one field does not wipe the other. None for Home,
+/// or a group without a folder.
+pub fn edit_call(p: &ProjectSummary, edit: &ProjectEdit) -> Option<(&'static str, Value)> {
+    let clear = |f: &Option<Option<String>>| match f {
+        None => Value::Null,
+        Some(None) => Value::String(String::new()),
+        Some(Some(v)) => Value::String(v.clone()),
+    };
+    if p.is_home {
+        return None;
+    }
+    if !p.is_auto {
+        let mut v = serde_json::json!({ "id": p.id });
+        if let Some(n) = &edit.name {
+            v["name"] = Value::String(n.clone());
+        }
+        if edit.icon.is_some() {
+            v["icon"] = clear(&edit.icon);
+        }
+        if edit.color.is_some() {
+            v["color"] = clear(&edit.color);
+        }
+        return Some(("projects.update", v));
+    }
+    let path = p.path.clone()?;
+    let pick = |f: &Option<Option<String>>, now: &Option<String>| match f {
+        None => now.clone(),
+        Some(v) => v.clone(),
+    };
+    Some((
+        "projects.create",
+        serde_json::json!({
+            "name": edit.name.clone().unwrap_or_else(|| p.name.clone()),
+            "folders": [path],
+            "primary_path": path,
+            "icon": pick(&edit.icon, &p.icon),
+            "color": pick(&edit.color, &p.color),
+            "use": false,
+        }),
+    ))
+}
+
+/// A new project for a folder the user picked: named after the folder (renamed later if wanted).
+pub fn create_call(folder: &str) -> Value {
+    let name = folder
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .filter(|n| !n.is_empty())
+        .unwrap_or("Project");
+    serde_json::json!({ "name": name, "folders": [folder], "primary_path": folder, "use": false })
+}
+
 /// An sRGB colour, each channel 0–1.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rgb {
@@ -378,6 +449,54 @@ mod tests {
         assert_eq!(lanes[0].sessions[0].title, "hello project");
         assert_eq!(d.session_ids().collect::<Vec<_>>(), ["s1"]);
         assert!(parse_detail(&json!({ "project": null })).is_none());
+    }
+
+    #[test]
+    fn edits_patch_a_project_and_adopt_a_folder_group() {
+        let mut p =
+            parse_tree(&json!({ "projects": [node("p_1", "Kraft", false, 1)] })).0[0].clone();
+        let rename = ProjectEdit {
+            name: Some("Kraft 2".into()),
+            ..Default::default()
+        };
+        let (m, v) = edit_call(&p, &rename).unwrap();
+        assert_eq!(m, "projects.update");
+        assert_eq!(
+            v,
+            json!({ "id": "p_1", "name": "Kraft 2" }),
+            "untouched fields are left out"
+        );
+        let no_icon = ProjectEdit {
+            icon: Some(None),
+            ..Default::default()
+        };
+        assert_eq!(
+            edit_call(&p, &no_icon).unwrap().1["icon"],
+            json!(""),
+            "\"\" clears"
+        );
+
+        p.is_auto = true;
+        p.id = "/w/kraft".into();
+        p.path = Some("/w/kraft".into());
+        p.color = Some("#123456".into());
+        let icon = ProjectEdit {
+            icon: Some(Some("rocket".into())),
+            ..Default::default()
+        };
+        let (m, v) = edit_call(&p, &icon).unwrap();
+        assert_eq!(m, "projects.create");
+        assert_eq!(v["folders"], json!(["/w/kraft"]));
+        assert_eq!(
+            (v["icon"].as_str(), v["color"].as_str()),
+            (Some("rocket"), Some("#123456"))
+        );
+        p.is_home = true;
+        assert!(edit_call(&p, &icon).is_none(), "Home is not a project");
+
+        assert_eq!(create_call("/w/kraft/")["name"], json!("kraft"));
+        assert_eq!(swatches().len(), 12);
+        assert!(swatches().iter().all(|s| parse_color(s).is_some()));
     }
 
     #[test]

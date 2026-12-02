@@ -497,22 +497,67 @@ impl Root {
                 div()
                     .flex()
                     .gap(px(2.))
+                    .when(focus == SideFocus::Projects, |d| {
+                        d.child(
+                            icon_button("proj-new", "plus", false)
+                                .size(px(22.))
+                                .tooltip(tip("New project from a folder…"))
+                                .on_click(cx.listener(|this, _, _, cx| this.new_project(cx))),
+                        )
+                        .child(div().mx_1().w(px(1.)).h(px(14.)).my_auto().bg(THEME.border))
+                    })
                     .child(button(SideFocus::Recent, "clock", "Recent"))
                     .child(button(SideFocus::Projects, "folder", "Projects"))
                     .child(button(SideFocus::Archived, "archive", "Archived")),
             )
     }
 
-    fn project_row(&self, p: &ProjectSummary) -> AnyElement {
-        let model = self.model.clone();
-        let id = p.id.clone();
-        let glyph = if p.is_home {
+    /// A folder picker, then a project of that folder (named after it; rename it after).
+    fn new_project(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Make a Project".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await {
+                if let Some(dir) = paths.first() {
+                    let folder = dir.to_string_lossy().into_owned();
+                    let _ = this.update(cx, |t, cx| {
+                        t.model.read(cx).dispatch(Action::CreateProject { folder })
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn glyph(p: &ProjectSummary) -> &'static str {
+        if p.is_home {
             "house"
         } else {
             project_icon(p.icon.as_deref())
-        };
+        }
+    }
+
+    /// The "⋯" that opens a project's editor; shown on hover, or while its editor is open.
+    fn project_more(&self, p: &ProjectSummary, group: &'static str) -> gpui::Stateful<gpui::Div> {
+        let open = self.project_menu.as_deref() == Some(p.id.as_str());
+        icon_button(format!("proj-more-btn-{}", p.id), "ellipsis", open)
+            .size(px(20.))
+            .when(!open, |d| d.invisible().group_hover(group, |s| s.visible()))
+            .tooltip(tip("Name, icon and colour"))
+    }
+
+    fn project_row(&self, p: &ProjectSummary, cx: &mut Context<Self>) -> AnyElement {
+        let model = self.model.clone();
+        let id = p.id.clone();
+        let renaming = self.project_renaming.as_ref().is_some_and(|r| r.id == p.id);
+        let menu_id = p.id.clone();
         div()
             .id(SharedString::from(format!("proj-{}", p.id)))
+            .group("proj-row")
             .cursor_pointer()
             .px_3()
             .py(px(6.))
@@ -520,7 +565,7 @@ impl Root {
             .items_center()
             .gap_2()
             .hover(|d| d.bg(THEME.panel))
-            .child(icon(glyph, 14., tint(p.color.as_deref())))
+            .child(icon(Self::glyph(p), 14., tint(p.color.as_deref())))
             .child(
                 div()
                     .flex_1()
@@ -528,8 +573,17 @@ impl Root {
                     .truncate()
                     .text_sm()
                     .text_color(THEME.text)
-                    .child(p.name.clone()),
+                    .when(renaming, |d| d.child(self.project_name_box.clone()))
+                    .when(!renaming, |d| d.child(p.name.clone())),
             )
+            .when(!p.is_home, |d| {
+                d.child(self.project_more(p, "proj-row").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_project_menu(&menu_id, cx)
+                    },
+                )))
+            })
             .child(icon("chevron-right", 12., THEME.muted))
             .on_click(move |_, _, cx| {
                 model
@@ -537,6 +591,195 @@ impl Root {
                     .dispatch(Action::EnterProject(Some(id.clone())))
             })
             .into_any_element()
+    }
+
+    fn toggle_project_menu(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.project_menu = if self.project_menu.as_deref() == Some(id) {
+            None
+        } else {
+            Some(id.to_owned())
+        };
+        self.confirm_project_delete = None;
+        cx.notify();
+    }
+
+    /// A project's editor, under its row: Hermes Desktop's icons and colours, Rename, New session
+    /// here, and Remove (asks twice; folders and sessions are kept).
+    fn project_editor(&self, p: &ProjectSummary, cx: &mut Context<Self>) -> AnyElement {
+        let edit = |project: &ProjectSummary, e: talaria_core::projects::ProjectEdit| {
+            let (model, project) = (self.model.clone(), project.clone());
+            move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                model.read(cx).dispatch(Action::EditProject {
+                    project: project.clone(),
+                    edit: e.clone(),
+                })
+            }
+        };
+        let mut icons = div().flex().flex_wrap().gap_1();
+        for (codicon, lucide) in crate::icons::PROJECT_ICONS {
+            let on = p.icon.as_deref() == Some(*codicon);
+            icons = icons.child(
+                icon_button(format!("pi-{}-{codicon}", p.id), lucide, on)
+                    .size(px(26.))
+                    .tooltip(tip(codicon.to_string()))
+                    .on_click(edit(
+                        p,
+                        talaria_core::projects::ProjectEdit {
+                            icon: Some((!on).then(|| (*codicon).to_owned())),
+                            ..Default::default()
+                        },
+                    )),
+            );
+        }
+        let mut colours = div().flex().flex_wrap().gap(px(6.)).items_center().child(
+            div()
+                .id(SharedString::from(format!("pc-{}-none", p.id)))
+                .cursor_pointer()
+                .size(px(16.))
+                .rounded_full()
+                .border_1()
+                .border_color(if p.color.is_none() {
+                    THEME.text
+                } else {
+                    THEME.muted
+                })
+                .tooltip(tip("No colour"))
+                .on_click(edit(
+                    p,
+                    talaria_core::projects::ProjectEdit {
+                        color: Some(None),
+                        ..Default::default()
+                    },
+                )),
+        );
+        for (i, c) in talaria_core::projects::swatches().into_iter().enumerate() {
+            let on = p.color.as_deref() == Some(c.as_str());
+            colours = colours.child(
+                div()
+                    .id(SharedString::from(format!("pc-{}-{i}", p.id)))
+                    .cursor_pointer()
+                    .size(px(16.))
+                    .rounded_full()
+                    .bg(tint(Some(&c)))
+                    .when(on, |d| d.border_2().border_color(THEME.text))
+                    .on_click(edit(
+                        p,
+                        talaria_core::projects::ProjectEdit {
+                            color: Some(Some(c.clone())),
+                            ..Default::default()
+                        },
+                    )),
+            );
+        }
+        let link = |id: String, label: &str| {
+            div()
+                .id(SharedString::from(id))
+                .cursor_pointer()
+                .text_xs()
+                .text_color(THEME.muted)
+                .hover(|d| d.text_color(THEME.text))
+                .child(label.to_owned())
+        };
+        let rename_p = p.clone();
+        let mut actions = div().flex().flex_wrap().gap_3().child(
+            link(format!("pr-{}", p.id), "Rename").on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.project_renaming = Some(rename_p.clone());
+                    let name = rename_p.name.clone();
+                    this.project_name_box.update(cx, |c, cx| {
+                        c.set_text(&name, cx);
+                        c.focus(window);
+                    });
+                    cx.notify();
+                },
+            )),
+        );
+        if let Some(path) = p.path.clone() {
+            let model = self.model.clone();
+            actions = actions.child(link(format!("pn-{}", p.id), "New session here").on_click(
+                move |_, _, cx| {
+                    model.read(cx).dispatch(Action::NewSession {
+                        cwd: Some(path.clone()),
+                    })
+                },
+            ));
+        }
+        if !p.is_auto {
+            let armed = self.confirm_project_delete.as_deref() == Some(p.id.as_str());
+            let id = p.id.clone();
+            actions = actions.child(
+                link(
+                    format!("pd-{}", p.id),
+                    if armed {
+                        "Click again to remove (folders and sessions stay)"
+                    } else {
+                        "Remove project"
+                    },
+                )
+                .when(armed, |d| d.text_color(THEME.error))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.confirm_project_delete.as_deref() == Some(id.as_str()) {
+                        this.confirm_project_delete = None;
+                        this.project_menu = None;
+                        this.model
+                            .read(cx)
+                            .dispatch(Action::DeleteProject { id: id.clone() });
+                    } else {
+                        this.confirm_project_delete = Some(id.clone());
+                        let armed_for = id.clone();
+                        // The confirmation expires (UI principle: destructive confirms expire).
+                        cx.spawn(async move |this, cx| {
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_secs(4))
+                                .await;
+                            let _ = this.update(cx, |t, cx| {
+                                if t.confirm_project_delete.as_deref() == Some(armed_for.as_str()) {
+                                    t.confirm_project_delete = None;
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .detach();
+                    }
+                    cx.notify();
+                })),
+            );
+        }
+        div()
+            .mx_2()
+            .mb_1()
+            .px_2()
+            .py_2()
+            .rounded_md()
+            .bg(THEME.panel)
+            .flex()
+            .flex_col()
+            .gap_2()
+            .when(p.is_auto, |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(THEME.muted)
+                        .child("A folder Hermes groups by itself; changing it makes it a project."),
+                )
+            })
+            .child(icons)
+            .child(colours)
+            .child(actions)
+            .into_any_element()
+    }
+
+    fn project_error_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let e = self.model.read(cx).state.project_error.clone()?;
+        Some(
+            div()
+                .px_3()
+                .py_1()
+                .text_xs()
+                .text_color(THEME.error)
+                .child(e)
+                .into_any_element(),
+        )
     }
 
     /// The Projects overview: each project with its few latest sessions.
@@ -550,9 +793,12 @@ impl Root {
                 "No projects yet. Hermes groups sessions by the folder they work in.",
             )];
         }
-        let mut out = Vec::new();
+        let mut out: Vec<AnyElement> = self.project_error_line(cx).into_iter().collect();
         for p in &projects {
-            out.push(self.project_row(p));
+            out.push(self.project_row(p, cx));
+            if self.project_menu.as_deref() == Some(p.id.as_str()) {
+                out.push(self.project_editor(p, cx));
+            }
             for s in &p.preview {
                 out.push(self.project_session_line(s, 14., cx));
             }
@@ -612,29 +858,51 @@ impl Root {
             .child("All projects")
             .on_click(move |_, _, cx| back.read(cx).dispatch(Action::EnterProject(None)))
             .into_any_element()];
+        out.extend(self.project_error_line(cx));
         if let Some(p) = &summary {
-            let glyph = if p.is_home {
-                "house"
-            } else {
-                project_icon(p.icon.as_deref())
-            };
+            let renaming = self.project_renaming.as_ref().is_some_and(|r| r.id == p.id);
+            let menu_id = p.id.clone();
+            let new_here = p.path.clone().map(|path| {
+                let model = self.model.clone();
+                icon_button("proj-new-session", "plus", false)
+                    .size(px(20.))
+                    .tooltip(tip("New session in this project"))
+                    .on_click(move |_, _, cx| {
+                        model.read(cx).dispatch(Action::NewSession {
+                            cwd: Some(path.clone()),
+                        })
+                    })
+            });
             out.push(
                 div()
+                    .group("proj-title")
                     .px_3()
                     .py(px(6.))
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(icon(glyph, 16., tint(p.color.as_deref())))
+                    .child(icon(Self::glyph(p), 16., tint(p.color.as_deref())))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(THEME.text)
-                            .child(p.name.clone()),
+                            .when(renaming, |d| d.child(self.project_name_box.clone()))
+                            .when(!renaming, |d| d.child(p.name.clone())),
                     )
+                    .children(new_here)
+                    .when(!p.is_home, |d| {
+                        d.child(self.project_more(p, "proj-title").on_click(cx.listener(
+                            move |this, _, _, cx| this.toggle_project_menu(&menu_id, cx),
+                        )))
+                    })
                     .into_any_element(),
             );
+            if self.project_menu.as_deref() == Some(p.id.as_str()) {
+                out.push(self.project_editor(p, cx));
+            }
         }
         let Some(detail) = detail else {
             out.push(muted_line("Loading…"));

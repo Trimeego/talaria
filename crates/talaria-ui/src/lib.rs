@@ -163,6 +163,19 @@ pub enum Action {
     LoadProjects,
     /// Navigate the sidebar into a project (None: back to all projects) and load its listing.
     EnterProject(Option<String>),
+    /// Make a project of a folder (named after it).
+    CreateProject {
+        folder: String,
+    },
+    /// Rename a project or change its icon or colour (adopting a folder group as a project).
+    EditProject {
+        project: talaria_core::projects::ProjectSummary,
+        edit: talaria_core::projects::ProjectEdit,
+    },
+    /// Remove a project's record. Its folders and sessions are kept.
+    DeleteProject {
+        id: String,
+    },
     Interrupt {
         session_id: String,
         execution_generation: i64,

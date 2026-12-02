@@ -1210,6 +1210,24 @@ async fn projects_on_a_real_gateway() {
         "for_cwd: {}",
         call("projects.for_cwd", json!({ "cwd": folder })).await
     );
+    // The shapes talaria_core::projects sends: "" clears a look; a second project on the same
+    // primary folder is refused (Talaria shows the reason).
+    let cleared = call(
+        "projects.update",
+        json!({ "id": id, "icon": "", "color": "" }),
+    )
+    .await;
+    eprintln!(
+        "cleared: icon={} color={}",
+        cleared["project"]["icon"], cleared["project"]["color"]
+    );
+    assert!(cleared["project"]["icon"].is_null() && cleared["project"]["color"].is_null());
+    let dup = call(
+        "projects.create",
+        json!({ "name": "dup", "folders": [folder], "primary_path": folder, "use": false }),
+    )
+    .await;
+    eprintln!("duplicate: {dup}");
     eprintln!(
         "delete: {}",
         call("projects.delete", json!({ "id": id })).await

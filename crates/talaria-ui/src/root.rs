@@ -82,6 +82,12 @@ pub struct Root {
     focus_next: Option<Focus>,
     /// The open title-bar menu.
     title_menu: Option<sidebar_view::TitleMenu>,
+    /// The project whose name and look editor is open, and the one being renamed.
+    project_menu: Option<String>,
+    project_renaming: Option<talaria_core::projects::ProjectSummary>,
+    project_name_box: Entity<Composer>,
+    /// A project the user clicked Remove on once; a second click within a few seconds removes it.
+    confirm_project_delete: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -114,6 +120,7 @@ impl Root {
         let composer =
             cx.new(|cx| Composer::new(cx, "Message Hermes. Enter sends; Shift+Enter adds a line."));
         let rename_box = cx.new(|cx| Composer::new(cx, "Session name"));
+        let project_name_box = cx.new(|cx| Composer::new(cx, "Project name"));
         let search_box = cx.new(|cx| Composer::new(cx, "Search sessions"));
         let palette_box = cx.new(|cx| Composer::new(cx, "Type a command, a session or a screen"));
         let cron_name = cx.new(|cx| Composer::new(cx, "Morning summary"));
@@ -216,6 +223,32 @@ impl Root {
                 cx.notify();
             }),
         );
+        subs.push(cx.subscribe(
+            &project_name_box,
+            |this, name_box, ev: &ComposerEvent, cx| {
+                let edit = match ev {
+                    ComposerEvent::Submit(text) => {
+                        Some(text.split_whitespace().collect::<Vec<_>>().join(" "))
+                    }
+                    ComposerEvent::Interrupt => None,
+                    _ => return,
+                };
+                if let (Some(project), Some(name)) = (this.project_renaming.take(), edit) {
+                    if !name.is_empty() && name != project.name {
+                        this.model.read(cx).dispatch(Action::EditProject {
+                            project,
+                            edit: talaria_core::projects::ProjectEdit {
+                                name: Some(name),
+                                ..Default::default()
+                            },
+                        });
+                    }
+                }
+                this.project_renaming = None;
+                name_box.update(cx, |c, cx| c.clear(cx));
+                cx.notify();
+            },
+        ));
         subs.push(
             cx.subscribe(&search_box, |this, search_box, ev: &ComposerEvent, cx| {
                 match ev {
@@ -283,6 +316,12 @@ impl Root {
             model,
             composer,
             rename_box,
+            project_name_box,
+            // `TALARIA_DEMO_MENU=project` opens the first demo project's editor, for screenshots.
+            project_menu: (std::env::var("TALARIA_DEMO_MENU").as_deref() == Ok("project"))
+                .then(|| "p_kraft".to_owned()),
+            project_renaming: None,
+            confirm_project_delete: None,
             search_box,
             renaming: None,
             toast: None,

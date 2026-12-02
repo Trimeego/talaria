@@ -212,6 +212,9 @@ pub struct AppState {
     /// The project the sidebar is navigated into, and its listing once loaded.
     pub entered_project: Option<String>,
     pub project_detail: Option<crate::projects::ProjectDetail>,
+    /// What the gateway said when a project change failed (shown in the Projects view until the next
+    /// change works).
+    pub project_error: Option<String>,
     /// The provider/model inventory for the picker, once asked for.
     pub model_options: Option<ModelOptions>,
     /// Slash-command completions for what is being typed, newest request wins.
@@ -253,6 +256,7 @@ impl AppState {
             active_project: None,
             entered_project: None,
             project_detail: None,
+            project_error: None,
             model_options: None,
             slash: None,
             search: None,

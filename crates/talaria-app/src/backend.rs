@@ -606,6 +606,31 @@ async fn refresh_projects(sup: &Supervisor, ui: &Ui) {
     }
 }
 
+/// Runs one project change, then re-reads the projects. A refusal (a folder that already belongs to
+/// another project, say) is shown in the Projects view in Hermes's words.
+async fn project_call(sup: &Supervisor, ui: &Ui, method: &'static str, params: serde_json::Value) {
+    let Some(rpc) = sup.rpc() else {
+        let _ = ui.send(UiUpdate::new(|s| {
+            s.project_error = Some("Not connected to Hermes.".into())
+        }));
+        return;
+    };
+    let result = rpc.call_raw(method, params, PROJECTS_TIMEOUT).await;
+    let error = result.err().map(|e| {
+        let text = e.to_string();
+        // "rpc error 5063: folder already belongs to …" → Hermes's own sentence.
+        match text.strip_prefix("rpc error ") {
+            Some(rest) => rest
+                .split_once(": ")
+                .map_or(rest, |(_, why)| why)
+                .to_owned(),
+            None => text,
+        }
+    });
+    let _ = ui.send(UiUpdate::new(move |s| s.project_error = error));
+    refresh_projects(sup, ui).await;
+}
+
 /// Loads one project's repos, lanes and sessions.
 async fn load_project(sup: &Supervisor, ui: &Ui, id: &str) {
     let Some(rpc) = sup.rpc() else { return };
@@ -1141,6 +1166,24 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         | Action::SetView(_) => {}
         Action::RefreshList => refresh_list(sup, &ui).await,
         Action::LoadProjects => refresh_projects(sup, &ui).await,
+        Action::CreateProject { folder } => {
+            let call = talaria_core::projects::create_call(&folder);
+            project_call(sup, &ui, "projects.create", call).await
+        }
+        Action::EditProject { project, edit } => {
+            if let Some((method, call)) = talaria_core::projects::edit_call(&project, &edit) {
+                project_call(sup, &ui, method, call).await
+            }
+        }
+        Action::DeleteProject { id } => {
+            let gone = id.clone();
+            let _ = ui.send(UiUpdate::new(move |s| {
+                if s.entered_project.as_deref() == Some(gone.as_str()) {
+                    s.enter_project(None);
+                }
+            }));
+            project_call(sup, &ui, "projects.delete", serde_json::json!({ "id": id })).await
+        }
         Action::EnterProject(id) => {
             let entered = id.clone();
             let _ = ui.send(UiUpdate::new(move |s| s.enter_project(entered)));
