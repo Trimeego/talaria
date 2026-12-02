@@ -56,6 +56,10 @@ Live fixtures come from a throwaway `HERMES_HOME`: look at them before committin
 - Metadata edits use `session.mutate` with an expected revision; on conflict re-snapshot.
 - Tickets are secrets: memory only, never logged, a fresh one per dial.
 
+## Backlog
+
+`docs/backlog.md` lists enhancements the user wants mixed in with other work and bug fixes. Add requests there as they come up, check it when choosing what to do next, and move items to Done with their commit.
+
 ## Decisions
 
 ADRs live in `docs/decisions/`. Write one for every choice the TRD leaves open.
