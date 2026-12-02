@@ -54,6 +54,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Project ⋯ menu: Open in Cursor / Zed, only for editors installed on this Mac (requested 2026-12-02).
 - Last lines of a reply no longer hidden in a wide window; narrow windows fit (56e2c98).
 - Splash screen and About box (55c06cc).
 - Transcript scrolls back freely; long lines wrap (3429166).

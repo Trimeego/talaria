@@ -729,6 +729,41 @@ impl Root {
                 },
             ));
         }
+        // Open the folder in a code editor: only editors installed on this Mac, and only for a
+        // profile on this Mac (a remote profile's folders are not here).
+        let local = talaria_core::machines::split(&self.model.read(cx).state.profile)
+            .1
+            .is_none();
+        if let (Some(path), true) = (p.path.clone(), local) {
+            for (editor, app) in talaria_core::code_editors::installed_here() {
+                let path = path.clone();
+                let label = format!("Open in {}", editor.label);
+                actions = actions.child(
+                    link(format!("pe-{}-{}", editor.app, p.id), &label).on_click(cx.listener(
+                        move |_, _, _, cx| {
+                            let (app, path) = (app.clone(), path.clone());
+                            let task = cx.background_executor().spawn(async move {
+                                std::process::Command::new("/usr/bin/open")
+                                    .arg("-a")
+                                    .arg(&app)
+                                    .arg(&path)
+                                    .status()
+                                    .is_ok_and(|s| s.success())
+                            });
+                            cx.spawn(async move |this, cx| {
+                                if !task.await {
+                                    let text =
+                                        format!("{} could not open the folder.", editor.label);
+                                    let _ =
+                                        this.update(cx, |this, cx| this.show_toast(text, None, cx));
+                                }
+                            })
+                            .detach();
+                        },
+                    )),
+                );
+            }
+        }
         if !p.is_auto {
             let armed = self.confirm_project_delete.as_deref() == Some(p.id.as_str());
             let id = p.id.clone();
