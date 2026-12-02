@@ -9,12 +9,16 @@ use tokio::{
 };
 
 async fn start(name: &str) -> (mpsc::UnboundedReceiver<Call>, PathBuf) {
+    start_with(name, Duration::from_secs(5)).await
+}
+
+async fn start_with(name: &str, patience: Duration) -> (mpsc::UnboundedReceiver<Call>, PathBuf) {
     let dir = std::env::temp_dir().join(format!("talaria-control-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let path = dir.join("control.sock");
     let (tx, rx) = mpsc::unbounded_channel();
     let p = path.clone();
-    tokio::spawn(async move { serve_control(&p, tx).await });
+    tokio::spawn(async move { serve_control(&p, tx, patience).await });
     for _ in 0..100 {
         if UnixStream::connect(&path).await.is_ok() {
             return (rx, path);
@@ -74,7 +78,7 @@ async fn bad_requests_are_refused_before_the_app_sees_them() {
 
 #[tokio::test]
 async fn an_app_that_does_not_answer_times_out_plainly() {
-    let (_app, path) = start("silent").await;
+    let (_app, path) = start_with("silent", Duration::from_millis(300)).await;
     let r = tokio::time::timeout(Duration::from_secs(15), request(&path, &Request::Sessions))
         .await
         .expect("answered within the patience window")

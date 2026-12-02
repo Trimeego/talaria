@@ -1,9 +1,56 @@
 //! Answers `talaria open`, `send` and `sessions` from the control socket, on the UI thread.
 
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex,
+    },
+};
+
 use gpui::Context;
 use serde_json::{json, Value};
 use talaria_status::control::Request;
 use talaria_ui::{Action, Model};
+use tokio::sync::oneshot;
+
+/// What the control socket is told: an answer now, or one the backend gives when it has acted.
+pub enum Reply {
+    Now(Value),
+    Later(oneshot::Receiver<Value>),
+}
+
+static NEXT: AtomicU64 = AtomicU64::new(1);
+static WAITING: Mutex<Option<HashMap<u64, oneshot::Sender<Value>>>> = Mutex::new(None);
+
+fn ticket() -> (u64, oneshot::Receiver<Value>) {
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let (tx, rx) = oneshot::channel();
+    WAITING
+        .lock()
+        .unwrap()
+        .get_or_insert_with(HashMap::new)
+        .insert(id, tx);
+    (id, rx)
+}
+
+/// The backend's answer for a ticket. A ticket answered twice, or never asked for, is ignored.
+pub fn finish(ticket: u64, v: Value) {
+    let tx = WAITING
+        .lock()
+        .unwrap()
+        .as_mut()
+        .and_then(|m| m.remove(&ticket));
+    if let Some(tx) = tx {
+        let _ = tx.send(v);
+    }
+}
+
+fn unknown(id: &str) -> Value {
+    json!({ "ok": false, "error": format!(
+        "No profile lists a session {id}; `talaria sessions` shows the ones Talaria knows."
+    ) })
+}
 
 /// Which profile knows `session_id` (listed, scheduled or open), if any.
 fn profile_of(m: &Model, session_id: &str) -> Option<String> {
@@ -30,58 +77,64 @@ fn title_of(m: &Model, profile: &str, session_id: &str) -> String {
         .unwrap_or_else(|| session_id.to_owned())
 }
 
-pub fn handle(m: &mut Model, req: Request, cx: &mut Context<Model>) -> Value {
+pub fn handle(m: &mut Model, req: Request, cx: &mut Context<Model>) -> Reply {
     match req {
         Request::Open { session_id } => {
             if let Some(id) = session_id {
-                let profile = profile_of(m, &id).unwrap_or_else(|| m.state.profile.clone());
+                let Some(profile) = profile_of(m, &id) else {
+                    return Reply::Now(unknown(&id));
+                };
                 if profile != m.state.profile {
                     m.switch_profile(&profile, cx);
                 }
                 m.dispatch(Action::Select(id));
             }
             cx.activate(true);
-            json!({ "ok": true, "message": "Opened Talaria." })
+            Reply::Now(json!({ "ok": true, "message": "Opened Talaria." }))
         }
         Request::Send {
             text,
             session_id,
             new,
         } => {
-            let target = session_id
-                .map(|id| {
-                    (
-                        profile_of(m, &id).unwrap_or_else(|| m.state.profile.clone()),
-                        id,
-                    )
-                })
-                .or_else(|| {
-                    (!new)
-                        .then(|| m.state.selected.clone())
-                        .flatten()
-                        .map(|id| (m.state.profile.clone(), id))
-                });
-            match target {
-                Some((profile, id)) => {
-                    let title = title_of(m, &profile, &id);
-                    m.dispatch_to(
-                        &profile,
-                        Action::SendExternal {
-                            session_id: id.clone(),
-                            text,
-                        },
-                    );
-                    // Handed to Talaria, which keeps it until the gateway confirms (and resends after
-                    // a restart), so the CLI need not wait for the turn.
-                    json!({ "ok": true, "session_id": id, "profile": profile,
-                            "message": format!("Sent to “{title}” ({profile}).") })
+            let target = match session_id {
+                Some(id) => match profile_of(m, &id) {
+                    Some(p) => Some((p, id)),
+                    None => return Reply::Now(unknown(&id)),
+                },
+                None if !new => m
+                    .state
+                    .selected
+                    .clone()
+                    .map(|id| (m.state.profile.clone(), id)),
+                None => None,
+            };
+            let (t, rx) = ticket();
+            let (profile, id) = match target {
+                Some((p, id)) => (p, Some(id)),
+                None => (m.state.profile.clone(), None),
+            };
+            let title = id.as_deref().map(|i| title_of(m, &profile, i));
+            m.dispatch_to(
+                &profile,
+                Action::SendExternal {
+                    session_id: id,
+                    text,
+                    ticket: t,
+                },
+            );
+            // The backend answers with ok/error; the wording is added here, where titles are known.
+            let (tx, out) = oneshot::channel();
+            tokio::spawn(async move {
+                let mut v = rx.await.unwrap_or_else(
+                    |_| json!({ "ok": false, "error": "Talaria stopped before sending" }),
+                );
+                if let (Some(t), true) = (title, v["ok"] == true) {
+                    v["message"] = json!(format!("Sent to “{t}” ({profile})."));
                 }
-                None => {
-                    m.dispatch(Action::QuickEntry { text });
-                    json!({ "ok": true, "profile": m.state.profile,
-                            "message": "Sent in a new session." })
-                }
-            }
+                let _ = tx.send(v);
+            });
+            Reply::Later(out)
         }
         Request::Sessions => {
             let mut rows: Vec<(f64, Value)> = m
@@ -102,7 +155,7 @@ pub fn handle(m: &mut Model, req: Request, cx: &mut Context<Model>) -> Value {
                 .collect();
             rows.sort_by(|a, b| b.0.total_cmp(&a.0));
             let sessions: Vec<Value> = rows.into_iter().take(50).map(|(_, v)| v).collect();
-            json!({ "ok": true, "sessions": sessions })
+            Reply::Now(json!({ "ok": true, "sessions": sessions }))
         }
     }
 }

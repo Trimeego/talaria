@@ -47,7 +47,8 @@ fn main() {
     let (ctl_tx, mut ctl_rx) = unbounded_channel::<talaria_status::control::Call>();
     rt.spawn(async move {
         let path = talaria_status::control::default_control_path();
-        if let Err(e) = talaria_status::control::serve_control(&path, ctl_tx).await {
+        let patience = talaria_status::control::APP_PATIENCE;
+        if let Err(e) = talaria_status::control::serve_control(&path, ctl_tx, patience).await {
             eprintln!("control socket: {e}");
         }
     });
@@ -109,8 +110,15 @@ fn main() {
                 while let Some(call) = ctl_rx.recv().await {
                     let reply = model.update(cx, |m, cx| control::handle(m, call.request, cx));
                     match reply {
-                        Ok(v) => {
+                        Ok(control::Reply::Now(v)) => {
                             let _ = call.reply.send(v);
+                        }
+                        Ok(control::Reply::Later(rx)) => {
+                            tokio::spawn(async move {
+                                if let Ok(v) = rx.await {
+                                    let _ = call.reply.send(v);
+                                }
+                            });
                         }
                         Err(_) => break,
                     }

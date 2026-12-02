@@ -17,8 +17,9 @@ use crate::server::bind_owner_only;
 /// A prompt is at most this long (bytes); the request line a little more.
 pub const MAX_TEXT: usize = 64 * 1024;
 const MAX_LINE: usize = MAX_TEXT + 1024;
-/// How long the app has to answer before the client is told it did not.
-const APP_PATIENCE: Duration = Duration::from_secs(10);
+/// How long the app has to answer before the client is told it did not. Opening a session the app
+/// has not resumed can take a few seconds on a slow gateway.
+pub const APP_PATIENCE: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -86,7 +87,11 @@ pub fn default_control_path() -> std::path::PathBuf {
 }
 
 /// Serves the control socket until the task is dropped, handing each valid request to the app.
-pub async fn serve_control(path: &Path, app: mpsc::UnboundedSender<Call>) -> io::Result<()> {
+pub async fn serve_control(
+    path: &Path,
+    app: mpsc::UnboundedSender<Call>,
+    patience: Duration,
+) -> io::Result<()> {
     let (listener, me) = bind_owner_only(path, "control").await?;
     loop {
         let (stream, _) = listener.accept().await?;
@@ -96,16 +101,20 @@ pub async fn serve_control(path: &Path, app: mpsc::UnboundedSender<Call>) -> io:
         }
         let app = app.clone();
         tokio::spawn(async move {
-            let _ = client(app, stream).await;
+            let _ = client(app, stream, patience).await;
         });
     }
 }
 
-async fn client(app: mpsc::UnboundedSender<Call>, stream: UnixStream) -> io::Result<()> {
+async fn client(
+    app: mpsc::UnboundedSender<Call>,
+    stream: UnixStream,
+    patience: Duration,
+) -> io::Result<()> {
     let (r, mut w) = stream.into_split();
     let mut lines = BufReader::new(r.take(MAX_LINE as u64)).lines();
     let reply = match lines.next_line().await {
-        Ok(Some(line)) => answer(&app, &line).await,
+        Ok(Some(line)) => answer(&app, &line, patience).await,
         Ok(None) => return Ok(()),
         Err(_) => json!({ "ok": false, "error": "request too long or not text" }),
     };
@@ -114,7 +123,7 @@ async fn client(app: mpsc::UnboundedSender<Call>, stream: UnixStream) -> io::Res
     w.shutdown().await
 }
 
-async fn answer(app: &mpsc::UnboundedSender<Call>, line: &str) -> Value {
+async fn answer(app: &mpsc::UnboundedSender<Call>, line: &str, patience: Duration) -> Value {
     let request: Request = match serde_json::from_str(line) {
         Ok(r) => r,
         Err(e) => return json!({ "ok": false, "error": format!("bad request: {e}") }),
@@ -126,7 +135,7 @@ async fn answer(app: &mpsc::UnboundedSender<Call>, line: &str) -> Value {
     if app.send(Call { request, reply: tx }).is_err() {
         return json!({ "ok": false, "error": "Talaria is shutting down" });
     }
-    match tokio::time::timeout(APP_PATIENCE, rx).await {
+    match tokio::time::timeout(patience, rx).await {
         Ok(Ok(v)) => v,
         _ => json!({ "ok": false, "error": "Talaria did not answer in time" }),
     }

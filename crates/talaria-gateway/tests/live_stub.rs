@@ -745,3 +745,125 @@ async fn manage_screens_methods_on_a_real_gateway() {
     );
     sup.shutdown();
 }
+
+/// A one-shot scheduled task fires, and its run is looked for in the session list (the Inbox's source).
+#[tokio::test]
+#[ignore = "needs hermes and a prepared HERMES_HOME (TALARIA_TEST_HERMES_HOME); takes about 2 minutes"]
+async fn a_cron_run_appears_in_the_session_list() {
+    let home = home();
+    std::fs::write(
+        home.join("config.yaml"),
+        format!("model:\n  provider: custom\n  default: stub-model\n  base_url: http://127.0.0.1:{PORT}/v1\n  api_key: stub\n"),
+    )
+    .unwrap();
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/stub_llm.py");
+    let _stub = tokio::process::Command::new("python3")
+        .arg(script)
+        .arg(PORT.to_string())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("stub model");
+    let attacher = LocalAttacher {
+        env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
+        timeout: Duration::from_secs(90),
+        ..LocalAttacher::default()
+    };
+    let (sup, mut rx) = Supervisor::spawn(WsConnector { attacher }, SupervisorConfig::default());
+    wait_connected(&mut rx).await;
+    let rpc = sup.rpc().expect("connected");
+    let t = Duration::from_secs(60);
+    let add = rpc
+        .call_raw(
+            "cron.manage",
+            json!({ "action": "add", "name": "inbox probe", "schedule": "in 1m", "prompt": "say hi", "deliver": "local" }),
+            t,
+        )
+        .await
+        .expect("add");
+    let job = add["job"]["job_id"].as_str().unwrap_or_default().to_owned();
+    eprintln!("added {job}, next {}", add["job"]["next_run_at"]);
+    let mut kinds: Vec<String> = Vec::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(180);
+    let mut found = Value::Null;
+    while tokio::time::Instant::now() < deadline {
+        if let Ok(Some(Msg::Event { frame, .. })) =
+            tokio::time::timeout(Duration::from_secs(5), rx.recv()).await
+        {
+            if !frame.kind.ends_with(".delta") {
+                kinds.push(frame.kind.clone());
+            }
+        }
+        let plain = rpc
+            .call_raw("session.list", json!({ "limit": 50 }), t)
+            .await
+            .unwrap_or_default();
+        let hidden = rpc
+            .call_raw(
+                "session.list",
+                json!({ "limit": 50, "include_hidden": true }),
+                t,
+            )
+            .await
+            .unwrap_or_default();
+        let cron_in = |v: &Value| {
+            v["sessions"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter(|r| r["source"] == "cron")
+                        .cloned()
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        let stored = rpc
+            .call_raw("session.list", json!({ "limit": 50, "scope": "stored" }), t)
+            .await
+            .unwrap_or_default();
+        let (p, h, s) = (cron_in(&plain), cron_in(&hidden), cron_in(&stored));
+        if !p.is_empty() || !h.is_empty() || !s.is_empty() {
+            let first = found.is_null();
+            let done = p.iter().chain(s.iter()).all(|r| r["running"] == false);
+            found = json!({ "plain": p, "include_hidden": h, "stored": s, "plain_scope": plain["scope"], "done": done });
+            if first {
+                eprintln!(
+                    "first seen: plain {} hidden {} stored {}",
+                    p.len(),
+                    h.len(),
+                    s.len()
+                );
+            }
+            // Keep watching until the run has finished and been stored.
+            if done && !s.is_empty() {
+                break;
+            }
+        }
+    }
+    let jobs = rpc
+        .call_raw(
+            "cron.manage",
+            json!({ "action": "list", "include_disabled": true }),
+            t,
+        )
+        .await
+        .unwrap_or_default();
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/live");
+    std::fs::write(
+        fixtures.join("cron_run_sessions.json"),
+        serde_json::to_string_pretty(
+            &json!({ "found": found, "event_kinds": kinds, "jobs_after": jobs }),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let _ = rpc
+        .call_raw("cron.manage", json!({ "action": "remove", "name": job }), t)
+        .await;
+    sup.shutdown();
+    assert!(
+        !found.is_null(),
+        "no cron session appeared in any list within 3 minutes"
+    );
+}

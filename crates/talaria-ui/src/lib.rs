@@ -109,8 +109,10 @@ pub enum Action {
     },
     /// Send `text` in a session from outside the window (`talaria send`): opened first if needed.
     SendExternal {
-        session_id: String,
+        session_id: Option<String>,
         text: String,
+        /// Where the outcome goes (`talaria send` waits for it): a ticket the app looks up.
+        ticket: u64,
     },
     /// Start a new session with `text` in its message box, unsent.
     NewSessionWithDraft {

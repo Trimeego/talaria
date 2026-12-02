@@ -163,6 +163,8 @@ impl Hub {
         let raw_ui = self.ui.clone();
         let restored = self.restored.clone();
         let profile = profile.to_owned();
+        // A burst of change signals becomes one list refresh shortly after the first.
+        let refresh_pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
         tokio::spawn(async move {
             while let Some(msg) = msgs.recv().await {
                 let connected = matches!(&msg, Msg::State(ConnState::Connected { .. }));
@@ -172,11 +174,23 @@ impl Hub {
                         // this client can show, so it is declined once, explicitly.
                         let _ = req.decline("Talaria does not handle this request");
                     }
-                    Msg::Event { frame, .. } if frame.kind == "cron.changed" => {
-                        // The cron store moved (a job added elsewhere, or a run finished).
+                    Msg::Event { frame, .. }
+                        if frame.kind == "cron.changed" || frame.kind == "sessions.changed" =>
+                    {
+                        // Another client started, renamed or ended a session, or the cron store moved
+                        // (a job added elsewhere, or a run started or finished).
+                        let cron = frame.kind == "cron.changed";
                         let (sup, ui) = (sup.clone(), ui.clone());
+                        let pending = refresh_pending.clone();
                         tokio::spawn(async move {
-                            load_panel(&sup, &ui, Panel::Scheduled).await;
+                            if cron {
+                                load_panel(&sup, &ui, Panel::Scheduled).await;
+                            }
+                            if pending.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                                return; // a refresh is already on its way
+                            }
+                            tokio::time::sleep(Duration::from_millis(300)).await;
+                            pending.store(false, std::sync::atomic::Ordering::Release);
                             refresh_list(&sup, &ui).await;
                         });
                     }
@@ -796,7 +810,25 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         Action::NewSession { cwd } => {
             create_session(sup, &ui, cwd).await;
         }
-        Action::SendExternal { session_id, text } => {
+        Action::SendExternal {
+            session_id,
+            text,
+            ticket,
+        } => {
+            let finish = |v: serde_json::Value| crate::control::finish(ticket, v);
+            let Some(session_id) = session_id else {
+                // A new session; the window moves to it, like Quick Entry.
+                match create_session(sup, &ui, None).await {
+                    Some(id) => {
+                        finish(serde_json::json!({ "ok": true, "session_id": id,
+                            "message": "Sent in a new session." }));
+                        submit(sup, &ui, &id, text, None, false).await;
+                    }
+                    None => finish(serde_json::json!({ "ok": false,
+                        "error": "Hermes did not start a new session; nothing was sent." })),
+                }
+                return;
+            };
             let state_of = |ui: &Ui, sid: String| {
                 let (tx, rx) = tokio::sync::oneshot::channel();
                 let _ = ui.send(UiUpdate::new(move |s| {
@@ -817,7 +849,15 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
                     .unwrap_or((false, false));
             }
             if resumed {
+                // Once submitted, the message is saved and resent until Hermes confirms it.
+                finish(serde_json::json!({ "ok": true, "session_id": session_id }));
                 submit(sup, &ui, &session_id, text, None, running).await;
+            } else {
+                let sid = session_id.clone();
+                let _ = ui.send(UiUpdate::new(move |s| s.set_draft(&sid, &text)));
+                persist(&ui);
+                finish(serde_json::json!({ "ok": false,
+                    "error": "Talaria could not open that session, so nothing was sent; the text is                               kept as the session's draft." }));
             }
         }
         Action::NewSessionWithDraft { text } => {
