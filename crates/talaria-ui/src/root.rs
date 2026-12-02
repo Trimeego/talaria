@@ -88,6 +88,8 @@ pub struct Root {
     project_name_box: Entity<Composer>,
     /// A project the user clicked Remove on once; a second click within a few seconds removes it.
     confirm_project_delete: Option<String>,
+    /// The project whose New terminal menu (Terminal, Claude Code) is open.
+    terminal_menu: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -322,6 +324,7 @@ impl Root {
                 .then(|| "p_kraft".to_owned()),
             project_renaming: None,
             confirm_project_delete: None,
+            terminal_menu: None,
             search_box,
             renaming: None,
             toast: None,

@@ -802,6 +802,14 @@ impl Root {
             for s in &p.preview {
                 out.push(self.project_session_line(s, 14., cx));
             }
+            // Terminals with something to say (working, waiting, failed, finished) show here too.
+            for t in self.terminals_of(&p.id, cx) {
+                let quiet = self.model.read(cx).rex.activity(&t)
+                    == talaria_core::terminals::TerminalActivity::Idle;
+                if !quiet {
+                    out.push(self.terminal_line(&t, 14., p.path.as_deref(), cx));
+                }
+            }
             let more = p.session_count as usize;
             if more > p.preview.len() {
                 let model = self.model.clone();
@@ -893,6 +901,27 @@ impl Root {
                             .when(!renaming, |d| d.child(p.name.clone())),
                     )
                     .children(new_here)
+                    .when(
+                        !p.is_home && p.path.is_some() && self.shows_terminals(cx),
+                        |d| {
+                            let id = p.id.clone();
+                            let open = self.terminal_menu.as_deref() == Some(p.id.as_str());
+                            d.child(
+                                icon_button("proj-new-terminal", "terminal", open)
+                                    .size(px(20.))
+                                    .tooltip(tip("New terminal…"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.terminal_menu =
+                                            if this.terminal_menu.as_deref() == Some(id.as_str()) {
+                                                None
+                                            } else {
+                                                Some(id.clone())
+                                            };
+                                        cx.notify();
+                                    })),
+                            )
+                        },
+                    )
                     .when(!p.is_home, |d| {
                         d.child(self.project_more(p, "proj-title").on_click(cx.listener(
                             move |this, _, _, cx| this.toggle_project_menu(&menu_id, cx),
@@ -900,20 +929,41 @@ impl Root {
                     })
                     .into_any_element(),
             );
+            if self.terminal_menu.as_deref() == Some(p.id.as_str()) {
+                out.push(self.terminal_menu_view(p, cx));
+            }
             if self.project_menu.as_deref() == Some(p.id.as_str()) {
                 out.push(self.project_editor(p, cx));
             }
         }
+        out.extend(self.rex_error_line(cx));
         let Some(detail) = detail else {
             out.push(muted_line("Loading…"));
             return out;
         };
-        if detail.session_ids().next().is_none() {
-            out.push(muted_line("No sessions in this project yet."));
+        let terms = self.terminals_of(id, cx);
+        let lane_terms: Vec<(Option<String>, talaria_rex::Terminal)> = terms
+            .into_iter()
+            .map(|t| (talaria_core::terminals::lane_of(&detail, &t), t))
+            .collect();
+        let in_lane = |lane: &str| {
+            lane_terms
+                .iter()
+                .filter(|(l, _)| l.as_deref() == Some(lane))
+                .map(|(_, t)| t.clone())
+                .collect::<Vec<_>>()
+        };
+        if detail.session_ids().next().is_none() && lane_terms.is_empty() {
+            out.push(muted_line("No sessions or terminals in this project yet."));
         }
+        let root = summary.as_ref().and_then(|p| p.path.clone());
         let many_repos = detail.repos.len() > 1;
         for repo in &detail.repos {
-            if repo.lanes.iter().all(|l| l.sessions.is_empty()) {
+            if repo
+                .lanes
+                .iter()
+                .all(|l| l.sessions.is_empty() && in_lane(&l.id).is_empty())
+            {
                 continue;
             }
             if many_repos {
@@ -938,7 +988,8 @@ impl Root {
             }
             let indent = if many_repos { 14. } else { 0. };
             for lane in &repo.lanes {
-                if lane.sessions.is_empty() {
+                let lane_terminals = in_lane(&lane.id);
+                if lane.sessions.is_empty() && lane_terminals.is_empty() {
                     continue;
                 }
                 out.push(
@@ -970,9 +1021,234 @@ impl Root {
                 for s in &lane.sessions {
                     out.push(self.project_session_line(s, indent + 14., cx));
                 }
+                for t in &lane_terminals {
+                    out.push(self.terminal_line(t, indent + 14., lane.path.as_deref(), cx));
+                }
+            }
+        }
+        // Terminals in the project's Rex session but working somewhere outside its folders.
+        let loose: Vec<_> = lane_terms.iter().filter(|(l, _)| l.is_none()).collect();
+        if !loose.is_empty() {
+            out.push(
+                div()
+                    .px_3()
+                    .pt_2()
+                    .pb_1()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(icon("terminal", 12., THEME.muted))
+                    .child(div().text_xs().text_color(THEME.muted).child("Terminals"))
+                    .into_any_element(),
+            );
+            for (_, t) in loose {
+                out.push(self.terminal_line(t, 14., root.as_deref(), cx));
             }
         }
         out
+    }
+
+    /// Terminals are this Mac's: they show in projects of a profile on this Mac only.
+    fn shows_terminals(&self, cx: &mut Context<Self>) -> bool {
+        talaria_core::machines::split(&self.model.read(cx).state.profile)
+            .1
+            .is_none()
+    }
+
+    /// One project's terminals, in Rex's order.
+    pub(super) fn terminals_of(
+        &self,
+        project_id: &str,
+        cx: &mut Context<Self>,
+    ) -> Vec<talaria_rex::Terminal> {
+        if !self.shows_terminals(cx) {
+            return Vec::new();
+        }
+        let m = self.model.read(cx);
+        let Some(projects) = m.state.projects.as_ref() else {
+            return Vec::new();
+        };
+        let profile = &m.state.profile;
+        let owner = talaria_core::terminals::assign(&m.rex.terminals, projects, |p| {
+            talaria_core::terminals::session_key(profile, p)
+                .and_then(|k| m.rex.sessions.get(&k).cloned())
+        });
+        m.rex
+            .terminals
+            .list
+            .iter()
+            .filter(|t| owner.get(&t.block_id).map(String::as_str) == Some(project_id))
+            .cloned()
+            .collect()
+    }
+
+    /// A terminal's line: a terminal glyph (a robot for Claude Code) tinted in the colours a session's
+    /// dot uses, its program or title, and what it is doing. Click: Rex comes forward at it.
+    fn terminal_line(
+        &self,
+        t: &talaria_rex::Terminal,
+        indent: f32,
+        root: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use talaria_core::terminals::TerminalActivity as A;
+        let rex = &self.model.read(cx).rex;
+        let activity = rex.activity(t);
+        let status = t.status();
+        let color = match activity {
+            A::NeedsYou(_) => THEME.accent,
+            A::Failed => THEME.error,
+            A::Working => THEME.working,
+            A::Finished => THEME.text,
+            A::Idle => THEME.muted,
+        };
+        let loud = matches!(activity, A::NeedsYou(_) | A::Failed);
+        // The program's own words are fine here (the project list); never in notifications or menus.
+        let mut subtitle = match (&activity, status.msg) {
+            (A::Working | A::NeedsYou(_), Some(m)) => m,
+            _ => activity.label().to_owned(),
+        };
+        if subtitle.is_empty() {
+            subtitle = match (t.cwd.as_deref(), root) {
+                (Some(c), Some(r)) if talaria_rex::is_under(c, r) => c
+                    .trim_end_matches('/')
+                    .strip_prefix(r.trim_end_matches('/'))
+                    .map(|rest| rest.trim_start_matches('/').to_owned())
+                    .unwrap_or_default(),
+                (Some(c), _) => c.rsplit('/').next().unwrap_or(c).to_owned(),
+                _ => String::new(),
+            };
+        }
+        let name = talaria_core::terminals::display_name(t);
+        let glyph = if name == "Claude Code" {
+            "bot"
+        } else {
+            "terminal"
+        };
+        let model = self.model.clone();
+        let target = t.clone();
+        div()
+            .id(SharedString::from(format!("t-{indent}-{}", t.block_id)))
+            .cursor_pointer()
+            .pl(px(12. + indent))
+            .pr_3()
+            .py(px(5.))
+            .border_b_1()
+            .border_color(THEME.separator)
+            .flex()
+            .gap_2()
+            .items_start()
+            .hover(|d| d.bg(THEME.panel))
+            .child(div().mt(px(3.)).child(icon(glyph, 12., color)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_sm()
+                            .text_color(THEME.text)
+                            .when(loud, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .child(name),
+                    )
+                    .when(!subtitle.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_xs()
+                                .truncate()
+                                .text_color(match activity {
+                                    A::NeedsYou(_) => THEME.accent,
+                                    A::Failed => THEME.error,
+                                    A::Working => THEME.working,
+                                    A::Finished | A::Idle => THEME.muted,
+                                })
+                                .child(subtitle),
+                        )
+                    }),
+            )
+            .tooltip(tip("Open in Rex"))
+            .on_click(move |_, _, cx| {
+                model.update(cx, |m, cx| {
+                    m.rex.mark_seen(&target.block_id);
+                    m.dispatch(Action::FocusTerminal(target.clone()));
+                    cx.notify();
+                })
+            })
+            .into_any_element()
+    }
+
+    /// Under an entered project's title: open a terminal, or Claude Code, in its folder.
+    fn terminal_menu_view(&self, p: &ProjectSummary, cx: &mut Context<Self>) -> AnyElement {
+        let rex = &self.model.read(cx).rex;
+        let mut menu = div()
+            .mx_2()
+            .mb_1()
+            .py_1()
+            .rounded_md()
+            .bg(THEME.panel)
+            .flex()
+            .flex_col();
+        if rex.available == Some(false) {
+            return menu
+                .child(muted_line(
+                    "Terminals need Rex, which is not installed on this Mac.",
+                ))
+                .into_any_element();
+        }
+        let reuse = self
+            .terminals_of(&p.id, cx)
+            .first()
+            .map(|t| t.session_id.clone());
+        for (claude, glyph, label) in [
+            (false, "terminal", "Terminal"),
+            (true, "bot", "Claude Code"),
+        ] {
+            let (model, project, reuse) = (self.model.clone(), p.clone(), reuse.clone());
+            menu = menu.child(
+                div()
+                    .id(SharedString::from(format!("nt-{claude}")))
+                    .cursor_pointer()
+                    .px_2()
+                    .py(px(5.))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_sm()
+                    .text_color(THEME.text)
+                    .hover(|d| d.bg(THEME.separator))
+                    .child(icon(glyph, 13., THEME.muted))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.terminal_menu = None;
+                        model.read(cx).dispatch(Action::NewTerminal {
+                            project: project.clone(),
+                            claude,
+                            reuse: reuse.clone(),
+                        });
+                        cx.notify();
+                    })),
+            );
+        }
+        menu.into_any_element()
+    }
+
+    fn rex_error_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.shows_terminals(cx) {
+            return None;
+        }
+        let e = self.model.read(cx).rex.error.clone()?;
+        Some(
+            div()
+                .px_3()
+                .py_1()
+                .text_xs()
+                .text_color(THEME.muted)
+                .child(e)
+                .into_any_element(),
+        )
     }
 
     fn archived_list(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {

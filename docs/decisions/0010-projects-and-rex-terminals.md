@@ -17,10 +17,16 @@ project can be navigated into.
   shows. Each has a name, icon, colour and folders, and groups its sessions as project, then repo, then lane (a
   branch or worktree). They belong to one profile on one machine; Talaria shows the projects of the profile on
   screen. Talaria adds terminals to them; it stores nothing about projects except which terminals it opened.
-- **Terminals are Rex blocks.** Talaria keeps one Rex session per project (labelled with the project's name)
-  and also adopts any Rex terminal whose working folder is inside one of the project's folders. A new terminal
-  opens in the project's primary folder; "New Claude Code terminal" runs `claude` there.
-- **Clicking a terminal brings Rex forward at that pane.** Talaria does not draw terminals yet. Embedding a
+- **Terminals are Rex blocks.** Talaria keeps one Rex session per project (labelled with the project's name,
+  remembered by id under the profile and primary folder, since labels can repeat and adopting a folder group
+  changes its id) and also adopts any Rex terminal whose working folder is inside one of the project's
+  folders: the closest folder wins, and Home, the filesystem root and home folders never claim terminals.
+  A new terminal opens in the project's primary folder, in the remembered session, else a session already
+  holding the project's terminals, else a new one; "Claude Code" types `claude` into the new shell, so the
+  shell stays when Claude Code exits. Terminals show for profiles on this Mac only.
+- **Clicking a terminal brings Rex forward.** With Rex's Remote Control on (Rex Settings, General), Rex goes
+  to the terminal's session and tab (`session.select`). Without it, Talaria focuses the pane in its tab and
+  brings Rex to the front showing whatever session it was on. Talaria does not draw terminals yet. Embedding a
   terminal view inside Talaria (a terminal emulator such as libghostty) is a later milestone.
 - **One status language.** Rex's `program_status` (reported by programs with OSC 7501; Claude Code already
   does) maps onto Talaria's session activity:
@@ -38,9 +44,14 @@ project can be navigated into.
   notifications or the menu bar, which name the terminal and the kind of wait only (as for prompts, ADR 0005).
 - **Attention counts terminals.** A blocked terminal counts toward the Dock badge, the menu bar and
   notifications like a waiting approval, and appears in `talaria status`.
-- **Talking to Rex** goes through the `rex` command line with `--json` (`block call`, `events -s`, `window new`,
-  `focus`), found on the PATH or in Rex's app bundle, in a gpui-free crate. If Rex is missing, projects still
-  show their sessions and the terminal actions explain that Rex is needed.
+- **Talking to Rex** goes through the `rex` command line with `--json` in the gpui-free `talaria-rex` crate,
+  found through `TALARIA_REX`, the PATH, or Rex's server bundle (an app opened from the Finder has no shell
+  PATH). Reading never starts a Rex server (`--autostart=false`); only opening a terminal may. Rex scopes block
+  targets to a session, so block calls name it with `-s`. One `rex events --all --json` follower (restarted
+  with backoff; a closed pipe ends it when Talaria quits) keeps status, folders (`pwd_changed`) and titles
+  current; structure events (top-level `session_created`/`session_destroyed`; `block_created`/`block_closed`,
+  `window_created`/`window_closed` inside a session) trigger a debounced re-list that reads only new
+  terminals. If Rex is missing, projects still show their sessions and the terminal menu says Rex is needed.
 
 ## Layout (minimal by request)
 
@@ -67,7 +78,8 @@ Every control earns its place; everything is also in the ⌘K palette.
   need embedded terminals and come with them.
 
 "Done, not yet looked at" for a terminal: Talaria cannot see the user looking at a pane in Rex, so it keeps a
-local seen marker, set when the user opens the terminal from Talaria and cleared when Rex removes the record.
+seen marker in memory, set when the user opens the terminal from Talaria. Anything already `done` when
+Talaria first lists counts as seen, so launching does not show a wall of "Finished".
 
 ## Consequences
 

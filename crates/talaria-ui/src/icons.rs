@@ -59,6 +59,7 @@ icons!(
     "telescope",
     "layout-dashboard",
     "ellipsis",
+    "bot",
 );
 
 /// The app's assets: `icons/<name>.svg`.

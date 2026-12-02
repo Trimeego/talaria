@@ -1,0 +1,288 @@
+//! Rex terminals in projects (ADR 0010): which project and lane each terminal belongs to, and what its
+//! Rex status means in Talaria's words. Terminals are this Mac's, so they show for local profiles only.
+
+use std::collections::HashMap;
+
+use talaria_rex::{is_under, State, Terminal, Terminals};
+
+use crate::projects::{ProjectDetail, ProjectSummary};
+
+/// A terminal's state, in the same terms as a Hermes session's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalActivity {
+    Idle,
+    /// Finished something the user has not opened since.
+    Finished,
+    Working,
+    /// Waiting for the user: `kind` is Rex's (`permission`, `question`, `auth`).
+    NeedsYou(Option<Wait>),
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wait {
+    Permission,
+    Question,
+    Auth,
+}
+
+impl TerminalActivity {
+    /// The second line under a terminal, as a session's would read. Never the program's message here:
+    /// callers that may show it (the project list) add it themselves.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Idle => "",
+            Self::Finished => "Finished",
+            Self::Working => "Working…",
+            Self::NeedsYou(Some(Wait::Permission)) => "Needs your approval",
+            Self::NeedsYou(Some(Wait::Auth)) => "Needs you to sign in",
+            Self::NeedsYou(_) => "Waiting for your answer",
+            Self::Failed => "Failed",
+        }
+    }
+}
+
+/// What Talaria knows of Rex.
+#[derive(Debug, Clone, Default)]
+pub struct RexView {
+    /// None until Talaria has looked; false when there is no `rex` on this Mac.
+    pub available: Option<bool>,
+    pub terminals: Terminals,
+    /// Why the last list or terminal action failed.
+    pub error: Option<String>,
+    /// The Rex session each project's new terminals open in, by [`session_key`].
+    pub sessions: std::collections::BTreeMap<String, String>,
+    /// Per terminal, the report time of a `done` the user has seen.
+    seen: HashMap<String, String>,
+    primed: bool,
+}
+
+impl RexView {
+    /// Takes a fresh list. On the first one, anything already `done` counts as seen: Talaria was not
+    /// running when it finished, and a wall of "Finished" on launch would mean nothing.
+    pub fn set(&mut self, ts: Terminals) {
+        if !self.primed {
+            for t in &ts.list {
+                let s = t.status();
+                if s.state == State::Done {
+                    self.seen.insert(t.block_id.clone(), s.updated_at);
+                }
+            }
+            self.primed = true;
+        }
+        self.seen
+            .retain(|b, _| ts.list.iter().any(|t| &t.block_id == b));
+        self.terminals = ts;
+        self.available = Some(true);
+        self.error = None;
+    }
+
+    pub fn get(&self, block: &str) -> Option<&Terminal> {
+        self.terminals.list.iter().find(|t| t.block_id == block)
+    }
+
+    /// Opening a terminal from Talaria counts as seeing what it finished.
+    pub fn mark_seen(&mut self, block: &str) {
+        if let Some(t) = self.get(block) {
+            let at = t.status().updated_at;
+            self.seen.insert(block.to_owned(), at);
+        }
+    }
+
+    pub fn activity(&self, t: &Terminal) -> TerminalActivity {
+        let s = t.status();
+        match s.state {
+            State::Idle => TerminalActivity::Idle,
+            State::Done if self.seen.get(&t.block_id) == Some(&s.updated_at) => {
+                TerminalActivity::Idle
+            }
+            State::Done => TerminalActivity::Finished,
+            State::Working => TerminalActivity::Working,
+            State::Error => TerminalActivity::Failed,
+            State::Blocked => TerminalActivity::NeedsYou(match s.kind.as_deref() {
+                Some("permission") => Some(Wait::Permission),
+                Some("question") => Some(Wait::Question),
+                Some("auth") => Some(Wait::Auth),
+                _ => None,
+            }),
+        }
+    }
+}
+
+/// Whether a folder is too broad to own terminals: the filesystem root, `/Users`, a home folder, or
+/// anything above them. A folder group Hermes made for sessions started in the home folder would
+/// otherwise take every terminal on the Mac.
+fn too_broad(folder: &str) -> bool {
+    let parts: Vec<&str> = folder.split('/').filter(|c| !c.is_empty()).collect();
+    match parts.as_slice() {
+        [] | [_] => true,
+        [top, _] => matches!(*top, "Users" | "home"),
+        _ => false,
+    }
+}
+
+/// A terminal's project: the one whose folder holds its working folder most closely (Home, and any
+/// folder at or above a home folder, never claims terminals), or else the project whose Rex session it
+/// is in. Returns project id per terminal block.
+pub fn assign(
+    terminals: &Terminals,
+    projects: &[ProjectSummary],
+    rex_session_of: impl Fn(&ProjectSummary) -> Option<String>,
+) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    for t in &terminals.list {
+        let by_folder = t.cwd.as_deref().and_then(|cwd| {
+            projects
+                .iter()
+                .filter(|p| !p.is_home)
+                .flat_map(|p| p.folders.iter().map(move |f| (p, f)))
+                .filter(|(_, f)| !too_broad(f) && is_under(cwd, f))
+                .max_by_key(|(_, f)| f.len())
+                .map(|(p, _)| p.id.clone())
+        });
+        let by_session = || {
+            projects
+                .iter()
+                .find(|p| rex_session_of(p).as_deref() == Some(t.session_id.as_str()))
+                .map(|p| p.id.clone())
+        };
+        if let Some(id) = by_folder.or_else(by_session) {
+            out.insert(t.block_id.clone(), id);
+        }
+    }
+    out
+}
+
+/// Inside a project: the lane (by id) whose folder holds the terminal most closely, if any.
+pub fn lane_of(detail: &ProjectDetail, t: &Terminal) -> Option<String> {
+    let cwd = t.cwd.as_deref()?;
+    detail
+        .repos
+        .iter()
+        .flat_map(|r| r.lanes.iter())
+        .filter_map(|l| l.path.as_deref().map(|p| (l, p)))
+        .filter(|(_, p)| is_under(cwd, p))
+        .max_by_key(|(_, p)| p.len())
+        .map(|(l, _)| l.id.clone())
+}
+
+/// The key a project's Rex session is remembered by: its profile and primary folder (a folder group's
+/// id changes when it is adopted as a project; its folder does not).
+pub fn session_key(profile: &str, p: &ProjectSummary) -> Option<String> {
+    let folder = p
+        .path
+        .as_deref()
+        .or(p.folders.first().map(String::as_str))?;
+    Some(format!("{profile}\n{folder}"))
+}
+
+/// The name to show for a terminal: Claude Code by its name, otherwise what Rex calls it.
+pub fn display_name(t: &Terminal) -> String {
+    match t.display_name().as_str() {
+        "claude-code" | "claude" => "Claude Code".to_owned(),
+        "codex" => "Codex".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn term(block: &str, session: &str, cwd: &str, state: &str, at: &str) -> Terminal {
+        let mut t = Terminal::new(block, session);
+        t.cwd = Some(cwd.to_owned());
+        t.set_records(&json!({ "records": [
+            { "id": "", "state": state, "kind": "permission", "effective_app": "claude-code", "updated_at": at }
+        ]}));
+        t
+    }
+
+    fn projects() -> Vec<ProjectSummary> {
+        let tree = json!({ "projects": [
+            { "id": "p_k", "label": "Kraft", "path": "/w/kraft", "folders": [{ "path": "/w/kraft" }, { "path": "/w/kraft-docs" }] },
+            { "id": "p_w", "label": "Kraft web", "path": "/w/kraft/web" },
+            { "id": "__no_project__", "label": "Home", "isNoProject": true, "path": "/Users/me", "sessionCount": 1 },
+            { "id": "/Users/me", "label": "me", "isAuto": true, "path": "/Users/me", "sessionCount": 2 },
+        ]});
+        crate::projects::parse_tree(&tree).0
+    }
+
+    #[test]
+    fn a_terminal_goes_to_the_closest_project_folder() {
+        let ts = Terminals {
+            list: vec![
+                term("b1", "s9", "/w/kraft/src", "idle", "1"),
+                term("b2", "s9", "/w/kraft/web/app", "idle", "1"),
+                term("b3", "s9", "/w/kraft-docs", "idle", "1"),
+                term("b4", "s9", "/Users/me/notes", "idle", "1"),
+                term("b5", "s_kraft", "/elsewhere", "idle", "1"),
+            ],
+        };
+        let ps = projects();
+        let stored = |p: &ProjectSummary| (p.id == "p_k").then(|| "s_kraft".to_owned());
+        let a = assign(&ts, &ps, stored);
+        assert_eq!(a.get("b1").map(String::as_str), Some("p_k"));
+        assert_eq!(
+            a.get("b2").map(String::as_str),
+            Some("p_w"),
+            "the closer folder wins"
+        );
+        assert_eq!(
+            a.get("b3").map(String::as_str),
+            Some("p_k"),
+            "any of its folders"
+        );
+        assert_eq!(
+            a.get("b4"),
+            None,
+            "neither Home nor a group for the home folder claims it"
+        );
+        assert_eq!(
+            a.get("b5").map(String::as_str),
+            Some("p_k"),
+            "its Rex session"
+        );
+        assert_eq!(
+            session_key("default", &ps[0]).as_deref(),
+            Some("default\n/w/kraft")
+        );
+    }
+
+    #[test]
+    fn rex_states_read_as_session_states_and_done_is_seen_once() {
+        let mut v = RexView::default();
+        v.set(Terminals {
+            list: vec![
+                term("old", "s", "/w", "done", "1"),
+                term("ask", "s", "/w", "blocked", "1"),
+            ],
+        });
+        let old = v.get("old").unwrap().clone();
+        assert_eq!(
+            v.activity(&old),
+            TerminalActivity::Idle,
+            "done before launch is not news"
+        );
+        let ask = v.get("ask").unwrap().clone();
+        assert_eq!(
+            v.activity(&ask),
+            TerminalActivity::NeedsYou(Some(Wait::Permission))
+        );
+        assert_eq!(v.activity(&ask).label(), "Needs your approval");
+
+        let fresh = term("old", "s", "/w", "done", "2");
+        v.set(Terminals {
+            list: vec![fresh.clone()],
+        });
+        assert_eq!(
+            v.activity(&fresh),
+            TerminalActivity::Finished,
+            "a newer done is news"
+        );
+        v.mark_seen("old");
+        assert_eq!(v.activity(&fresh), TerminalActivity::Idle);
+        assert_eq!(display_name(&fresh), "Claude Code");
+    }
+}

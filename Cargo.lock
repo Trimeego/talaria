@@ -5752,6 +5752,7 @@ dependencies = [
  "talaria-core",
  "talaria-gateway",
  "talaria-protocol",
+ "talaria-rex",
  "talaria-status",
  "talaria-ui",
  "tokio",
@@ -5768,6 +5769,7 @@ dependencies = [
  "serde_json",
  "talaria-gateway",
  "talaria-protocol",
+ "talaria-rex",
  "tokio",
  "tracing",
  "tree-sitter-bash",
@@ -5808,6 +5810,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "talaria-rex"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "talaria-status"
 version = "0.1.0"
 dependencies = [
@@ -5827,6 +5837,7 @@ dependencies = [
  "gpui",
  "talaria-core",
  "talaria-gateway",
+ "talaria-rex",
  "talaria-status",
  "tokio",
 ]

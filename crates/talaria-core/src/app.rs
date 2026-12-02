@@ -408,6 +408,7 @@ impl AppState {
                 })
                 .collect(),
             drafts: Default::default(),
+            rex_sessions: Default::default(),
             profiles: [(
                 self.profile.clone(),
                 crate::store::ProfileSaved {

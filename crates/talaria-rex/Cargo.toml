@@ -1,0 +1,13 @@
+[package]
+name = "talaria-rex"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Rex terminals for Talaria: their status (OSC 7501 program status), working folder, and the rex CLI calls that list, follow, create and focus them."
+
+[dependencies]
+serde_json.workspace = true
+tokio = { workspace = true, features = ["process", "io-util", "sync", "time", "rt", "macros"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }

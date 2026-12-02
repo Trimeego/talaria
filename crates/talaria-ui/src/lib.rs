@@ -176,6 +176,15 @@ pub enum Action {
     DeleteProject {
         id: String,
     },
+    /// Open a Rex terminal in a project's folder (running Claude Code when `claude`), in the project's
+    /// Rex session, else `reuse` (a session already holding its terminals), else a new one.
+    NewTerminal {
+        project: talaria_core::projects::ProjectSummary,
+        claude: bool,
+        reuse: Option<String>,
+    },
+    /// Bring Rex forward at a terminal.
+    FocusTerminal(talaria_rex::Terminal),
     Interrupt {
         session_id: String,
         execution_generation: i64,
@@ -232,6 +241,8 @@ pub struct Model {
     pub ssh_suggestions: Vec<String>,
     /// The window layout and the sidebar's grouping.
     pub view: talaria_core::projects::ViewPrefs,
+    /// This Mac's Rex terminals (shown in projects of local profiles).
+    pub rex: talaria_core::terminals::RexView,
     actions: UnboundedSender<Dispatch>,
 }
 
@@ -247,6 +258,7 @@ impl Model {
             machines: Vec::new(),
             ssh_suggestions: Vec::new(),
             view: Default::default(),
+            rex: Default::default(),
             actions,
         }
     }

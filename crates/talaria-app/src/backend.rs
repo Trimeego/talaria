@@ -47,7 +47,11 @@ pub enum UiUpdate {
     Machines(Vec<SshHost>, Vec<String>),
     /// Show this profile (restored from the last run).
     Show(String),
+    /// A change to what Talaria knows of this Mac's Rex terminals.
+    Rex(RexApply),
 }
+
+pub type RexApply = Box<dyn FnOnce(&mut talaria_core::terminals::RexView) + Send>;
 
 impl UiUpdate {
     /// A state change; [`Ui::send`] stamps it with its profile.
@@ -95,6 +99,7 @@ enum PersistMsg {
     State(String, Persisted),
     Active(String),
     View(talaria_core::projects::ViewPrefs),
+    RexSession(String, String),
 }
 
 static PERSIST: std::sync::OnceLock<UnboundedSender<PersistMsg>> = std::sync::OnceLock::new();
@@ -371,6 +376,8 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
     }
     let first_active = saved.active_profile.clone();
     let mut view = saved.view;
+    let mut rex_sessions = saved.rex_sessions.clone();
+    start_rex(ui.clone(), saved.rex_sessions.clone());
     let _ = ui.send(UiUpdate::View(view));
     tokio::spawn(async move {
         let mut active: Option<String> = first_active;
@@ -388,11 +395,15 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                     }
                     PersistMsg::Active(p) => active = Some(p),
                     PersistMsg::View(v) => view = v,
+                    PersistMsg::RexSession(k, s) => {
+                        rex_sessions.insert(k, s);
+                    }
                 }
             }
             let mut merged = Persisted {
                 active_profile: active.clone(),
                 view,
+                rex_sessions: rex_sessions.clone(),
                 ..Persisted::default()
             };
             merged.unsent = unsent_by.values().flatten().cloned().collect();
@@ -513,6 +524,27 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 }
                 continue;
             }
+            Action::NewTerminal {
+                project,
+                claude,
+                reuse,
+            } => {
+                let (ui, profile) = (ui.clone(), profile.clone());
+                tokio::spawn(
+                    async move { new_terminal(ui, &profile, project, claude, reuse).await },
+                );
+                continue;
+            }
+            Action::FocusTerminal(t) => {
+                let ui = ui.clone();
+                tokio::spawn(async move {
+                    let Some(hub) = REX.get() else { return };
+                    if let Err(e) = hub.rex.focus(&t).await {
+                        let _ = ui.send(UiUpdate::Rex(Box::new(move |v| v.error = Some(e))));
+                    }
+                });
+                continue;
+            }
             _ => {}
         }
         if matches!(action, Action::ConnectProfile) {
@@ -526,6 +558,158 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
         let ui = Ui::new(ui.clone(), &profile);
         // Each action runs on its own task so a slow call never blocks the next click.
         tokio::spawn(async move { handle(action, sup, ui).await });
+    }
+}
+
+/// Talaria's link to Rex: the binary, the project sessions it opened, and a nudge to list again.
+struct RexHub {
+    rex: talaria_rex::cli::Rex,
+    sessions: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
+    relist: UnboundedSender<()>,
+}
+
+static REX: std::sync::OnceLock<RexHub> = std::sync::OnceLock::new();
+
+/// Finds Rex and follows its terminals. The UI keeps its own copy, fed the same events (each applied
+/// once here and once there), and a fresh list after anything structural.
+fn start_rex(ui: UnboundedSender<UiUpdate>, sessions: std::collections::BTreeMap<String, String>) {
+    let rex = talaria_rex::cli::Rex::find();
+    let found = rex.is_some();
+    let known = sessions.clone();
+    let _ = ui.send(UiUpdate::Rex(Box::new(move |v| {
+        v.sessions = known;
+        if !found {
+            v.available = Some(false);
+        }
+    })));
+    let Some(rex) = rex else { return };
+    let (relist, mut relist_rx) = tokio::sync::mpsc::unbounded_channel();
+    let _ = REX.set(RexHub {
+        rex: rex.clone(),
+        sessions: std::sync::Mutex::new(sessions),
+        relist,
+    });
+    let send = move |f: RexApply| {
+        let _ = ui.send(UiUpdate::Rex(f));
+    };
+    tokio::spawn(async move {
+        use talaria_rex::Event;
+        let mut events = rex.follow();
+        let mut ts = talaria_rex::Terminals::default();
+        loop {
+            // None: nothing to list; Some(true): read every terminal afresh.
+            let mut need: Option<bool> = None;
+            tokio::select! {
+                ev = events.recv() => match ev {
+                    None => return,
+                    Some(Event::Resync) => need = Some(true),
+                    Some(Event::Structure) => need = Some(false),
+                    Some(ev) => {
+                        if ts.apply(&ev) {
+                            send(Box::new(move |v| {
+                                v.terminals.apply(&ev);
+                            }));
+                        }
+                    }
+                },
+                Some(()) = relist_rx.recv() => need = Some(false),
+            }
+            let Some(mut full) = need else { continue };
+            // Let a burst (a tab opening fires several events) settle into one list.
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            while let Ok(ev) = events.try_recv() {
+                match ev {
+                    Event::Resync => full = true,
+                    Event::Structure => {}
+                    ev => {
+                        ts.apply(&ev);
+                    }
+                }
+            }
+            while relist_rx.try_recv().is_ok() {}
+            let base = if full {
+                talaria_rex::Terminals::default()
+            } else {
+                ts.clone()
+            };
+            // Events arriving during the list wait in the channel and are applied to it after.
+            match rex.list_since(&base).await {
+                Ok(fresh) => {
+                    ts = fresh.clone();
+                    send(Box::new(move |v| v.set(fresh)));
+                }
+                Err(e) => {
+                    let e = if e.contains("not running") || e.contains("connect") {
+                        "Rex is not running.".to_owned()
+                    } else {
+                        e
+                    };
+                    send(Box::new(move |v| {
+                        v.available = Some(true);
+                        v.error = Some(e);
+                    }));
+                }
+            }
+        }
+    });
+}
+
+/// Opens a terminal for a project in its Rex session (made on first use, named after the project),
+/// then brings Rex forward at it.
+async fn new_terminal(
+    ui: UnboundedSender<UiUpdate>,
+    profile: &str,
+    project: talaria_core::projects::ProjectSummary,
+    claude: bool,
+    reuse: Option<String>,
+) {
+    let fail = |e: String| {
+        let _ = ui.send(UiUpdate::Rex(Box::new(move |v| v.error = Some(e))));
+    };
+    let Some(hub) = REX.get() else {
+        return fail("Terminals need Rex, which is not installed on this Mac.".into());
+    };
+    let (Some(key), Some(dir)) = (
+        talaria_core::terminals::session_key(profile, &project),
+        project
+            .path
+            .clone()
+            .or_else(|| project.folders.first().cloned()),
+    ) else {
+        return fail("This project has no folder to open a terminal in.".into());
+    };
+    let stored = hub.sessions.lock().unwrap().get(&key).cloned();
+    let mut session = None;
+    for candidate in [stored, reuse].into_iter().flatten() {
+        if hub.rex.has_session(&candidate).await {
+            session = Some(candidate);
+            break;
+        }
+    }
+    let tab = if claude { "Claude Code" } else { "Terminal" };
+    let run = claude.then_some("claude");
+    match hub
+        .rex
+        .new_terminal(session.as_deref(), &project.name, tab, &dir, run)
+        .await
+    {
+        Ok((sid, bid)) => {
+            hub.sessions
+                .lock()
+                .unwrap()
+                .insert(key.clone(), sid.clone());
+            if let Some(tx) = PERSIST.get() {
+                let _ = tx.send(PersistMsg::RexSession(key.clone(), sid.clone()));
+            }
+            let s2 = sid.clone();
+            let _ = ui.send(UiUpdate::Rex(Box::new(move |v| {
+                v.sessions.insert(key, s2);
+                v.error = None;
+            })));
+            let _ = hub.relist.send(());
+            let _ = hub.rex.focus(&talaria_rex::Terminal::new(&bid, &sid)).await;
+        }
+        Err(e) => fail(e),
     }
 }
 
@@ -1163,7 +1347,9 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         Action::ConnectProfile
         | Action::AddRemote(_)
         | Action::RemoveRemote(_)
-        | Action::SetView(_) => {}
+        | Action::SetView(_)
+        | Action::NewTerminal { .. }
+        | Action::FocusTerminal(_) => {}
         Action::RefreshList => refresh_list(sup, &ui).await,
         Action::LoadProjects => refresh_projects(sup, &ui).await,
         Action::CreateProject { folder } => {

@@ -160,6 +160,10 @@ fn main() {
                                 m.set_machines(hosts, suggestions, cx)
                             }
                             backend::UiUpdate::Show(name) => m.switch_profile(&name, cx),
+                            backend::UiUpdate::Rex(apply) => {
+                                apply(&mut m.rex);
+                                cx.notify();
+                            }
                         })
                         .and_then(|()| {
                             // Badge, menu bar and notifications follow every change.

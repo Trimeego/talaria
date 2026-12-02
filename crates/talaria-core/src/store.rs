@@ -85,6 +85,9 @@ pub struct Persisted {
         skip_serializing_if = "crate::projects::ViewPrefs::is_default"
     )]
     pub view: crate::projects::ViewPrefs,
+    /// The Rex session Talaria opens each project's terminals in, by `terminals::session_key`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub rex_sessions: BTreeMap<String, String>,
 }
 
 impl Persisted {

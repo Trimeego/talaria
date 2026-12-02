@@ -28,6 +28,8 @@ enum Entry {
     Project(String),
     ToggleSidebar,
     SwapSidebar,
+    /// Open a Rex terminal (Claude Code when true) in the entered project.
+    NewTerminal(Box<talaria_core::projects::ProjectSummary>, bool),
 }
 
 #[derive(Debug, Clone)]
@@ -107,6 +109,24 @@ impl Root {
             out.push(cmd("Show recent sessions", Entry::Focus(F::Recent)));
             out.push(cmd("Show projects", Entry::Focus(F::Projects)));
             out.push(cmd("Show archived sessions", Entry::Focus(F::Archived)));
+        }
+        let entered = m.state.entered_project.as_ref().and_then(|id| {
+            m.state
+                .projects
+                .iter()
+                .flatten()
+                .find(|p| &p.id == id && p.path.is_some() && !p.is_home)
+        });
+        let local = talaria_core::machines::split(&m.state.profile).1.is_none();
+        if let (Some(p), true, false) = (entered, local, m.rex.available == Some(false)) {
+            out.push(cmd(
+                &format!("New terminal in {}", p.name),
+                Entry::NewTerminal(Box::new(p.clone()), false),
+            ));
+            out.push(cmd(
+                &format!("New Claude Code terminal in {}", p.name),
+                Entry::NewTerminal(Box::new(p.clone()), true),
+            ));
         }
         out.push(cmd("Toggle sidebar", Entry::ToggleSidebar));
         out.push(cmd("Move sidebar to the other side", Entry::SwapSidebar));
@@ -190,6 +210,17 @@ impl Root {
                 model.update(cx, |m, cx| m.set_view(cx, |v| v.toggle_sidebar()))
             }
             Entry::SwapSidebar => model.update(cx, |m, cx| m.set_view(cx, |v| v.swap_side())),
+            Entry::NewTerminal(project, claude) => {
+                let reuse = self
+                    .terminals_of(&project.id, cx)
+                    .first()
+                    .map(|t| t.session_id.clone());
+                model.read(cx).dispatch(Action::NewTerminal {
+                    project: *project,
+                    claude,
+                    reuse,
+                });
+            }
         }
     }
 

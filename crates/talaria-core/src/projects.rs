@@ -29,6 +29,8 @@ pub struct ProjectSummary {
     /// A CSS colour, as Hermes Desktop stores it (`hsl(…)` or `#rrggbb`).
     pub color: Option<String>,
     pub path: Option<String>,
+    /// Every folder of the project (the primary one included), when the tree lists them.
+    pub folders: Vec<String>,
     /// A group Hermes made for a repo or folder that is not a project.
     pub is_auto: bool,
     /// The "Home" group: sessions that belong to no project.
@@ -119,6 +121,17 @@ fn summary(v: &Value) -> Option<ProjectSummary> {
         id,
         icon: s(v, "icon"),
         color: s(v, "color"),
+        folders: {
+            let mut all: Vec<String> = arr(v, "folders")
+                .filter_map(|f| f.as_str().map(str::to_owned).or_else(|| s(f, "path")))
+                .collect();
+            if let Some(p) = s(v, "path") {
+                if !all.contains(&p) {
+                    all.insert(0, p);
+                }
+            }
+            all
+        },
         path: s(v, "path"),
         is_auto: b(v, "isAuto"),
         is_home,

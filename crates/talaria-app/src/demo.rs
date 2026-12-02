@@ -62,9 +62,25 @@ fn demo_projects(s: &mut talaria_core::app::AppState) {
              json!([sess("plan", "Plan the kitchen remodel", 6.0)])),
         node(talaria_core::projects::NO_PROJECT, "Home", Value::Null, Value::Null, false, 3, json!([])),
     ]}));
+    // Kraft's folders, so the demo terminals land in it.
+    if let Some(k) = s
+        .projects
+        .as_mut()
+        .and_then(|ps| ps.iter_mut().find(|p| p.id == "p_kraft"))
+    {
+        k.path = Some("/w/kraft".into());
+        k.folders = vec!["/w/kraft".into(), "/w/kraft-web".into()];
+    }
     if std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "project") {
         s.enter_project(Some("p_kraft".into()));
-        let lane = |id: &str, label: &str, main: bool, sessions: Value| json!({ "id": id, "label": label, "isMain": main, "isGit": true, "path": null, "sessions": sessions });
+        let lane = |id: &str, label: &str, main: bool, sessions: Value| {
+            let path = match id {
+                "m" => "/w/kraft",
+                "f" => "/w/kraft-sync",
+                _ => "/w/kraft-web",
+            };
+            json!({ "id": id, "label": label, "isMain": main, "isGit": true, "path": path, "sessions": sessions })
+        };
         s.set_project_detail("p_kraft", &json!({ "project": {
             "id": "p_kraft", "label": "Kraft", "icon": "rocket", "color": "hsl(210 70% 60%)",
             "isAuto": false, "isNoProject": false, "sessionCount": 5, "lastActive": 9.0, "previewSessions": [],
@@ -80,6 +96,41 @@ fn demo_projects(s: &mut talaria_core::app::AppState) {
     }
 }
 
+/// Kraft's Rex terminals: Claude Code waiting for approval, a build running, a quiet shell.
+fn demo_terminals() -> talaria_rex::Terminals {
+    let term = |block: &str, title: &str, cwd: &str, record: Value| {
+        let mut t = talaria_rex::Terminal::new(block, "session:kraft");
+        t.title = title.into();
+        t.cwd = Some(cwd.into());
+        t.set_records(&json!({ "records": [record] }));
+        t
+    };
+    talaria_rex::Terminals {
+        list: vec![
+            term(
+                "block:claude",
+                "claude",
+                "/w/kraft",
+                json!({ "id": "", "state": "blocked", "kind": "permission",
+                 "effective_app": "claude-code", "msg": "Allow cargo publish --dry-run?", "updated_at": "2" }),
+            ),
+            term(
+                "block:build",
+                "build",
+                "/w/kraft-web",
+                json!({ "id": "", "state": "working",
+                 "effective_app": "watch", "msg": "Rebuilding the site", "updated_at": "2" }),
+            ),
+            term(
+                "block:shell",
+                "zsh",
+                "/w/kraft/crates/core",
+                json!({ "id": "", "state": "idle", "updated_at": "1" }),
+            ),
+        ],
+    }
+}
+
 pub fn run(ui: UnboundedSender<UiUpdate>) {
     let mode = std::env::var("TALARIA_DEMO").unwrap_or_default();
     let focus = match mode.as_str() {
@@ -92,6 +143,7 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             focus,
             ..Default::default()
         }));
+        let _ = ui.send(UiUpdate::Rex(Box::new(|v| v.set(demo_terminals()))));
     }
     let frames: Vec<Value> = serde_json::from_str(HANDSHAKE).expect("handshake fixture");
     let runtime: RuntimeDescribeResult =
