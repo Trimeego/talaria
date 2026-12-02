@@ -2115,11 +2115,78 @@ impl Root {
         )
     }
 
+    /// The main area: the main pane alone, or with the terminal's place beside it or below it.
+    fn main_area(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use talaria_core::projects::PaneLayout;
+        let panes = self.model.read(cx).view.panes;
+        let conversation = div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(self.main_pane(cx));
+        if !panes.docks() {
+            return conversation.into_any_element();
+        }
+        let block = self.model.read(cx).terminal.clone();
+        let dock = block
+            .and_then(|b| self.terminal_pane(&b, cx))
+            .unwrap_or_else(|| {
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_1()
+                    .px_6()
+                    .text_sm()
+                    .text_color(THEME.muted)
+                    .child("No terminal here yet.")
+                    .child("Open one from a project (New terminal), or pick one of Talaria's terminals in the sidebar.")
+                    .into_any_element()
+            });
+        let place = div()
+            .flex_none()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .border_color(THEME.border)
+            .child(dock);
+        match panes {
+            PaneLayout::Deck => div()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(conversation)
+                .child(place.h(gpui::relative(0.4)).border_t_1()),
+            _ => div()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .flex()
+                .child(conversation)
+                .child(place.w(gpui::relative(0.45)).border_l_1()),
+        }
+        .into_any_element()
+    }
+
     fn main_pane(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         if let Some(panel) = self.model.read(cx).state.manage.panel {
             return self.manage_view(panel, cx);
         }
-        if let Some(block) = self.model.read(cx).shown_terminal().map(str::to_owned) {
+        let docks = self.model.read(cx).view.panes.docks();
+        if let Some(block) = self
+            .model
+            .read(cx)
+            .shown_terminal()
+            .filter(|_| !docks)
+            .map(str::to_owned)
+        {
             if let Some(pane) = self.terminal_pane(&block, cx) {
                 return pane;
             }
@@ -2532,9 +2599,10 @@ impl gpui::Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.demo_lane(cx);
         self.apply_appearance(window, cx);
-        // A terminal just put in the main pane takes the keyboard.
+        // A terminal just put on screen takes the keyboard (never in a demo window, which must not
+        // take the user's keys).
         let shown = self.model.read(cx).shown_terminal().map(str::to_owned);
-        if shown != self.terminal_focused {
+        if shown != self.terminal_focused && std::env::var_os("TALARIA_DEMO").is_none() {
             if let Some(v) = shown.as_ref().and_then(|b| self.terminal_views.get(b)) {
                 window.focus(&v.read(cx).focus.clone());
                 self.terminal_focused = shown;
@@ -2553,6 +2621,11 @@ impl gpui::Render for Root {
         // Follow the stream only if the reader had not scrolled up; a newly opened session starts at the end.
         let selected = self.model.read(cx).state.selected.clone();
         if selected != self.last_selected {
+            // With a terminal docked, the keyboard was likely in it: a session just picked takes it back.
+            let docks = self.model.read(cx).view.panes.docks();
+            if docks && selected.is_some() && std::env::var_os("TALARIA_DEMO").is_none() {
+                self.composer.read(cx).focus(window);
+            }
             self.last_selected = selected;
             self.stick = true;
         } else {
@@ -2688,7 +2761,7 @@ impl gpui::Render for Root {
                         .h_full()
                         .flex()
                         .flex_col()
-                        .child(self.main_pane(cx)),
+                        .child(self.main_area(cx)),
                 );
                 match place {
                     SidebarPlace::Left => body.child(self.sidebar(cx)).child(main),

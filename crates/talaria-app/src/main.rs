@@ -204,6 +204,13 @@ fn main() {
                                         .iter()
                                         .find(|t| talaria_rex::is_embedded(&t.block_id));
                                     if let Some(b) = first.map(|t| t.block_id.clone()) {
+                                        // `TALARIA_PANES=split|deck`: docked beside the demo's conversation.
+                                        use talaria_core::projects::PaneLayout;
+                                        match std::env::var("TALARIA_PANES").as_deref() {
+                                            Ok("split") => m.view.panes = PaneLayout::Split,
+                                            Ok("deck") => m.view.panes = PaneLayout::Deck,
+                                            _ => {}
+                                        }
                                         m.show_terminal(&b, cx);
                                     }
                                 }

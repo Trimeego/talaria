@@ -300,15 +300,21 @@ impl Root {
                         "right",
                     ))
                     .child(place(SidebarPlace::Hidden, "No sidebar  ⌘B", "hidden"))
-                    .child(
-                        div()
-                            .px_3()
-                            .pt_2()
-                            .pb_1()
-                            .text_xs()
-                            .text_color(THEME.muted)
-                            .child("Split and side-by-side layouts are next."),
+                    .child(div().my_1().h(px(1.)).bg(THEME.border));
+                for l in talaria_core::projects::PaneLayout::ALL {
+                    let model = self.model.clone();
+                    list = list.child(
+                        item(
+                            &format!("pl-{l:?}"),
+                            l.label().to_owned(),
+                            Some(view.panes == l),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            model.update(cx, |m, cx| m.set_view(cx, |v| v.panes = l));
+                            this.title_menu = None;
+                        })),
                     );
+                }
             }
             TitleMenu::Settings => {
                 list = list.right(px(8.));

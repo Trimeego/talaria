@@ -30,7 +30,9 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Next up
 
-- **Layouts, stage 2:** split, deck and quad session and terminal layouts, and saved layouts (M4, task #5).
+- **Layouts, stage 3:** a divider to drag between the conversation and the docked terminal; Quad and saved
+  layouts (what Quad's four places hold is the user's call: Hermes Desktop's are sessions and files, chat,
+  terminal and review, and Talaria has no files or review panes).
 - **In-app updates:** link Sparkle 2, publish notarized releases with an appcast to GitHub Releases
   (ADR 0008). Sign Sparkle.framework inside-out in `xtask bundle`.
 
@@ -48,6 +50,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Layouts, stage 2: the Layout menu's One pane, Conversation and terminal side by side, and Conversation over terminal; a docked Talaria terminal keeps the conversation on screen, and a session picked takes the keyboard back (requested with the projects work).
 - Providers screen, part 1: Settings → Providers (and ⌘K): connected providers (in use, Disconnect), the rest with Add key… (a masked field; the key goes to Hermes's `model.save_key` only), Sign in… or Set up… (Hermes's own `hermes auth add` / `hermes model` in a Talaria terminal), and a filter (requested 2026-12-02).
 - Scheduled job cards in the project sidebar: a job whose working folder is in the project shows its latest run (name and when it ran; no result text), marked for attention until dismissed; a newer run replaces it (requested 2026-12-02).
 - Light and dark themes: Settings → Match macOS appearance / Always light / Always dark (requested 2026-12-02).

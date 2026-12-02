@@ -314,19 +314,23 @@ impl Model {
         }
     }
 
-    /// Shows one of Talaria's own terminals in the main pane, in place of a session.
+    /// Shows one of Talaria's own terminals: in its own place when the layout docks one, otherwise in
+    /// the main pane in place of a session.
     pub fn show_terminal(&mut self, block_id: &str, cx: &mut Context<Self>) {
         self.rex.mark_seen(block_id);
         self.terminal = Some(block_id.to_owned());
-        self.state.selected = None;
-        self.state.manage.panel = None;
+        if !self.view.panes.docks() {
+            self.state.selected = None;
+            self.state.manage.panel = None;
+        }
         cx.emit(Changed);
         cx.notify();
     }
 
-    /// The terminal shown in the main pane, if one is.
+    /// The terminal on screen, if one is: the docked one, or the one in the main pane.
     pub fn shown_terminal(&self) -> Option<&str> {
-        let shown = self.state.selected.is_none() && self.state.manage.panel.is_none();
+        let shown = self.view.panes.docks()
+            || (self.state.selected.is_none() && self.state.manage.panel.is_none());
         self.terminal.as_deref().filter(|_| shown)
     }
 

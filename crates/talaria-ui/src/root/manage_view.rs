@@ -1226,7 +1226,10 @@ impl Root {
                     actions = actions.child(muted("Working…"));
                 } else if p.connected {
                     // An endpoint the user defined lives in Hermes's config; Talaria does not edit it yet.
-                    if !p.user_defined {
+                    // AWS credentials come from the Mac's AWS setup, which Hermes cannot remove.
+                    if p.kind() == "AWS credentials" {
+                        actions = actions.child(muted("Through your AWS setup"));
+                    } else if !p.user_defined {
                         let (slug, root) = (p.slug.clone(), root.clone());
                         let armed = confirm.as_deref() == Some(k.as_str());
                         actions = actions.child(

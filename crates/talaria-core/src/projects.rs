@@ -352,6 +352,36 @@ pub enum SidebarPlace {
     Hidden,
 }
 
+/// How the main area is divided: the conversation alone (a terminal takes its place when picked), or the
+/// conversation with a terminal docked beside it or below it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PaneLayout {
+    #[default]
+    Single,
+    /// Conversation and terminal side by side.
+    Split,
+    /// Conversation over a terminal.
+    Deck,
+}
+
+impl PaneLayout {
+    pub const ALL: [PaneLayout; 3] = [PaneLayout::Single, PaneLayout::Split, PaneLayout::Deck];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PaneLayout::Single => "One pane",
+            PaneLayout::Split => "Conversation and terminal side by side",
+            PaneLayout::Deck => "Conversation over terminal",
+        }
+    }
+
+    /// A terminal has its own place, so picking one keeps the conversation on screen.
+    pub fn docks(self) -> bool {
+        self != PaneLayout::Single
+    }
+}
+
 /// Light or dark: macOS's choice, or one locked by the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -398,6 +428,8 @@ pub struct ViewPrefs {
     pub terminals: crate::terminals::TerminalBackend,
     #[serde(default)]
     pub appearance: Appearance,
+    #[serde(default)]
+    pub panes: PaneLayout,
 }
 
 impl ViewPrefs {
@@ -436,6 +468,23 @@ impl ViewPrefs {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_saved_view_from_before_pane_layouts_reads_as_one_pane() {
+        let v: ViewPrefs =
+            serde_json::from_str(r#"{"focus":"projects","sidebar":"right"}"#).unwrap();
+        assert_eq!(v.panes, PaneLayout::Single);
+        let back: ViewPrefs = serde_json::from_str(
+            &serde_json::to_string(&ViewPrefs {
+                panes: PaneLayout::Deck,
+                ..v
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(back.panes, PaneLayout::Deck);
+        assert!(PaneLayout::Split.docks() && !PaneLayout::Single.docks());
+    }
+
     use super::*;
     use serde_json::json;
 

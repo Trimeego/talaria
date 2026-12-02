@@ -547,9 +547,11 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
         }));
         return;
     }
-    let show_terminal = std::env::var_os("TALARIA_SHOW_TERMINAL").is_some();
+    // A docked terminal (`TALARIA_PANES`) leaves the conversation on screen.
+    let show_terminal = std::env::var_os("TALARIA_SHOW_TERMINAL").is_some()
+        && std::env::var_os("TALARIA_PANES").is_none();
     send(Box::new(move |s| {
-        // Showing a terminal: the main pane is its, so no session is opened.
+        // Showing a terminal in the main pane: no session is opened.
         if !show_terminal {
             s.select("ask");
         }
