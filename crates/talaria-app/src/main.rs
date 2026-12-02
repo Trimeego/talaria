@@ -15,6 +15,17 @@ fn main() {
     if let Some(code) = talaria_status::cli::run(&args) {
         std::process::exit(i32::from(code));
     }
+    // One Talaria per user: a second one would add a second menu-bar item, badge and set of
+    // notifications, and could not take the hotkey. The status socket answering means one is running.
+    if std::env::var_os("TALARIA_DEMO").is_none()
+        && std::os::unix::net::UnixStream::connect(talaria_status::default_socket_path()).is_ok()
+    {
+        eprintln!("Talaria is already running; bringing it forward.");
+        let _ = std::process::Command::new("/usr/bin/open")
+            .args(["-b", "dev.trimeego.talaria"])
+            .status();
+        return;
+    }
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

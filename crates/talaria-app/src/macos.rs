@@ -201,6 +201,9 @@ pub fn update(waiting: &[Waiting], busy: &[Busy]) {
         let Some(s) = guard.as_mut() else { return };
         let badge = talaria_core::attention::badge(waiting);
         if badge != s.last_badge {
+            if std::env::var_os("TALARIA_DEMO").is_some() {
+                eprintln!("dock badge: {badge:?}");
+            }
             let tile = NSApplication::sharedApplication(mtm).dockTile();
             tile.setBadgeLabel(badge.as_deref().map(NSString::from_str).as_deref());
             if let Some(button) = s.status.button(mtm) {
@@ -274,11 +277,8 @@ fn build_menu(
             };
             let it = item(
                 mtm,
-                &format!(
-                    "{what}: {} — {}",
-                    shorten(&w.title, 32),
-                    shorten(&w.text, 40)
-                ),
+                // Titles only: a command can hold a secret, and this menu shows during screen sharing.
+                &format!("{what}: {}", shorten(&w.title, 48)),
                 Some(sel!(openSession:)),
                 Some(target),
             );
@@ -334,43 +334,75 @@ fn build_menu(
     menu
 }
 
-/// Posts one notification per new prompt. Only call while the window is not focused.
+/// Posts a notification per new prompt, or one summary when several arrive together (a launch or a
+/// reconnect replaying what was already pending). Only call while the window is not focused.
+///
+/// The text names the session and the kind of prompt, never the command or the question: a command
+/// can carry a token or a private path, and notifications show on the lock screen and stay in
+/// Notification Center. The same rule as the status socket.
 pub fn notify(fresh: &[Waiting]) {
     let on = STATE.with(|s| s.borrow().as_ref().is_some_and(|s| s.notify));
-    if !on {
+    if !on || fresh.is_empty() {
         return;
     }
+    if std::env::var_os("TALARIA_DEMO").is_some() {
+        eprintln!("notifying about {} prompt(s)", fresh.len());
+    }
     let center = UNUserNotificationCenter::currentNotificationCenter();
-    for w in fresh {
+    let post = |id: String, title: &str, subtitle: &str, target: Option<&Waiting>| {
         let content = UNMutableNotificationContent::new();
+        content.setTitle(&NSString::from_str(title));
+        content.setSubtitle(&NSString::from_str(subtitle));
+        content.setBody(&NSString::from_str("Open Talaria to answer."));
+        if let Some(w) = target {
+            content.setThreadIdentifier(&NSString::from_str(&w.session_id));
+            let info: Retained<NSDictionary<NSString, objc2::runtime::AnyObject>> =
+                NSDictionary::from_retained_objects(
+                    &[&*NSString::from_str("target")],
+                    &[Retained::into_super(Retained::into_super(encode(
+                        &w.profile,
+                        &w.session_id,
+                    )))],
+                );
+            // userInfo is typed loosely (`[AnyHashable: Any]`); a string-keyed dictionary is one.
+            let info: Retained<NSDictionary<objc2::runtime::AnyObject, objc2::runtime::AnyObject>> =
+                unsafe { Retained::cast_unchecked(info) };
+            unsafe { content.setUserInfo(&info) };
+        }
+        let req = UNNotificationRequest::requestWithIdentifier_content_trigger(
+            &NSString::from_str(&id),
+            &content,
+            None,
+        );
+        center.addNotificationRequest_withCompletionHandler(&req, None);
+    };
+    if fresh.len() > 2 {
+        let sessions: std::collections::HashSet<_> =
+            fresh.iter().map(|w| (&w.profile, &w.session_id)).collect();
+        post(
+            "talaria-summary".into(),
+            &format!("{} prompts are waiting for you", fresh.len()),
+            &format!("in {} session(s)", sessions.len()),
+            None,
+        );
+        return;
+    }
+    for w in fresh {
         let heading = match w.kind {
             PromptKind::Approval => "Approval needed",
             PromptKind::Clarify => "Hermes has a question",
         };
-        content.setTitle(&NSString::from_str(heading));
-        content.setSubtitle(&NSString::from_str(&w.title));
-        content.setBody(&NSString::from_str(&shorten(&w.text, 200)));
-        content.setThreadIdentifier(&NSString::from_str(&w.session_id));
-        let info: Retained<NSDictionary<NSString, objc2::runtime::AnyObject>> =
-            NSDictionary::from_retained_objects(
-                &[&*NSString::from_str("target")],
-                &[Retained::into_super(Retained::into_super(encode(
-                    &w.profile,
-                    &w.session_id,
-                )))],
-            );
-        // userInfo is typed loosely (`[AnyHashable: Any]`); a string-keyed dictionary is one.
-        let info: Retained<NSDictionary<objc2::runtime::AnyObject, objc2::runtime::AnyObject>> =
-            unsafe { Retained::cast_unchecked(info) };
-        unsafe { content.setUserInfo(&info) };
-        let id = NSString::from_str(&format!("{}:{}:{}", w.profile, w.session_id, w.prompt_id));
-        let req = UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, None);
-        center.addNotificationRequest_withCompletionHandler(&req, None);
+        post(
+            format!("{}:{}:{}", w.profile, w.session_id, w.prompt_id),
+            heading,
+            &w.title,
+            Some(w),
+        );
     }
 }
 
 /// How the quick-entry hotkey is shown in menus.
-pub const HOTKEY_LABEL: &str = "⌃⌥Space";
+pub const HOTKEY_LABEL: &str = "⌘⇧Space";
 
 /// The global quick-entry hotkey, through Carbon's `RegisterEventHotKey`: it works without the
 /// Accessibility permission an event tap would need, and only ever sees this one key combination.
@@ -426,8 +458,8 @@ mod hotkey {
     const K_EVENT_CLASS_KEYBOARD: u32 = four_cc(b"keyb");
     const K_EVENT_HOT_KEY_PRESSED: u32 = 5;
     const KEY_SPACE: u32 = 49;
-    const OPTION_KEY: u32 = 1 << 11;
-    const CONTROL_KEY: u32 = 1 << 12;
+    const CMD_KEY: u32 = 1 << 8;
+    const SHIFT_KEY: u32 = 1 << 9;
 
     extern "C" fn on_hotkey(_: EventHandlerCallRef, _: EventRef, _: *mut c_void) -> OSStatus {
         super::send(super::MacEvent::QuickEntry);
@@ -454,7 +486,7 @@ mod hotkey {
             );
             let b = RegisterEventHotKey(
                 KEY_SPACE,
-                CONTROL_KEY | OPTION_KEY,
+                CMD_KEY | SHIFT_KEY,
                 EventHotKeyID {
                     signature: four_cc(b"TLRA"),
                     id: 1,
