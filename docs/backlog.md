@@ -17,22 +17,11 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
   contract Talaria was built against. Find Hermes's supported install path (`hermes-agent-ref` install docs)
   before building. (The rule that Claude never installs or repairs Hermes on the user's Mac stands: this is
   the app doing it at the user's request.)
-- **Providers screen** (requested 2026-12-02), like Hermes Desktop's Settings, Providers, as a management
-  screen beside Tools and MCP servers (Settings menu and ⌘K), per profile:
-  - *Accounts:* connected sign-ins with their state (Connected), Disconnect; sign-in itself happens in a
-    terminal for most (Desktop says so), so offer "Sign in…" that opens a Talaria terminal running the
-    provider's login command.
-  - *API keys:* the provider list with a masked field each; `model.save_key` saves, `model.disconnect`
-    removes every credential for a provider; `model.options` gives the inventory and what is configured.
-  - *Custom endpoints:* name, provider id, URL, API mode (auto, Chat Completions, Responses, Anthropic
-    Messages), default model, context, key (blank keeps the current one), use for new chats, discover
-    models, Test. Probably `config.get`/`config.set` or `profiles.configure`; confirm against the contract
-    and Desktop's calls before building. `setup.runtime_check` can back Test.
-  - *Local models:* Desktop's one-click local engine and model download; find which calls it uses (it may not
-    be the gateway) before promising it.
-  - Secrets: a key typed here goes to the gateway and nowhere else; never logged, never in Talaria's state
-    file or drafts, never echoed back (the field shows only that a key is set). Screenshots for the status
-    page use a throwaway HERMES_HOME.
+- **Providers screen, part 2** (part 1 shipped 2026-12-02): *custom endpoints* (name, provider id, URL,
+  API mode, default model, context, key; use for new chats; discover models; Test): confirm Desktop's calls
+  (`config.get`/`config.set` or `profiles.configure`; `setup.runtime_check` for Test) before building.
+  *Local models*: Desktop's one-click local engine and model download; find which calls it uses first.
+  Also: Bedrock's sign-in kind (API key, key pair, AWS profile) shown without values.
 - **Palette choices for the chrome** (requested 2026-12-02; not a priority): a few alternatives in each of
   light and dark. Keep today's vibrant blue, and add charcoal and midnight black. Builds on
   `talaria-ui/src/theme.rs` (`DARK`/`LIGHT` become a set of named palettes; `Appearance` picks light or dark,
@@ -59,6 +48,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Providers screen, part 1: Settings → Providers (and ⌘K): connected providers (in use, Disconnect), the rest with Add key… (a masked field; the key goes to Hermes's `model.save_key` only), Sign in… or Set up… (Hermes's own `hermes auth add` / `hermes model` in a Talaria terminal), and a filter (requested 2026-12-02).
 - Scheduled job cards in the project sidebar: a job whose working folder is in the project shows its latest run (name and when it ran; no result text), marked for attention until dismissed; a newer run replaces it (requested 2026-12-02).
 - Light and dark themes: Settings → Match macOS appearance / Always light / Always dark (requested 2026-12-02).
 - New branch lane: a worktree beside the repo, attached to the project, with a session or Claude Code; lane headers start sessions and Claude Code there and remove a worktree (requested 2026-12-02).

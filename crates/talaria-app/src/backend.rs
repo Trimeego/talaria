@@ -541,6 +541,25 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 }
                 continue;
             }
+            Action::ProviderSetup(p) => {
+                let ui = ui.clone();
+                // Hermes's setup runs on the Mac the profile lives on: this one only.
+                let command = (!profile.contains('@'))
+                    .then(|| talaria_core::manage::setup_command(&profile, &p))
+                    .flatten();
+                tokio::task::spawn_blocking(move || match (command, std::env::var("HOME")) {
+                    (Some(c), Ok(home)) => {
+                        open_embedded(&ui, &home, &format!("Set up {}", p.name), Some(&c))
+                    }
+                    _ => {
+                        let _ = ui.send(UiUpdate::Rex(Box::new(|v| {
+                            v.error =
+                                Some("Set this provider up on the Mac its profile is on.".into())
+                        })));
+                    }
+                });
+                continue;
+            }
             Action::NewTerminal {
                 project,
                 claude,
@@ -755,6 +774,19 @@ fn new_embedded(
     else {
         return fail("This project has no folder to open a terminal in.".into());
     };
+    let (label, run) = if claude {
+        ("Claude Code", Some("claude"))
+    } else {
+        ("Terminal", None)
+    };
+    open_embedded(ui, &dir, label, run);
+}
+
+/// Opens one of Talaria's own terminals in `dir`, typing `run` into its login shell, and shows it.
+fn open_embedded(ui: &UnboundedSender<UiUpdate>, dir: &str, label: &str, run: Option<&str>) {
+    let fail = |e: String| {
+        let _ = ui.send(UiUpdate::Rex(Box::new(move |v| v.error = Some(e))));
+    };
     let path = talaria_terminal::client::default_socket_path();
     let exe = match std::env::current_exe() {
         Ok(e) => e,
@@ -765,11 +797,6 @@ fn new_embedded(
     }
     // A host just started answers "dark" until told; tell it before the program can ask.
     let _ = talaria_terminal::client::set_appearance(&path, talaria_ui::is_light());
-    let (label, run) = if claude {
-        ("Claude Code", Some("claude"))
-    } else {
-        ("Terminal", None)
-    };
     // The pane resizes it as it attaches.
     let size = talaria_terminal::wire::Size {
         cols: 100,
@@ -777,7 +804,7 @@ fn new_embedded(
         cell_w: 8,
         cell_h: 17,
     };
-    match talaria_terminal::client::open(&path, &dir, label, run, size) {
+    match talaria_terminal::client::open(&path, dir, label, run, size) {
         Ok(id) => {
             let _ = ui.send(UiUpdate::Rex(Box::new(|v| v.error = None)));
             let _ = ui.send(UiUpdate::ShowTerminal(format!(
@@ -1336,12 +1363,25 @@ async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
         Panel::Tools => s.manage.toolsets.reloading(),
         Panel::Mcp => s.manage.mcp.reloading(),
         Panel::Commands => s.manage.commands.reloading(),
+        Panel::Providers => s.manage.providers.reloading(),
         Panel::Inbox | Panel::Machines | Panel::ModelIcons => {}
     }));
     match panel {
         Panel::Inbox => refresh_list(sup, ui).await,
         Panel::Machines => {} // the remotes list is the app's, sent from the dispatch loop
         Panel::ModelIcons => {} // the app's own choices, already in the UI
+        Panel::Providers => {
+            let r = manage_call(
+                sup,
+                "model.options",
+                serde_json::json!({ "include_unconfigured": true }),
+            )
+            .await
+            .and_then(|v| manage::providers_from(&v));
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.manage.providers = r.map_or_else(manage::Load::Failed, manage::Load::Ready)
+            }));
+        }
         Panel::Commands => {
             // Bound to the open session when there is one, so its project's skills and plugins count.
             let (tx, rx) = tokio::sync::oneshot::channel();
@@ -1510,6 +1550,7 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         | Action::RemoveRemote(_)
         | Action::SetView(_)
         | Action::SetModelIcons(_)
+        | Action::ProviderSetup(_)
         | Action::NewTerminal { .. }
         | Action::CloseTerminal(_)
         | Action::FocusTerminal(_) => {}
@@ -1885,6 +1926,42 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             note(&ui, &key, Some(line));
             busy(&ui, &key, false);
             load_panel(sup, &ui, Panel::Mcp).await;
+        }
+        Action::SaveProviderKey { slug, key } => {
+            let k = format!("prov:{slug}");
+            busy(&ui, &k, true);
+            let r = manage_call(
+                sup,
+                "model.save_key",
+                serde_json::json!({ "slug": slug, "api_key": key.0 }),
+            )
+            .await;
+            drop(key);
+            note(
+                &ui,
+                &k,
+                Some(match r {
+                    Ok(_) => "Key saved.".to_owned(),
+                    Err(e) => e,
+                }),
+            );
+            busy(&ui, &k, false);
+            load_panel(sup, &ui, Panel::Providers).await;
+        }
+        Action::DisconnectProvider(slug) => {
+            let k = format!("prov:{slug}");
+            busy(&ui, &k, true);
+            let r = manage_call(sup, "model.disconnect", serde_json::json!({ "slug": slug })).await;
+            note(
+                &ui,
+                &k,
+                Some(match r {
+                    Ok(_) => "Disconnected.".to_owned(),
+                    Err(e) => e,
+                }),
+            );
+            busy(&ui, &k, false);
+            load_panel(sup, &ui, Panel::Providers).await;
         }
         Action::McpRemove(name) => {
             let key = format!("mcp:{name}");

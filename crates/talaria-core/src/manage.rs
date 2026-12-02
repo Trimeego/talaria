@@ -24,28 +24,32 @@ pub enum Panel {
     Mcp,
     /// Icons for models and model families (the app's, not a profile's).
     ModelIcons,
+    /// Model providers: API keys, sign-ins and endpoints (a profile's).
+    Providers,
 }
 
 impl Panel {
     /// Every screen, as the palette lists them.
-    pub const ALL: [Panel; 8] = [
+    pub const ALL: [Panel; 9] = [
         Panel::Inbox,
         Panel::Scheduled,
         Panel::Skills,
         Panel::Tools,
         Panel::Mcp,
+        Panel::Providers,
         Panel::Machines,
         Panel::ModelIcons,
         Panel::Commands,
     ];
 
     /// The screens listed under the sidebar (Commands is reached by `/help` and the palette).
-    pub const NAV: [Panel; 6] = [
+    pub const NAV: [Panel; 7] = [
         Panel::Inbox,
         Panel::Scheduled,
         Panel::Skills,
         Panel::Tools,
         Panel::Mcp,
+        Panel::Providers,
         Panel::Machines,
     ];
 
@@ -59,6 +63,7 @@ impl Panel {
             Panel::Commands => "Commands",
             Panel::Machines => "Machines",
             Panel::ModelIcons => "Model icons",
+            Panel::Providers => "Providers",
         }
     }
 }
@@ -133,6 +138,7 @@ pub struct Manage {
     pub toolsets: Load<Vec<ToolsetRow>>,
     pub mcp: Load<Vec<McpServer>>,
     pub commands: Load<Commands>,
+    pub providers: Load<Vec<Provider>>,
     /// Rows with a request in flight, by key ("cron:<id>", "toolset:<name>", "mcp:<name>").
     pub busy: BTreeSet<String>,
     /// A line of outcome under a row (an MCP test result, a refused change), by the same key.
@@ -140,6 +146,127 @@ pub struct Manage {
     /// The Inbox's previous "seen" time while the Inbox is open, so runs that were new on arrival keep
     /// their marker for the visit.
     pub inbox_prev: Option<f64>,
+}
+
+/// One model provider from `model.options` (with the unconfigured ones).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Provider {
+    pub slug: String,
+    pub name: String,
+    /// Hermes's `auth_type`: "api_key", "oauth_device_code", "oauth_external", "aws_sdk", …; empty
+    /// for an endpoint the user defined.
+    pub auth: String,
+    pub connected: bool,
+    /// The profile's model comes from it.
+    pub current: bool,
+    pub user_defined: bool,
+    pub api_url: Option<String>,
+    pub models: usize,
+}
+
+/// How a provider gets connected from Talaria.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Setup {
+    /// An API key typed into Talaria (`model.save_key`).
+    Key,
+    /// A browser sign-in, run in a terminal (`hermes auth add <slug>`).
+    SignIn,
+    /// Hermes's own guided setup in a terminal (`hermes model`): AWS, Vertex, anything else.
+    Guided,
+}
+
+impl Provider {
+    pub fn setup(&self) -> Setup {
+        match self.auth.as_str() {
+            "api_key" => Setup::Key,
+            a if a.starts_with("oauth") => Setup::SignIn,
+            _ => Setup::Guided,
+        }
+    }
+
+    /// The plain-word kind of sign-in, for the row.
+    pub fn kind(&self) -> &'static str {
+        if self.user_defined {
+            return "Custom endpoint";
+        }
+        match self.setup() {
+            Setup::Key => "API key",
+            Setup::SignIn => "Account sign-in",
+            Setup::Guided => match self.auth.as_str() {
+                // Hermes lists Bedrock without an auth type.
+                _ if self.slug == "bedrock" => "AWS credentials",
+                "aws_sdk" => "AWS credentials",
+                "vertex" => "Google Cloud",
+                _ => "Guided setup",
+            },
+        }
+    }
+}
+
+/// `model.options` with `include_unconfigured`: providers, connected ones first, then by name. Bedrock-style
+/// rows Hermes reports without an `auth_type` keep an empty one.
+pub fn providers_from(v: &Value) -> Result<Vec<Provider>, String> {
+    let rows = v
+        .get("providers")
+        .and_then(Value::as_array)
+        .ok_or("Hermes did not list providers.")?;
+    let s = |r: &Value, k: &str| r.get(k).and_then(Value::as_str).map(str::to_owned);
+    let b = |r: &Value, k: &str| r.get(k).and_then(Value::as_bool).unwrap_or(false);
+    let mut out: Vec<Provider> = rows
+        .iter()
+        .filter_map(|r| {
+            let slug = s(r, "slug").filter(|x| !x.is_empty())?;
+            Some(Provider {
+                name: s(r, "name")
+                    .filter(|x| !x.is_empty())
+                    .unwrap_or(slug.clone()),
+                auth: s(r, "auth_type").unwrap_or_default(),
+                connected: b(r, "authenticated"),
+                current: b(r, "is_current"),
+                user_defined: b(r, "is_user_defined"),
+                api_url: s(r, "api_url").filter(|x| !x.is_empty()),
+                models: r
+                    .get("total_models")
+                    .and_then(Value::as_u64)
+                    .unwrap_or_else(|| {
+                        r.get("models")
+                            .and_then(Value::as_array)
+                            .map_or(0, |m| m.len() as u64)
+                    }) as usize,
+                slug,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        b.connected
+            .cmp(&a.connected)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(out)
+}
+
+/// The command a terminal runs to connect `p` for `profile`, or None when a name is not plain enough to
+/// type into a shell. `default` is Hermes's own profile and needs no flag.
+pub fn setup_command(profile: &str, p: &Provider) -> Option<String> {
+    let plain = |x: &str| {
+        !x.is_empty()
+            && x.len() <= 64
+            && x.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+            && !x.starts_with('-')
+    };
+    if !plain(&p.slug) || !plain(profile) {
+        return None;
+    }
+    let flag = if profile == "default" {
+        String::new()
+    } else {
+        format!(" --profile {profile}")
+    };
+    Some(match p.setup() {
+        Setup::SignIn => format!("hermes{flag} auth add {}", p.slug),
+        Setup::Key | Setup::Guided => format!("hermes{flag} model"),
+    })
 }
 
 /// `commands.catalog`, as Talaria can use it.
@@ -395,6 +522,37 @@ mod tests {
         assert_eq!(m[0].summary.name, "fs");
         assert_eq!(m[0].state(), "Not started");
         assert_eq!(m[1].state(), "Connected · 12 tools");
+    }
+
+    #[test]
+    fn providers_come_from_a_real_inventory_connected_first_with_how_to_connect() {
+        let v: Value = serde_json::from_str(include_str!(
+            "../../talaria-gateway/tests/fixtures/live/providers_all.json"
+        ))
+        .unwrap();
+        let ps = providers_from(&v).unwrap();
+        assert!(ps.len() > 20);
+        assert!(ps[0].connected, "connected ones lead");
+        let by = |slug: &str| ps.iter().find(|p| p.slug == slug).unwrap();
+        assert_eq!(by("custom").kind(), "Custom endpoint");
+        assert!(by("custom").current);
+        assert_eq!(by("anthropic").setup(), Setup::Key);
+        assert_eq!(by("nous").setup(), Setup::SignIn);
+        assert_eq!(by("vertex").setup(), Setup::Guided);
+        assert_eq!(
+            setup_command("default", by("nous")).as_deref(),
+            Some("hermes auth add nous")
+        );
+        assert_eq!(
+            setup_command("work", by("vertex")).as_deref(),
+            Some("hermes --profile work model")
+        );
+        let odd = Provider {
+            slug: "x; rm -rf ~".into(),
+            ..by("nous").clone()
+        };
+        assert_eq!(setup_command("default", &odd), None);
+        assert_eq!(setup_command("-p", by("nous")), None);
     }
 
     #[test]

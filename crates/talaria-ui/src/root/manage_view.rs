@@ -69,6 +69,7 @@ impl Root {
             Panel::Commands => self.commands_view(cx),
             Panel::Machines => self.machines_view(cx),
             Panel::ModelIcons => self.model_icons_view(cx),
+            Panel::Providers => self.providers_view(cx),
         };
         div()
             .flex_1()
@@ -1191,6 +1192,258 @@ impl Root {
     }
 
     /// First click arms a destructive action for four seconds; a second click within them runs it.
+    /// Providers: connected first (in use, disconnect), then the rest with the way each connects: an
+    /// API key typed here (masked; it goes to Hermes, which keeps it in the profile's `.env`), or
+    /// Hermes's own sign-in or guided setup in a Talaria terminal.
+    fn providers_view(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let state = &self.model.read(cx).state;
+        let manage = state.manage.clone();
+        let local = !state.profile.contains('@');
+        let confirm = self.confirm_remove.clone();
+        let key_for = self.provider_key_for.clone();
+        let key_box = self.provider_key_box.clone();
+        let filter_box = self.provider_filter_box.clone();
+        let filter = self.provider_filter_box.read(cx).text().trim().to_owned();
+        let root = cx.entity();
+        let model = self.model.clone();
+        loaded(&manage.providers, "providers", move |providers| {
+            let row = |p: &manage::Provider| {
+                let k = format!("prov:{}", p.slug);
+                let busy = manage.busy.contains(&k);
+                let note = manage.notes.get(&k).cloned();
+                let mut facts = vec![p.kind().to_owned()];
+                if p.connected && p.models > 0 {
+                    facts.push(match p.models {
+                        1 => "1 model".to_owned(),
+                        n => format!("{n} models"),
+                    });
+                }
+                if let Some(u) = &p.api_url {
+                    facts.push(u.clone());
+                }
+                let mut actions = div().flex().items_center().gap_2();
+                if busy {
+                    actions = actions.child(muted("Working…"));
+                } else if p.connected {
+                    // An endpoint the user defined lives in Hermes's config; Talaria does not edit it yet.
+                    if !p.user_defined {
+                        let (slug, root) = (p.slug.clone(), root.clone());
+                        let armed = confirm.as_deref() == Some(k.as_str());
+                        actions = actions.child(
+                            link(
+                                format!("pd-{}", p.slug),
+                                if armed {
+                                    "Disconnect for good?"
+                                } else {
+                                    "Disconnect"
+                                },
+                                THEME.error,
+                            )
+                            .on_click(move |_, _, cx| {
+                                let slug = slug.clone();
+                                root.update(cx, |this, cx| {
+                                    this.confirm_then(
+                                        format!("prov:{slug}"),
+                                        cx,
+                                        move |this, cx| {
+                                            this.model
+                                                .read(cx)
+                                                .dispatch(Action::DisconnectProvider(slug))
+                                        },
+                                    );
+                                    cx.notify();
+                                })
+                            }),
+                        );
+                    }
+                } else {
+                    match p.setup() {
+                        manage::Setup::Key => {
+                            let (slug, root) = (p.slug.clone(), root.clone());
+                            actions = actions.child(
+                                link(format!("pk-{}", p.slug), "Add key…", THEME.link).on_click(
+                                    move |_, window, cx| {
+                                        root.update(cx, |this, cx| {
+                                            this.provider_key_for = Some(slug.clone());
+                                            this.provider_key_box.update(cx, |c, cx| {
+                                                c.clear(cx);
+                                                c.focus(window);
+                                            });
+                                            cx.notify();
+                                        })
+                                    },
+                                ),
+                            );
+                        }
+                        manage::Setup::SignIn | manage::Setup::Guided if local => {
+                            let (p2, m) = (p.clone(), model.clone());
+                            let label = if p.setup() == manage::Setup::SignIn {
+                                "Sign in…"
+                            } else {
+                                "Set up…"
+                            };
+                            actions = actions.child(
+                                link(format!("ps-{}", p.slug), label, THEME.link).on_click(
+                                    move |_, _, cx| {
+                                        m.read(cx).dispatch(Action::ProviderSetup(p2.clone()))
+                                    },
+                                ),
+                            );
+                        }
+                        _ => actions = actions.child(muted("Set up on its Mac")),
+                    }
+                }
+                let entering = key_for.as_deref() == Some(p.slug.as_str());
+                if !p.connected && !entering && note.is_none() {
+                    // One line each: there are dozens.
+                    return div()
+                        .px_3()
+                        .py(px(6.))
+                        .border_b_1()
+                        .border_color(THEME.separator)
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(div().flex_1().min_w_0().truncate().child(p.name.clone()))
+                        .child(div().text_xs().text_color(THEME.muted).child(p.kind()))
+                        .child(div().w(px(84.)).flex().justify_end().child(actions))
+                        .into_any_element();
+                }
+                row_box()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(p.name.clone()),
+                                    )
+                                    .when(p.current, |d| {
+                                        d.child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(THEME.ok)
+                                                .child("in use"),
+                                        )
+                                    }),
+                            )
+                            .child(actions),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(THEME.muted)
+                                    .child(facts.join(" · ")),
+                            ),
+                    )
+                    .when(entering, |d| {
+                        let (r1, r2) = (root.clone(), root.clone());
+                        d.child(
+                            div()
+                                .pt_1()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(field("Key", key_box.clone()))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .gap_2()
+                                        .child(link(format!("pks-{}", p.slug), "Save", THEME.link).on_click(
+                                            move |_, _, cx| r1.update(cx, |this, cx| this.save_provider_key(cx)),
+                                        ))
+                                        .child(link(format!("pkc-{}", p.slug), "Cancel", THEME.muted).on_click(
+                                            move |_, _, cx| {
+                                                r2.update(cx, |this, cx| {
+                                                    this.provider_key_for = None;
+                                                    this.provider_key_box.update(cx, |c, cx| c.clear(cx));
+                                                    cx.notify();
+                                                })
+                                            },
+                                        ))
+                                        .child(muted("Enter saves. The key goes to Hermes only; Talaria keeps no copy.")),
+                                ),
+                        )
+                    })
+                    .when_some(note, |d, n| d.child(muted(n)))
+                    .into_any_element()
+            };
+            let wanted = filter.to_lowercase();
+            let (on, off): (Vec<_>, Vec<_>) = providers
+                .iter()
+                .filter(|p| {
+                    wanted.is_empty()
+                        || p.name.to_lowercase().contains(&wanted)
+                        || p.slug.contains(&wanted)
+                })
+                .partition(|p| p.connected);
+            let heading = |t: &str| {
+                div()
+                    .pt_2()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(THEME.muted)
+                    .child(t.to_uppercase())
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(muted(
+                    "The model providers this profile can use. Keys are kept by Hermes in the profile's .env; account sign-ins and AWS or Google Cloud setup run Hermes's own steps in a terminal.",
+                ))
+                .child(field("Filter", filter_box.clone()))
+                .child(heading("Connected"))
+                .when(on.is_empty(), |d| {
+                    d.child(muted(if wanted.is_empty() { "None yet." } else { "None match." }))
+                })
+                .children(on.into_iter().map(&row))
+                .child(heading("Not connected"))
+                .when(off.is_empty(), |d| d.child(muted("None match.")))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(THEME.border)
+                        .children(off.into_iter().map(&row)),
+                )
+                .into_any_element()
+        })
+    }
+
+    /// Sends the typed key for the provider whose field is open, then empties the field at once.
+    pub(super) fn save_provider_key(&mut self, cx: &mut Context<Self>) {
+        let Some(slug) = self.provider_key_for.take() else {
+            return;
+        };
+        let key = self.provider_key_box.read(cx).text().trim().to_owned();
+        self.provider_key_box.update(cx, |c, cx| c.clear(cx));
+        if !key.is_empty() {
+            self.model.read(cx).dispatch(Action::SaveProviderKey {
+                slug,
+                key: crate::Secret(key),
+            });
+        }
+        cx.notify();
+    }
+
     fn confirm_then(
         &mut self,
         key: String,

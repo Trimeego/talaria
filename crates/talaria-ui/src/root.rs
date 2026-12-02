@@ -122,6 +122,11 @@ pub struct Root {
     project_renaming: Option<talaria_core::projects::ProjectSummary>,
     project_name_box: Entity<Composer>,
     lane_form: Option<LaneForm>,
+    /// The provider whose API key field is open on the Providers screen.
+    provider_key_for: Option<String>,
+    /// A masked field: what is typed goes to Hermes on Save and is cleared at once.
+    provider_key_box: Entity<Composer>,
+    provider_filter_box: Entity<Composer>,
     lane_branch_box: Entity<Composer>,
     new_lanes: Vec<NewLane>,
     /// The lane (its folder) whose Remove worktree was clicked once.
@@ -186,6 +191,8 @@ impl Root {
         let rename_box = cx.new(|cx| Composer::new(cx, "Session name"));
         let project_name_box = cx.new(|cx| Composer::new(cx, "Project name"));
         let lane_branch_box = cx.new(|cx| Composer::new(cx, "Branch, e.g. feature/retry"));
+        let provider_key_box = cx.new(|cx| Composer::new(cx, "Paste the API key").secret());
+        let provider_filter_box = cx.new(|cx| Composer::new(cx, "Name, e.g. openai"));
         let search_box = cx.new(|cx| Composer::new(cx, "Search sessions"));
         let palette_box = cx.new(|cx| Composer::new(cx, "Type a command, a session or a screen"));
         let cron_name = cx.new(|cx| Composer::new(cx, "Morning summary"));
@@ -288,6 +295,25 @@ impl Root {
                 cx.notify();
             }),
         );
+        subs.push(
+            cx.subscribe(&provider_filter_box, |_, _, ev: &ComposerEvent, cx| {
+                if matches!(ev, ComposerEvent::Changed(_)) {
+                    cx.notify();
+                }
+            }),
+        );
+        subs.push(cx.subscribe(
+            &provider_key_box,
+            |this, _, ev: &ComposerEvent, cx| match ev {
+                ComposerEvent::Submit(_) => this.save_provider_key(cx),
+                ComposerEvent::Interrupt => {
+                    this.provider_key_for = None;
+                    this.provider_key_box.update(cx, |c, cx| c.clear(cx));
+                    cx.notify();
+                }
+                _ => {}
+            },
+        ));
         subs.push(cx.subscribe(
             &lane_branch_box,
             |this, _, ev: &ComposerEvent, cx| match ev {
@@ -413,6 +439,9 @@ impl Root {
                 .then(|| "p_kraft".to_owned()),
             project_renaming: None,
             lane_form: None,
+            provider_key_for: None,
+            provider_key_box,
+            provider_filter_box,
             lane_branch_box,
             new_lanes: Vec::new(),
             confirm_lane_remove: None,
@@ -820,6 +849,19 @@ impl Root {
     /// `TALARIA_DEMO_LANE=1` (with `TALARIA_DEMO=project`): once the project is open, its New branch
     /// lane form, with an error, and a lane Hermes does not list yet (`=pending`: the lane only).
     fn demo_lane(&mut self, cx: &mut Context<Self>) {
+        // `TALARIA_DEMO_KEY=<slug>` (with `TALARIA_DEMO=providers`): that provider's key field open,
+        // with a made-up key typed, to show the mask.
+        if let (Ok(slug), None) = (std::env::var("TALARIA_DEMO_KEY"), &self.provider_key_for) {
+            if !self.demo_lane_done {
+                self.provider_key_for = Some(slug);
+                self.provider_key_box
+                    .update(cx, |c, cx| c.set_text("made-up-demo-key-1234", cx));
+                if let Ok(f) = std::env::var("TALARIA_DEMO_FILTER") {
+                    self.provider_filter_box
+                        .update(cx, |c, cx| c.set_text(&f, cx));
+                }
+            }
+        }
         if self.demo_lane_done || std::env::var_os("TALARIA_DEMO_LANE").is_none() {
             return;
         }

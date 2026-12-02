@@ -25,6 +25,8 @@ pub struct Composer {
     goal_x: Option<Pixels>,
     /// A completion menu is open: some keys belong to it.
     menu: bool,
+    /// A secret (an API key): drawn as one `*` per byte (so positions line up), never copied or cut.
+    secret: bool,
 }
 
 pub enum ComposerEvent {
@@ -101,6 +103,22 @@ impl Composer {
             selecting: false,
             goal_x: None,
             menu: false,
+            secret: false,
+        }
+    }
+
+    /// A field for a secret: masked on screen and kept off the clipboard.
+    pub fn secret(mut self) -> Self {
+        self.secret = true;
+        self
+    }
+
+    /// The text as drawn: the real text, or its mask.
+    fn shown(&self) -> SharedString {
+        if self.secret {
+            "*".repeat(self.ed.text().len()).into()
+        } else {
+            self.ed.text().to_owned().into()
         }
     }
 
@@ -154,7 +172,7 @@ impl Composer {
     }
 
     fn copy(&self, cx: &mut Context<Self>) {
-        if self.ed.has_selection() {
+        if self.ed.has_selection() && !self.secret {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.ed.selected_text().to_owned(),
             ));
@@ -251,6 +269,9 @@ impl Composer {
         self.vertical(1, true, cx);
     }
     fn cut(&mut self, _: &a::Cut, _: &mut Window, cx: &mut Context<Self>) {
+        if self.secret {
+            return;
+        }
         if let Some(s) = self.ed.cut() {
             cx.write_to_clipboard(ClipboardItem::new_string(s));
         }
@@ -306,6 +327,10 @@ impl EntityInputHandler for Composer {
     ) -> Option<String> {
         let r = self.ed.range_from_utf16(&range);
         *adjusted = Some(self.ed.range_to_utf16(&r));
+        // The system (input methods, accessibility) sees a secret's mask, never the secret.
+        if self.secret {
+            return Some("*".repeat(r.len()));
+        }
         Some(self.ed.text()[r].to_owned())
     }
 
@@ -534,7 +559,7 @@ impl Element for TextArea {
         let text: SharedString = if c.ed.is_empty() {
             c.placeholder.clone()
         } else {
-            c.ed.text().to_owned().into()
+            c.shown()
         };
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());
@@ -581,7 +606,7 @@ impl Element for TextArea {
         let text: SharedString = if placeholder {
             c.placeholder.clone()
         } else {
-            c.ed.text().to_owned().into()
+            c.shown()
         };
         let style = window.text_style();
         let color = if placeholder {

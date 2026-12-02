@@ -21,6 +21,17 @@ pub use quick::open_quick_entry;
 pub use root::{open_main_window, Root};
 pub use theme::is_light;
 
+/// Something secret the user typed (an API key). Its Debug never shows it, so an `Action` printed
+/// anywhere cannot leak it.
+#[derive(Clone)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(redacted)")
+    }
+}
+
 /// What the user asked for. The app layer performs it against the gateway and reports back through
 /// [`Model::state`].
 #[derive(Debug, Clone)]
@@ -180,6 +191,15 @@ pub enum Action {
     DeleteProject {
         id: String,
     },
+    /// Save an API key for a provider (`model.save_key`); the key goes to the gateway and nowhere else.
+    SaveProviderKey {
+        slug: String,
+        key: Secret,
+    },
+    /// Remove every credential Hermes holds for a provider (`model.disconnect`).
+    DisconnectProvider(String),
+    /// Open a Talaria terminal running Hermes's own setup for a provider (a sign-in, AWS, Vertex).
+    ProviderSetup(talaria_core::manage::Provider),
     /// Hide a scheduled job's run card in its project until the job runs again.
     DismissRun {
         job: String,

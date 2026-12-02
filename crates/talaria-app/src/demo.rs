@@ -591,6 +591,27 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             Ok("manage") => s.show_panel(Some(talaria_core::manage::Panel::Scheduled)),
             Ok("machines") => s.show_panel(Some(talaria_core::manage::Panel::Machines)),
             Ok("model-icons") => s.show_panel(Some(talaria_core::manage::Panel::ModelIcons)),
+            // The real inventory a throwaway gateway listed, with Anthropic connected and a note.
+            Ok("providers") => {
+                use talaria_core::manage;
+                let v: Value = serde_json::from_str(include_str!(
+                    "../../talaria-gateway/tests/fixtures/live/providers_all.json"
+                ))
+                .unwrap_or(Value::Null);
+                let mut ps = manage::providers_from(&v).unwrap_or_default();
+                for p in &mut ps {
+                    if p.slug == "anthropic" {
+                        p.connected = true;
+                        p.models = 18;
+                    }
+                }
+                ps.sort_by_key(|p| std::cmp::Reverse(p.connected));
+                s.manage.providers = manage::Load::Ready(ps);
+                s.manage
+                    .notes
+                    .insert("prov:deepseek".into(), "Key saved.".into());
+                s.show_panel(Some(manage::Panel::Providers));
+            }
             _ => {}
         }
     }));
