@@ -1,10 +1,13 @@
-//! Icons the user chose for models, shown on their sessions in the sidebar. A choice is made for a
-//! family (every Claude model) or for one model, and the model's own choice wins. Nothing shows
-//! until the user picks something.
+//! Icons for models, shown on their sessions in the sidebar. A family Talaria recognises shows its
+//! maker's logo until the user chooses otherwise; a choice is made for a family (every Claude model)
+//! or for one model, and the model's own choice wins. [`NO_ICON`] hides the icon.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+
+/// The choice that shows no icon (for a family that would otherwise show its logo).
+pub const NO_ICON: &str = "none";
 
 /// The user's choices. Values are icon names (`logo-claude`, `rocket`); the UI draws nothing for a
 /// name it does not know.
@@ -205,10 +208,19 @@ impl ModelIcons {
     /// The icon for a session's model: the model's own choice, else its family's, else none.
     pub fn icon_for(&self, model: Option<&str>) -> Option<&str> {
         let model = model.map(str::trim).filter(|m| !m.is_empty())?;
-        self.models
-            .get(model)
-            .or_else(|| self.families.get(&family(model)?))
+        let chosen = match self.models.get(model) {
+            Some(own) => Some(own.as_str()),
+            None => self.family_icon(&family(model)?),
+        };
+        chosen.filter(|i| *i != NO_ICON)
+    }
+
+    /// What a family shows: the user's choice (which may be [`NO_ICON`]), else its maker's logo.
+    pub fn family_icon(&self, key: &str) -> Option<&str> {
+        self.families
+            .get(key)
             .map(String::as_str)
+            .or_else(|| suggested_logo(key))
     }
 
     /// Sets or clears (None) a family's icon.
@@ -283,9 +295,19 @@ mod tests {
     }
 
     #[test]
-    fn a_model_choice_beats_its_family_and_nothing_shows_by_default() {
+    fn a_model_choice_beats_its_family_and_known_families_show_their_logo() {
         let mut icons = ModelIcons::default();
+        assert_eq!(
+            icons.icon_for(Some("claude-sonnet-5-5[1m]")),
+            Some("logo-claude")
+        );
+        assert_eq!(icons.icon_for(Some("kimi-k3")), Some("logo-kimi"));
+        assert_eq!(icons.icon_for(Some("phi-5")), None);
+        icons.set_family("claude", Some(NO_ICON));
         assert_eq!(icons.icon_for(Some("claude-sonnet-5-5")), None);
+        icons.set_family("phi", Some("rocket"));
+        assert_eq!(icons.icon_for(Some("phi-5")), Some("rocket"));
+        icons.set_family("kimi", Some(NO_ICON));
         icons.set_family("claude", Some("logo-claude"));
         assert_eq!(
             icons.icon_for(Some("claude-sonnet-5-5")),
@@ -304,8 +326,13 @@ mod tests {
         assert_eq!(icons.icon_for(Some("kimi-k3")), None);
         assert_eq!(icons.icon_for(None), None);
         icons.set_family("claude", None);
-        assert_eq!(icons.icon_for(Some("claude-sonnet-5-5")), None);
+        assert_eq!(
+            icons.icon_for(Some("claude-sonnet-5-5")),
+            Some("logo-claude")
+        );
         assert_eq!(icons.icon_for(Some("claude-haiku-5-5")), Some("zap"));
+        icons.set_model("claude-haiku-5-5", Some(NO_ICON));
+        assert_eq!(icons.icon_for(Some("claude-haiku-5-5")), None);
     }
 
     #[test]

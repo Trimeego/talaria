@@ -633,7 +633,7 @@ impl Root {
     /// those sessions in the sidebar.
     fn model_icons_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         use crate::icons::{icon, is_icon};
-        use talaria_core::model_icons::{family_label, grouped, suggested_logo};
+        use talaria_core::model_icons::{family_label, grouped, suggested_logo, NO_ICON};
         let (groups, icons) = {
             let m = self.model.read(cx);
             let st = &m.state;
@@ -654,8 +654,8 @@ impl Root {
             )
         };
         let mut list = div().flex().flex_col().gap_2().child(muted(
-            "Pick an icon for a model family or for one model. It shows beside those sessions in the \
-             sidebar; a model's own icon wins over its family's.",
+            "Each model family shows its maker's logo beside its sessions in the sidebar. Choose \
+             another icon, or none, for a family or for one model; a model's own choice wins.",
         ));
         if groups.is_empty() {
             return list
@@ -665,6 +665,7 @@ impl Root {
         let pick = self.model_icon_pick.clone();
         // The chosen icon, or an empty square of the same size.
         let swatch = |name: Option<&str>| match name.filter(|n| is_icon(n)) {
+            // `NO_ICON` and unknown names draw the empty square.
             Some(n) => div()
                 .size(px(16.))
                 .flex_none()
@@ -679,11 +680,18 @@ impl Root {
         for (fam, models) in groups {
             let fkey = format!("f:{fam}");
             let label = family_label(&fam);
-            let chosen = icons.families.get(&fam).map(String::as_str);
+            let set = icons.families.get(&fam).map(String::as_str);
+            let shown = icons.family_icon(&fam).filter(|i| *i != NO_ICON);
+            let note = match set {
+                Some(NO_ICON) => "no icon",
+                Some(_) => "",
+                None if shown.is_some() => "default",
+                None => "",
+            };
             let mut b = row_box().child(
                 self.icon_line(
                     &fkey,
-                    swatch(chosen),
+                    swatch(shown),
                     div()
                         .flex()
                         .gap_2()
@@ -694,8 +702,9 @@ impl Root {
                                 .text_xs()
                                 .text_color(THEME.muted)
                                 .child(format!("All {label} models")),
-                        ),
-                    chosen.is_some(),
+                        )
+                        .child(div().text_xs().text_color(THEME.muted).child(note)),
+                    set.is_some(),
                     cx,
                 ),
             );
@@ -705,27 +714,31 @@ impl Root {
             for model in models {
                 let mkey = format!("m:{model}");
                 let own = icons.models.get(&model).map(String::as_str);
-                b =
-                    b.child(
-                        div().pl_6().child(
-                            self.icon_line(
-                                &mkey,
-                                swatch(own.or(chosen)),
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .items_baseline()
-                                    .child(div().text_sm().child(model.clone()))
-                                    .when(own.is_none(), |d| {
-                                        d.child(div().text_xs().text_color(THEME.muted).child(
-                                            if chosen.is_some() { "family icon" } else { "" },
-                                        ))
-                                    }),
-                                own.is_some(),
-                                cx,
-                            ),
+                b = b.child(
+                    div().pl_6().child(
+                        self.icon_line(
+                            &mkey,
+                            swatch(match own {
+                                Some(NO_ICON) => None,
+                                Some(o) => Some(o),
+                                None => shown,
+                            }),
+                            div()
+                                .flex()
+                                .gap_2()
+                                .items_baseline()
+                                .child(div().text_sm().child(model.clone()))
+                                .child(div().text_xs().text_color(THEME.muted).child(match own {
+                                    Some(NO_ICON) => "no icon",
+                                    Some(_) => "",
+                                    None if shown.is_some() => "family icon",
+                                    None => "",
+                                })),
+                            own.is_some(),
+                            cx,
                         ),
-                    );
+                    ),
+                );
                 if pick.as_deref() == Some(mkey.as_str()) {
                     b = b.child(div().pl_6().child(self.icon_picker(
                         &mkey,
@@ -759,12 +772,20 @@ impl Root {
             .child(div().flex_1().min_w_0().child(name))
             .when(set, |d| {
                 d.child(
-                    link(format!("mi-clear-{key}"), "Clear", THEME.muted).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.model_icon_pick = None;
-                            set_icon(this, &clear_key, None, cx);
+                    link(
+                        format!("mi-clear-{key}"),
+                        // A family goes back to its maker's logo; a model to its family's icon.
+                        if key.starts_with("f:") {
+                            "Use default"
+                        } else {
+                            "Use family's"
                         },
-                    )),
+                        THEME.muted,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.model_icon_pick = None;
+                        set_icon(this, &clear_key, None, cx);
+                    })),
                 )
             })
             .child(
@@ -792,8 +813,9 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         use crate::icons::{icon, PROJECT_ICONS};
-        use talaria_core::model_icons::LOGOS;
-        let mut logos: Vec<&'static str> = first.into_iter().collect();
+        use talaria_core::model_icons::{LOGOS, NO_ICON};
+        let mut logos: Vec<&'static str> = vec![NO_ICON];
+        logos.extend(first);
         logos.extend(LOGOS.iter().copied().filter(|l| Some(*l) != first));
         let cell = |name: &'static str, cx: &mut Context<Self>| {
             let key = key.to_owned();
@@ -806,14 +828,25 @@ impl Root {
                 .justify_center()
                 .cursor_pointer()
                 .hover(|d| d.bg(THEME.panel))
-                .child(icon(name, 16., THEME.text))
+                .child(if name == NO_ICON {
+                    div()
+                        .size(px(16.))
+                        .rounded_sm()
+                        .border_1()
+                        .border_color(THEME.muted)
+                        .into_any_element()
+                } else {
+                    icon(name, 16., THEME.text).into_any_element()
+                })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.model_icon_pick = None;
                     set_icon(this, &key, Some(name), cx);
                 }))
-                .tooltip(super::sidebar_view::tip(
-                    name.strip_prefix("logo-").unwrap_or(name).to_owned(),
-                ))
+                .tooltip(super::sidebar_view::tip(if name == NO_ICON {
+                    "No icon".to_owned()
+                } else {
+                    name.strip_prefix("logo-").unwrap_or(name).to_owned()
+                }))
         };
         let grid = |cells: Vec<gpui::Stateful<gpui::Div>>| {
             div().flex().flex_wrap().gap_1().children(cells)

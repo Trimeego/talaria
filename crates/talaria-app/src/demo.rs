@@ -47,7 +47,7 @@ fn row(id: &str, title: &str, preview: &str, active: f64, pinned: bool, running:
 /// Projects as a real gateway's `projects.tree` and `projects.project_sessions` shape them (made-up
 /// names and paths). `TALARIA_DEMO=project` also navigates into Kraft.
 fn demo_projects(s: &mut talaria_core::app::AppState) {
-    let sess = |id: &str, title: &str, at: f64| json!({ "id": id, "title": title, "last_active": at, "archived": false, "message_count": 4 });
+    let sess = |id: &str, title: &str, at: f64| json!({ "id": id, "title": title, "last_active": at, "archived": false, "message_count": 4, "model": "claude-sonnet-5-5[1m]" });
     let node = |id: &str,
                 label: &str,
                 icon: Value,
@@ -144,10 +144,8 @@ fn demo_terminals() -> talaria_rex::Terminals {
 
 pub fn run(ui: UnboundedSender<UiUpdate>) {
     let mode = std::env::var("TALARIA_DEMO").unwrap_or_default();
-    // Model icons as a user might set them: Claude and Kimi logos, and one Claude model of its own.
+    // Model icons: the makers' logos by default, and one Claude model with an icon of its own.
     let mut icons = talaria_core::model_icons::ModelIcons::default();
-    icons.set_family("claude", Some("logo-claude"));
-    icons.set_family("kimi", Some("logo-kimi"));
     icons.set_model("claude-haiku-5-5", Some("zap"));
     let _ = ui.send(UiUpdate::ModelIcons(icons));
     let focus = match mode.as_str() {

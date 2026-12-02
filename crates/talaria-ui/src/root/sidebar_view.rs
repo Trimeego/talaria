@@ -411,11 +411,13 @@ impl Root {
             row,
             model,
         } = line;
-        let model_icon = self
-            .model
-            .read(cx)
+        // The open session's own model when it has one (what the header shows, and current after a
+        // /model switch); otherwise the list's.
+        let m = self.model.read(cx);
+        let live = m.state.open.get(id).and_then(|v| v.model.as_deref());
+        let model_icon = m
             .model_icons
-            .icon_for(model)
+            .icon_for(live.or(model))
             .filter(|i| crate::icons::is_icon(i))
             .map(str::to_owned);
         let selected = self.model.read(cx).state.selected.as_deref() == Some(id);
