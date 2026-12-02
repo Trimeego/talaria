@@ -309,12 +309,7 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             host("Lab box", "lab", true),
             host("GPU server", "gpu", false),
         ],
-        vec![
-            "lab".into(),
-            "gpu".into(),
-            "buildbox".into(),
-            "nas".into(),
-        ],
+        vec!["lab".into(), "gpu".into(), "buildbox".into(), "nas".into()],
     ));
     let _ = ui.send(UiUpdate::Profiles(
         Some("lab".into()),

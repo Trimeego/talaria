@@ -1098,20 +1098,24 @@ impl Root {
                 d.child(div().flex().flex_col().gap_1().px_3().pb_2().children(
                     groups.into_iter().map(|(machine, health, chips)| {
                         let model = model.clone();
+                        // One line per machine: its name (and health dot), then its profiles.
                         div()
                             .flex()
-                            .flex_col()
+                            .items_center()
+                            .gap_1()
                             .child(
                                 div()
                                     .flex()
+                                    .flex_none()
                                     .items_center()
                                     .gap_1()
+                                    .w(px(84.))
                                     .text_xs()
                                     .text_color(THEME.muted)
                                     .when_some(health, |d, c| {
                                         d.child(div().size(px(6.)).rounded_full().bg(c))
                                     })
-                                    .child(machine),
+                                    .child(div().truncate().child(machine)),
                             )
                             .child(div().flex().flex_wrap().gap_1().children(
                                 chips.into_iter().map(move |(key, name, active, needs)| {
@@ -2241,6 +2245,7 @@ impl Root {
                 div()
                     .id("transcript")
                     .flex_1()
+                    .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .px_4()
@@ -2249,6 +2254,7 @@ impl Root {
                     .child(
                         // A readable measure: replies do not stretch across a wide window.
                         div()
+                            .w_full()
                             .max_w(px(780.))
                             .mx_auto()
                             .flex()
@@ -2260,8 +2266,9 @@ impl Root {
             // Prompts live outside the scrolling transcript so they cannot be scrolled out of sight.
             .when(!prompts.is_empty(), |d| {
                 d.child(
-                    div().px_4().pt_3().child(
+                    div().flex_none().flex().flex_col().px_4().pt_3().child(
                         div()
+                            .w_full()
                             .max_w(px(780.))
                             .mx_auto()
                             .flex()
@@ -2272,8 +2279,9 @@ impl Root {
                 )
             })
             .child(
-                div().px_4().py_3().child(
+                div().flex_none().flex().flex_col().px_4().py_3().child(
                     div()
+                        .w_full()
                         .max_w(px(780.))
                         .mx_auto()
                         .flex()

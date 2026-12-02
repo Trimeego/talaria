@@ -18,7 +18,8 @@ Native Rust (gpui) macOS client for Hermes Agent. Requirements: the Talaria TRD 
 ## Public repository
 
 https://github.com/Trimeego/talaria is public. Before every push, check the outgoing commits for tickets, keys, tokens,
-real home paths and personal email. Signing material (Developer ID, notarytool profile, Sparkle EdDSA private key)
+real home paths, personal email, and real host or user names (SSH hosts from `~/.ssh/config` included;
+demo and test data use made-up names such as lab, gpu, buildbox). Signing material (Developer ID, notarytool profile, Sparkle EdDSA private key)
 lives in the login keychain or GitHub Actions secrets, never in files; the repo holds only the Sparkle public key.
 Live fixtures come from a throwaway `HERMES_HOME`: look at them before committing. Commit as the GitHub noreply address.
 
@@ -36,6 +37,7 @@ Live fixtures come from a throwaway `HERMES_HOME`: look at them before committin
 - `talaria-protocol`: generated types and method tables. No I/O. Never hand-edit `src/generated/`.
 - `talaria-gateway` is the only crate that talks to Hermes. `talaria-core` is gpui-free and must compile and test without gpui.
 - UI views read core state and dispatch actions; they never call the gateway.
+- gpui layout: a `div()` is display Block by default, and a Block parent mis-sizes wrapping content (a text field shrinks to its placeholder; a wrapped paragraph gets one line of height and overlaps what follows). Give any parent of text fields or wrapping text `.flex().flex_col()`, and a `max_w(..)` column `.w_full()` too. Check layouts with a screenshot: `TALARIA_DEMO=<mode>` and `screencapture -l <window id>`.
 - Never read or write `~/.hermes`. Never install or repair Hermes.
 
 ## Correctness rules

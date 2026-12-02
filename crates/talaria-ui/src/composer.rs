@@ -436,6 +436,7 @@ impl gpui::Render for Composer {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .w_full()
             .max_h_40()
             .overflow_y_scroll()
             .px_3()
@@ -553,7 +554,15 @@ impl Element for TextArea {
             let height: Pixels = lines
                 .iter()
                 .fold(px(0.), |a, l| a + l.size(line_height).height);
-            size(width.unwrap_or_default(), height.max(line_height))
+            // Asked for its natural size (no width yet), report the unwrapped text's width: answering
+            // zero collapses a container sized to its content, and the text then wraps per character.
+            let natural = || {
+                lines
+                    .iter()
+                    .map(|l| l.size(line_height).width)
+                    .fold(px(0.), |a, w| if w > a { w } else { a })
+            };
+            size(width.unwrap_or_else(natural), height.max(line_height))
         });
         (id, ())
     }

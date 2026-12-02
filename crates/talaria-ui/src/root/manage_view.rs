@@ -157,7 +157,15 @@ impl Root {
                     .overflow_y_scroll()
                     .px_6()
                     .py_4()
-                    .child(div().max_w(px(760.)).flex().flex_col().gap_2().child(body)),
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(760.))
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(body),
+                    ),
             )
             .into_any_element()
     }
@@ -1075,8 +1083,11 @@ fn field(label: &str, input: gpui::Entity<crate::composer::Composer>) -> gpui::D
                 .child(label.to_owned()),
         )
         .child(
+            // A flex column, not a block: the field stretches to the row's width whatever the text.
             div()
                 .flex_1()
+                .flex()
+                .flex_col()
                 .px_2()
                 .py_1()
                 .rounded_md()
