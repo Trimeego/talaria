@@ -41,6 +41,8 @@ pub struct Root {
     draft_for: Option<String>,
     /// Session whose delete awaits a second click.
     confirm_delete: Option<String>,
+    /// Session whose model/reasoning picker is open.
+    picker_for: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -159,6 +161,10 @@ impl Root {
             last_selected: None,
             draft_for: None,
             confirm_delete: None,
+            // `TALARIA_DEMO=picker` opens it on the demo session, for looking at it.
+            picker_for: std::env::var("TALARIA_DEMO")
+                .is_ok_and(|v| v == "picker")
+                .then(|| "ask".to_owned()),
             _subs: subs,
         }
     }
@@ -1217,6 +1223,133 @@ impl Root {
         model.dispatch(action);
     }
 
+    /// Model and reasoning for one session. Lives under the header so it cannot cover the transcript's
+    /// prompts; closes on a pick. The gateway fences the change, and a pick mid-turn waits for the turn.
+    fn picker(
+        &self,
+        view: &SessionView,
+        options: Option<&talaria_core::app::ModelOptions>,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let sid = view.session_id.clone();
+        let current_model = view.model.clone().unwrap_or_default();
+        let current_provider = view.provider.clone().unwrap_or_default();
+        let mut col = div()
+            .id("model-picker")
+            .max_h(px(300.))
+            .overflow_y_scroll()
+            .px_4()
+            .py_2()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .bg(THEME.panel)
+            .border_b_1()
+            .border_color(THEME.border);
+        // Reasoning first: a handful of fixed levels.
+        let mut levels = div().flex().flex_wrap().gap_1().items_center().child(
+            div()
+                .text_xs()
+                .text_color(THEME.muted)
+                .pr_2()
+                .child("Reasoning"),
+        );
+        let mut levels_list: Vec<(Option<String>, String)> = vec![(None, "Profile default".into())];
+        levels_list.extend(
+            talaria_gateway::mutate::REASONING_LEVELS
+                .iter()
+                .map(|l| (Some((*l).to_owned()), (*l).to_owned())),
+        );
+        for (i, (effort, label)) in levels_list.into_iter().enumerate() {
+            let on = view.reasoning == effort;
+            let (model, sid, e) = (self.model.clone(), sid.clone(), effort.clone());
+            levels = levels.child(
+                div()
+                    .id(("reasoning", i))
+                    .cursor_pointer()
+                    .px_2()
+                    .rounded_md()
+                    .text_xs()
+                    .text_color(if on { THEME.text } else { THEME.muted })
+                    .when(on, |d| d.bg(THEME.user_bg).font_weight(FontWeight::BOLD))
+                    .hover(|s| s.bg(THEME.user_bg))
+                    .child(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        model.read(cx).dispatch(Action::SetReasoning {
+                            session_id: sid.clone(),
+                            effort: e.clone(),
+                        });
+                        this.picker_for = None;
+                        cx.notify();
+                    })),
+            );
+        }
+        col = col.child(levels);
+        match options {
+            None => {
+                col = col.child(
+                    div()
+                        .text_xs()
+                        .text_color(THEME.muted)
+                        .child("Loading models…"),
+                )
+            }
+            Some(o) if o.providers.is_empty() => {
+                col = col.child(
+                    div()
+                        .text_xs()
+                        .text_color(THEME.muted)
+                        .child("This profile lists no models."),
+                )
+            }
+            Some(o) => {
+                for (pi, p) in o.providers.iter().enumerate() {
+                    col = col.child(
+                        div()
+                            .pt_2()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(THEME.muted)
+                            .child(match &p.warning {
+                                Some(w) => format!("{}  ({w})", p.name),
+                                None => p.name.clone(),
+                            }),
+                    );
+                    let mut row = div().flex().flex_wrap().gap_1();
+                    for (mi, m) in p.models.iter().enumerate() {
+                        let on = *m == current_model
+                            && (current_provider.is_empty() || current_provider == p.slug);
+                        let (model, sid, name, slug) =
+                            (self.model.clone(), sid.clone(), m.clone(), p.slug.clone());
+                        row = row.child(
+                            div()
+                                .id(("model", pi * 1000 + mi))
+                                .cursor_pointer()
+                                .px_2()
+                                .rounded_md()
+                                .text_sm()
+                                .text_color(if on { THEME.text } else { THEME.muted })
+                                .when(on, |d| d.bg(THEME.user_bg).font_weight(FontWeight::BOLD))
+                                .hover(|s| s.bg(THEME.user_bg))
+                                .child(if on { format!("✓ {m}") } else { m.clone() })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    model.read(cx).dispatch(Action::SetModel {
+                                        session_id: sid.clone(),
+                                        model: name.clone(),
+                                        provider: slug.clone(),
+                                    });
+                                    this.picker_for = None;
+                                    cx.notify();
+                                })),
+                        );
+                    }
+                    col = col.child(row);
+                }
+            }
+        }
+        col.into_any_element()
+    }
+
     fn main_pane(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let model = self.model.clone();
         let state = &model.read(cx).state;
@@ -1271,11 +1404,38 @@ impl Root {
             Activity::Error => ("Last turn failed", THEME.error),
         };
         let renaming = self.renaming.as_deref() == Some(view.session_id.as_str());
-        let context_line: String = [view.model.clone(), view.cwd.as_deref().map(tidy_path)]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join("  ·  ");
+        let picker_open = self.picker_for.as_deref() == Some(view.session_id.as_str());
+        let cwd_text = view.cwd.as_deref().map(tidy_path);
+        let has_context = view.model.is_some() || cwd_text.is_some();
+        let chip_color = if picker_open { THEME.text } else { THEME.muted };
+        let model_chip = view.model.clone().map(|m| {
+            let label = match &view.reasoning {
+                Some(e) => format!("{m}  ·  reasoning {e}"),
+                None => m,
+            };
+            let sid = view.session_id.clone();
+            div()
+                .id("model-chip")
+                .cursor_pointer()
+                .flex()
+                .gap_1()
+                .text_xs()
+                .text_color(chip_color)
+                .child(label)
+                .child("▾")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if this.picker_for.as_deref() == Some(sid.as_str()) {
+                        this.picker_for = None;
+                    } else {
+                        this.picker_for = Some(sid.clone());
+                        this.model.read(cx).dispatch(Action::LoadModelOptions {
+                            session_id: sid.clone(),
+                        });
+                    }
+                    cx.notify();
+                }))
+        });
+        let options = state.model_options.clone();
         let banner = match &state.conn {
             Some(ConnState::Reconnecting { .. }) => Some((
                 "Reconnecting to Hermes… messages you send wait and go out when it is back.",
@@ -1286,6 +1446,7 @@ impl Root {
             _ => None,
         };
         let banner = banner.map(|(t, c, retry)| (t.to_owned(), c, retry));
+        let picker = picker_open.then(|| self.picker(&view, options.as_ref(), cx));
         let rows: Vec<gpui::AnyElement> = view
             .transcript
             .rows
@@ -1358,13 +1519,23 @@ impl Root {
                                         })),
                                 )
                             })
-                            .when(!context_line.is_empty(), |d| {
+                            .when(has_context, |d| {
                                 d.child(
                                     div()
-                                        .text_xs()
-                                        .truncate()
-                                        .text_color(THEME.muted)
-                                        .child(context_line),
+                                        .flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .min_w_0()
+                                        .when_some(model_chip, |d, c| d.child(c))
+                                        .when_some(cwd_text.clone(), |d, c| {
+                                            d.child(
+                                                div()
+                                                    .text_xs()
+                                                    .truncate()
+                                                    .text_color(THEME.muted)
+                                                    .child(format!("·  {c}")),
+                                            )
+                                        }),
                                 )
                             }),
                     )
@@ -1400,6 +1571,7 @@ impl Root {
                             }),
                     ),
             )
+            .when_some(picker, |d, p| d.child(p))
             .when_some(banner, |d, (text, color, retry)| {
                 let model = self.model.clone();
                 d.child(

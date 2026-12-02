@@ -28,7 +28,7 @@ async fn started() -> (Supervisor, UnboundedReceiver<Msg>, FakeGateway) {
 async fn rename_sends_the_expected_revision_and_payload() {
     let (sup, _rx, mut gw) = started().await;
     let intent = MutationIntent::new("s1", Mutation::Rename("New title".into()));
-    let (out, ()) = tokio::join!(mutate(&sup, &intent, 4), async {
+    let (out, ()) = tokio::join!(mutate(&sup, &intent, 4, None), async {
         let (id, p) = gw.expect_call("session.mutate").await;
         assert_eq!(p["operation"], "rename");
         assert_eq!(p["payload"], json!({ "title": "New title" }));
@@ -58,7 +58,7 @@ async fn archive_pin_and_delete_use_the_canonical_operations() {
         (Mutation::Delete, "delete", json!({})),
     ] {
         let intent = MutationIntent::new("s1", mutation);
-        let (out, ()) = tokio::join!(mutate(&sup, &intent, 1), async {
+        let (out, ()) = tokio::join!(mutate(&sup, &intent, 1, None), async {
             let (id, p) = gw.expect_call("session.mutate").await;
             assert_eq!(
                 (p["operation"].as_str(), &p["payload"]),
@@ -74,7 +74,7 @@ async fn archive_pin_and_delete_use_the_canonical_operations() {
 async fn a_stale_revision_surfaces_the_fresh_one_and_is_not_retried() {
     let (sup, _rx, mut gw) = started().await;
     let intent = MutationIntent::new("s1", Mutation::Archive(true));
-    let (out, ()) = tokio::join!(mutate(&sup, &intent, 4), async {
+    let (out, ()) = tokio::join!(mutate(&sup, &intent, 4, None), async {
         let (id, _) = gw.expect_call("session.mutate").await;
         gw.send(
             json!({"jsonrpc":"2.0","id":id,"error":{"code":4001,"message":"stale",
@@ -103,7 +103,7 @@ async fn an_ambiguous_failure_is_uncertain_and_a_retry_reuses_the_request_id() {
     let (sup, _rx, mut gw) = started().await;
     let intent = MutationIntent::new("s1", Mutation::Rename("x".into()));
     // The gateway receives the edit, then the connection dies before any answer.
-    let (out, first) = tokio::join!(mutate(&sup, &intent, 1), async move {
+    let (out, first) = tokio::join!(mutate(&sup, &intent, 1, None), async move {
         let (_id, p) = gw.expect_call("session.mutate").await;
         drop(gw);
         p
@@ -118,7 +118,7 @@ async fn an_ambiguous_failure_is_uncertain_and_a_retry_reuses_the_request_id() {
 async fn other_refusals_are_definite() {
     let (sup, _rx, mut gw) = started().await;
     let intent = MutationIntent::new("s1", Mutation::Delete);
-    let (out, ()) = tokio::join!(mutate(&sup, &intent, 1), async {
+    let (out, ()) = tokio::join!(mutate(&sup, &intent, 1, None), async {
         let (id, _) = gw.expect_call("session.mutate").await;
         gw.send(json!({"jsonrpc":"2.0","id":id,"error":{"code":4001,"message":"busy","data":{"reason":"session_busy"}}}));
     });
@@ -126,4 +126,71 @@ async fn other_refusals_are_definite() {
         MutateOutcome::Refused(e) => assert_eq!(e.reason(), Some("session_busy")),
         other => panic!("{other:?}"),
     }
+}
+
+#[tokio::test]
+async fn model_and_reasoning_picks_carry_the_generation_and_the_right_payload() {
+    let (sup, _rx, mut gw) = started().await;
+    let model = Mutation::Model {
+        model: "claude-opus-5-5".into(),
+        provider: Some("anthropic".into()),
+        reasoning: Some("high".into()),
+    };
+    let intent = MutationIntent::new("s1", model);
+    let (out, ()) = tokio::join!(mutate(&sup, &intent, 4, Some(7)), async {
+        let (id, p) = gw.expect_call("session.mutate").await;
+        assert_eq!(p["operation"], "model");
+        assert_eq!(
+            p["payload"],
+            json!({ "model": "claude-opus-5-5", "provider": "anthropic", "reasoning": "high" })
+        );
+        assert_eq!(p["expected_generation"], 7);
+        gw.reply(
+            &id,
+            json!({ "session_id": "s1", "operation": "model", "revision": 5 }),
+        );
+    });
+    assert!(matches!(out, MutateOutcome::Applied(_)), "{out:?}");
+
+    // `None` returns the session to the profile's level, and is sent as null, not left out.
+    let intent = MutationIntent::new("s1", Mutation::Reasoning(None));
+    let (out, ()) = tokio::join!(mutate(&sup, &intent, 5, Some(7)), async {
+        let (id, p) = gw.expect_call("session.mutate").await;
+        assert_eq!(p["operation"], "reasoning");
+        assert_eq!(p["payload"], json!({ "effort": null }));
+        assert_eq!(p["expected_generation"], 7);
+        gw.reply(
+            &id,
+            json!({ "session_id": "s1", "operation": "reasoning", "revision": 6 }),
+        );
+    });
+    assert!(matches!(out, MutateOutcome::Applied(_)), "{out:?}");
+
+    // Renames are not generation-fenced, even when a generation is known.
+    let intent = MutationIntent::new("s1", Mutation::Rename("x".into()));
+    let (_, ()) = tokio::join!(mutate(&sup, &intent, 6, Some(7)), async {
+        let (id, p) = gw.expect_call("session.mutate").await;
+        assert!(
+            p.get("expected_generation").is_none_or(|g| g.is_null()),
+            "{p}"
+        );
+        gw.reply(
+            &id,
+            json!({ "session_id": "s1", "operation": "rename", "revision": 7 }),
+        );
+    });
+}
+
+#[tokio::test]
+async fn a_pick_mid_turn_comes_back_deferred_not_applied() {
+    let (sup, _rx, mut gw) = started().await;
+    let intent = MutationIntent::new("s1", Mutation::Reasoning(Some("low".into())));
+    let (out, ()) = tokio::join!(mutate(&sup, &intent, 4, Some(2)), async {
+        let (id, _) = gw.expect_call("session.mutate").await;
+        gw.reply(
+            &id,
+            json!({ "session_id": "s1", "operation": "reasoning", "status": "deferred", "revision": 5 }),
+        );
+    });
+    assert!(matches!(out, MutateOutcome::Deferred(_)), "{out:?}");
 }

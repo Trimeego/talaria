@@ -97,6 +97,33 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             .expect("archived rows");
         s.apply_lists(g, &rows, &[], &old);
         s.show_archived = std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "archived");
+        let prov = |slug: &str, name: &str, models: &[&str]| talaria_core::app::ProviderModels {
+            slug: slug.into(),
+            name: name.into(),
+            models: models.iter().map(|m| (*m).to_owned()).collect(),
+            warning: None,
+        };
+        s.model_options = Some(talaria_core::app::ModelOptions {
+            model: "claude-sonnet-5-5".into(),
+            provider: "anthropic".into(),
+            providers: vec![
+                prov(
+                    "anthropic",
+                    "Anthropic",
+                    &[
+                        "claude-fable-5-2",
+                        "claude-opus-5-5",
+                        "claude-sonnet-5-5",
+                        "claude-haiku-5-5",
+                    ],
+                ),
+                prov(
+                    "openrouter",
+                    "OpenRouter",
+                    &["openai/gpt-5", "google/gemini-3-pro"],
+                ),
+            ],
+        });
     }));
 
     // A failed session and a working one, so the sidebar shows their markers.
@@ -237,6 +264,8 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
         v.title = Some("Add retry to the uploader".into());
         v.model = Some("claude-sonnet-5-5".into());
         v.cwd = Some("/Users/demo/code/uploader".into());
+        v.provider = Some("anthropic".into());
+        v.reasoning = Some("high".into());
         // Open the failed tool and the reasoning, as a reader would.
         let keys: Vec<_> = v
             .transcript

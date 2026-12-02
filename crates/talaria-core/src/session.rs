@@ -63,6 +63,9 @@ pub struct SessionView {
     pub session_id: String,
     pub title: Option<String>,
     pub model: Option<String>,
+    /// The provider serving `model`, and the reasoning effort pinned for this session (None: the profile's).
+    pub provider: Option<String>,
+    pub reasoning: Option<String>,
     /// The session's working directory, as the gateway reports it.
     pub cwd: Option<String>,
     /// Images queued on the gateway for the next message.
@@ -145,6 +148,8 @@ impl SessionView {
             session_id: session_id.to_owned(),
             title: None,
             model: None,
+            provider: None,
+            reasoning: None,
             cwd: None,
             attachments: Vec::new(),
             attach_error: None,
@@ -349,6 +354,10 @@ impl SessionView {
             self.title = s(&info, "title").or_else(|| self.title.take());
             self.model = s(&info, "model").or_else(|| self.model.take());
             self.cwd = s(&info, "cwd").or_else(|| self.cwd.take());
+            self.provider = s(&info, "provider").or_else(|| self.provider.take());
+            // A snapshot is the whole truth about the pin: absent means the profile's level.
+            // The real gateway reports "" for the profile's level, not null.
+            self.reasoning = s(&info, "reasoning_effort").filter(|e| !e.is_empty());
         }
 
         let queued_ids: Vec<&str> = snap.pending.iter().map(|p| p.input_id.as_str()).collect();
@@ -760,6 +769,42 @@ mod tests {
         });
         v.apply_snapshot(&s, Some(SnapshotReason::Gap));
         assert_eq!(delivery_of(&v, "other-in"), Some(Delivery::Queued));
+    }
+
+    #[test]
+    fn the_snapshot_says_which_provider_model_and_reasoning_the_session_has() {
+        let mut v = SessionView::new("s1");
+        let pinned = snap_with(|j| {
+            j["info"]["model"] = json!("m2");
+            j["info"]["provider"] = json!("anthropic");
+            j["info"]["reasoning_effort"] = json!("high");
+        });
+        v.apply_snapshot(&pinned, None);
+        assert_eq!(
+            (
+                v.model.as_deref(),
+                v.provider.as_deref(),
+                v.reasoning.as_deref()
+            ),
+            (Some("m2"), Some("anthropic"), Some("high"))
+        );
+        // Un-pinning is a snapshot that no longer carries the effort: it must not linger.
+        let unpinned = snap_with(|j| {
+            j["info"]["model"] = json!("m2");
+            j["info"]["reasoning_effort"] = Value::Null;
+        });
+        v.apply_snapshot(&unpinned, None);
+        assert_eq!(v.reasoning, None);
+        // A real gateway sends an empty string for "the profile's level".
+        v.apply_snapshot(&pinned, None);
+        let empty = snap_with(|j| j["info"]["reasoning_effort"] = json!(""));
+        v.apply_snapshot(&empty, None);
+        assert_eq!(v.reasoning, None);
+        assert_eq!(
+            v.provider.as_deref(),
+            Some("anthropic"),
+            "provider is kept when not restated"
+        );
     }
 
     #[test]

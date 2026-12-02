@@ -72,6 +72,47 @@ pub enum Section {
 pub const DEFAULT_PROFILE: &str = "default";
 
 /// One Hermes profile, as `profiles.list` reports it.
+/// One provider's models in the picker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderModels {
+    pub slug: String,
+    pub name: String,
+    pub models: Vec<String>,
+    pub warning: Option<String>,
+}
+
+/// What the model picker offers, with the session's live provider and model marked.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ModelOptions {
+    pub model: String,
+    pub provider: String,
+    pub providers: Vec<ProviderModels>,
+}
+
+impl ModelOptions {
+    pub fn from_result(r: &talaria_protocol::types::ModelOptionsResult) -> Self {
+        Self {
+            model: r.model.clone(),
+            provider: r.provider.clone(),
+            providers: r
+                .providers
+                .iter()
+                .filter(|p| !p.models.is_empty())
+                .map(|p| ProviderModels {
+                    slug: p.slug.clone(),
+                    name: if p.name.is_empty() {
+                        p.slug.clone()
+                    } else {
+                        p.name.clone()
+                    },
+                    models: p.models.clone(),
+                    warning: p.warning.clone().filter(|w| !w.is_empty()),
+                })
+                .collect(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProfileInfo {
     pub name: String,
@@ -125,6 +166,8 @@ pub struct AppState {
     /// Sessions only the hidden listing returns: archived (or otherwise hidden) by the user.
     pub archived: Vec<SessionRow>,
     pub show_archived: bool,
+    /// The provider/model inventory for the picker, once asked for.
+    pub model_options: Option<ModelOptions>,
     pub open: HashMap<String, SessionView>,
     pub selected: Option<String>,
     /// Composer drafts by session, kept while the user looks at another one.
@@ -151,6 +194,7 @@ impl AppState {
             scheduled: Vec::new(),
             archived: Vec::new(),
             show_archived: false,
+            model_options: None,
             open: HashMap::new(),
             selected: None,
             drafts: HashMap::new(),
@@ -399,6 +443,42 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_real_model_options_frame_parses_and_names_the_live_model() {
+        let raw = include_str!("../../talaria-gateway/tests/fixtures/live/model_options.json");
+        let r: talaria_protocol::types::ModelOptionsResult = serde_json::from_str(raw).unwrap();
+        let o = super::ModelOptions::from_result(&r);
+        assert_eq!(
+            (o.model.as_str(), o.provider.as_str()),
+            ("stub-model", "custom")
+        );
+        assert!(!o.providers.is_empty() && o.providers.iter().all(|p| !p.models.is_empty()));
+    }
+
+    #[test]
+    fn model_options_drop_empty_providers_and_blank_warnings() {
+        let r: talaria_protocol::types::ModelOptionsResult =
+            serde_json::from_value(serde_json::json!({
+                "model": "m1", "provider": "p1",
+                "providers": [
+                    {"slug": "p1", "name": "", "models": ["m1", "m2"], "warning": ""},
+                    {"slug": "p2", "name": "Empty", "models": []},
+                    {"slug": "p3", "name": "Three", "models": ["x"], "warning": "no key"}
+                ]
+            }))
+            .unwrap();
+        let o = super::ModelOptions::from_result(&r);
+        assert_eq!((o.model.as_str(), o.provider.as_str()), ("m1", "p1"));
+        let slugs: Vec<_> = o.providers.iter().map(|p| p.slug.as_str()).collect();
+        assert_eq!(slugs, ["p1", "p3"]);
+        assert_eq!(
+            o.providers[0].name, "p1",
+            "a blank name falls back to the slug"
+        );
+        assert_eq!(o.providers[0].warning, None);
+        assert_eq!(o.providers[1].warning.as_deref(), Some("no key"));
+    }
+
     #[test]
     fn profiles_list_default_first_and_skips_unsafe_names() {
         let v = serde_json::json!({"profiles": [

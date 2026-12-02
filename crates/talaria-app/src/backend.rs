@@ -443,17 +443,29 @@ async fn send_intent(sup: &Supervisor, ui: &Ui, intent: talaria_gateway::prompt:
 
 /// Runs a session edit with the revision the gateway reports now; a conflict refreshes the view.
 async fn edit(sup: &Supervisor, ui: &Ui, id: &str, m: Mutation) {
-    let revision = match sup.open_session(id).await {
+    let (revision, generation) = match sup.open_session(id).await {
         Ok(snap) => {
-            let r = snap.revision;
+            let r = (snap.revision, Some(snap.execution_generation));
             apply_snapshot(ui, id, snap);
             r
         }
         Err(e) => return tracing::warn!("edit: could not read the session: {e}"),
     };
     let intent = MutationIntent::new(id, m);
-    match mutate(sup, &intent, revision).await {
-        MutateOutcome::Applied(_) => refresh_list(sup, ui).await,
+    match mutate(sup, &intent, revision, generation).await {
+        MutateOutcome::Applied(_) => {
+            // The receipt carries no model or reasoning; the fresh snapshot does.
+            open(sup, ui, id).await;
+            refresh_list(sup, ui).await;
+        }
+        MutateOutcome::Deferred(_) => {
+            let id = id.to_owned();
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.session_mut(&id)
+                    .transcript
+                    .push_notice("The change takes effect after the current turn.")
+            }));
+        }
         MutateOutcome::Conflict { .. } => {
             // Someone else changed it first. The fresh snapshot is already in view; the user can retry.
             open(sup, ui, id).await;
@@ -605,6 +617,37 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         }
         Action::Archive { session_id } => {
             edit(sup, &ui, &session_id, Mutation::Archive(true)).await
+        }
+        Action::LoadModelOptions { session_id } => {
+            let params = talaria_protocol::types::ModelOptionsParams {
+                session_id: Some(session_id),
+                ..Default::default()
+            };
+            match sup
+                .call::<talaria_protocol::methods::ModelOptions>(&params)
+                .await
+            {
+                Ok(r) => {
+                    let o = talaria_core::app::ModelOptions::from_result(&r);
+                    let _ = ui.send(UiUpdate::new(move |s| s.model_options = Some(o)));
+                }
+                Err(e) => tracing::warn!("model.options: {e}"),
+            }
+        }
+        Action::SetModel {
+            session_id,
+            model,
+            provider,
+        } => {
+            let m = Mutation::Model {
+                model,
+                provider: Some(provider).filter(|p| !p.is_empty()),
+                reasoning: None,
+            };
+            edit(sup, &ui, &session_id, m).await
+        }
+        Action::SetReasoning { session_id, effort } => {
+            edit(sup, &ui, &session_id, Mutation::Reasoning(effort)).await
         }
         Action::Delete { session_id } => edit(sup, &ui, &session_id, Mutation::Delete).await,
         Action::Pin { session_id, pinned } => {

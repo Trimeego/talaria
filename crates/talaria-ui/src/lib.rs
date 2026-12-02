@@ -52,6 +52,21 @@ pub enum Action {
         session_id: String,
         path: String,
     },
+    /// Ask the gateway which providers and models the picker can offer for this session.
+    LoadModelOptions {
+        session_id: String,
+    },
+    /// Switch this session's model (fenced on its revision and generation; deferred mid-turn).
+    SetModel {
+        session_id: String,
+        model: String,
+        provider: String,
+    },
+    /// Pin this session's reasoning effort; `None` returns it to the profile's.
+    SetReasoning {
+        session_id: String,
+        effort: Option<String>,
+    },
     /// Connect a profile's gateway if it is not connected, and remember it as the one on screen.
     ConnectProfile,
     Interrupt {

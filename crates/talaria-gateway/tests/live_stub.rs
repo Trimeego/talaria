@@ -245,3 +245,106 @@ async fn list_ids(sup: &Supervisor) -> Vec<String> {
     }
     all
 }
+
+#[tokio::test]
+#[ignore = "needs hermes, python3 and a prepared temp HERMES_HOME"]
+async fn model_options_and_reasoning_and_model_picks_work_on_a_real_gateway() {
+    use talaria_gateway::mutate::{mutate, MutateOutcome, Mutation, MutationIntent};
+    use talaria_protocol::{methods::ModelOptions, types::ModelOptionsParams};
+
+    let home = home();
+    std::fs::write(
+        home.join("config.yaml"),
+        format!("model:\n  provider: custom\n  default: stub-model\n  base_url: http://127.0.0.1:{PORT}/v1\n  api_key: stub\n"),
+    )
+    .unwrap();
+    let attacher = LocalAttacher {
+        env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
+        timeout: Duration::from_secs(90),
+        ..LocalAttacher::default()
+    };
+    let (sup, mut rx) = Supervisor::spawn(WsConnector { attacher }, SupervisorConfig::default());
+    wait_connected(&mut rx).await;
+    let params: CanonicalCreateParams = serde_json::from_value(json!({})).unwrap();
+    let sid = sup
+        .call::<SessionCreate>(&params)
+        .await
+        .expect("create")
+        .session_id;
+
+    let opts = sup
+        .call::<ModelOptions>(&ModelOptionsParams {
+            session_id: Some(sid.clone()),
+            ..Default::default()
+        })
+        .await
+        .expect("model.options");
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/live");
+    std::fs::create_dir_all(&fixtures).unwrap();
+    std::fs::write(
+        fixtures.join("model_options.json"),
+        serde_json::to_string_pretty(&opts).unwrap(),
+    )
+    .unwrap();
+    eprintln!(
+        "model.options: model={} provider={} providers={}",
+        opts.model,
+        opts.provider,
+        opts.providers.len()
+    );
+    assert!(!opts.model.is_empty(), "the session's live model is named");
+
+    // Reasoning: pin, read back from a fresh snapshot, then return to the profile's.
+    let effort = |s: &talaria_protocol::types::CanonicalSnapshot| {
+        serde_json::to_value(&s.info).unwrap()["reasoning_effort"].clone()
+    };
+    // An unpinned session reports "" (the profile's level), as observed on a real gateway.
+    for (pick, expect) in [(Some("high"), json!("high")), (None, json!(""))] {
+        let snap = sup.open_session(&sid).await.expect("open");
+        let intent = MutationIntent::new(&sid, Mutation::Reasoning(pick.map(Into::into)));
+        let out = mutate(
+            &sup,
+            &intent,
+            snap.revision,
+            Some(snap.execution_generation),
+        )
+        .await;
+        assert!(
+            matches!(out, MutateOutcome::Applied(_)),
+            "{pick:?}: {out:?}"
+        );
+        let after = sup.open_session(&sid).await.expect("reopen");
+        assert_eq!(effort(&after), expect, "after {pick:?}");
+    }
+
+    // A model pick, to the model already in use (a real, valid choice that needs no credentials).
+    let snap = sup.open_session(&sid).await.expect("open");
+    let intent = MutationIntent::new(
+        &sid,
+        Mutation::Model {
+            model: opts.model.clone(),
+            provider: Some(opts.provider.clone()).filter(|p| !p.is_empty()),
+            reasoning: None,
+        },
+    );
+    let out = mutate(
+        &sup,
+        &intent,
+        snap.revision,
+        Some(snap.execution_generation),
+    )
+    .await;
+    eprintln!("model pick: {out:?}");
+    assert!(
+        matches!(out, MutateOutcome::Applied(_) | MutateOutcome::Deferred(_)),
+        "{out:?}"
+    );
+    sup.shutdown();
+    let _ = tokio::process::Command::new("hermes")
+        .args(["gateway", "stop"])
+        .env("HERMES_HOME", &home)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
+}
