@@ -154,19 +154,39 @@ async fn refresh_list(sup: &Supervisor, ui: &UnboundedSender<UiUpdate>) {
         let _ = gen_tx.send(s.begin_list_refresh());
     }));
     let Ok(generation) = gen_rx.await else { return };
-    let Ok(params) =
-        serde_json::from_value::<CanonicalListParams>(serde_json::json!({ "limit": 200 }))
-    else {
-        return;
+    // The gateway keeps live sessions and stored history apart, and hides archived ones unless asked.
+    let list = |scope: &'static str, hidden: bool| async move {
+        let params: CanonicalListParams = serde_json::from_value(
+            serde_json::json!({ "limit": 200, "scope": scope, "include_hidden": hidden }),
+        )
+        .map_err(|e| e.to_string())?;
+        sup.call::<SessionList>(&params)
+            .await
+            .map(|l| l.sessions)
+            .map_err(|e| e.to_string())
     };
-    match sup.call::<SessionList>(&params).await {
-        Ok(list) => {
-            let _ = ui.send(UiUpdate::new(move |s| {
-                s.apply_list(generation, &list.sessions);
-            }));
-        }
-        Err(e) => tracing::warn!("session.list failed: {e}"),
-    }
+    let (live, stored, hidden) = tokio::join!(
+        list("live", false),
+        list("stored", false),
+        list("stored", true)
+    );
+    // The live list is what makes the app useful; the others only add history, so their failure is
+    // logged and shown as an empty list rather than as a blank sidebar.
+    let live = match live {
+        Ok(v) => v,
+        Err(e) => return tracing::warn!("session.list (live) failed: {e}"),
+    };
+    let stored = stored.unwrap_or_else(|e| {
+        tracing::warn!("session.list (stored) failed: {e}");
+        Vec::new()
+    });
+    let hidden = hidden.unwrap_or_else(|e| {
+        tracing::warn!("session.list (stored, hidden) failed: {e}");
+        Vec::new()
+    });
+    let _ = ui.send(UiUpdate::new(move |s| {
+        s.apply_lists(generation, &live, &stored, &hidden);
+    }));
 }
 
 async fn open(sup: &Supervisor, ui: &UnboundedSender<UiUpdate>, id: &str) {

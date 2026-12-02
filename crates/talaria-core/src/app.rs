@@ -75,6 +75,9 @@ pub struct AppState {
     pub sessions: Vec<SessionRow>,
     /// Scheduled-task sessions the last refresh returned. Not shown in Recents; for a Scheduled view.
     pub scheduled: Vec<SessionRow>,
+    /// Sessions only the hidden listing returns: archived (or otherwise hidden) by the user.
+    pub archived: Vec<SessionRow>,
+    pub show_archived: bool,
     pub open: HashMap<String, SessionView>,
     pub selected: Option<String>,
     /// Composer drafts by session, kept while the user looks at another one.
@@ -96,10 +99,36 @@ impl AppState {
     /// Merges a list response. A response from an older refresh is dropped. Local running/title state
     /// of an open session wins over a list row that may be older than the events already applied.
     pub fn apply_list(&mut self, generation: u64, rows: &[CanonicalSessionListRow]) -> bool {
+        self.apply_lists(generation, rows, &[], &[])
+    }
+
+    /// Merges the gateway's three views of sessions: those it holds live, its stored history, and
+    /// stored history including hidden rows. The live and stored sets do not overlap on a real
+    /// gateway, so Recents is their union. Rows only the hidden listing returns are the archived ones.
+    pub fn apply_lists(
+        &mut self,
+        generation: u64,
+        live: &[CanonicalSessionListRow],
+        stored: &[CanonicalSessionListRow],
+        stored_with_hidden: &[CanonicalSessionListRow],
+    ) -> bool {
         if generation != self.list_generation {
             return false;
         }
-        let all: Vec<SessionRow> = rows.iter().map(SessionRow::from).collect();
+        let mut seen: std::collections::HashSet<&str> =
+            live.iter().map(|r| r.session_id.as_str()).collect();
+        let mut all: Vec<SessionRow> = live.iter().map(SessionRow::from).collect();
+        for r in stored {
+            if seen.insert(r.session_id.as_str()) {
+                all.push(SessionRow::from(r));
+            }
+        }
+        let visible: std::collections::HashSet<&str> = seen;
+        self.archived = stored_with_hidden
+            .iter()
+            .filter(|r| !visible.contains(r.session_id.as_str()))
+            .map(SessionRow::from)
+            .collect();
         self.scheduled = all.iter().filter(|r| r.is_scheduled()).cloned().collect();
         let mut next: Vec<SessionRow> = all.into_iter().filter(SessionRow::is_recent).collect();
         for r in &mut next {
@@ -304,6 +333,27 @@ mod tests {
         );
         let ids: Vec<&str> = a.sessions.iter().map(|r| r.session_id.as_str()).collect();
         assert_eq!(ids, ["c", "b", "a"]);
+    }
+
+    #[test]
+    fn recents_is_live_plus_stored_and_archived_is_what_only_the_hidden_list_adds() {
+        let mut a = AppState::new();
+        let g = a.begin_list_refresh();
+        let live = [row("l1", "Live", 5.0, false)];
+        let stored = [
+            row("s1", "Stored", 4.0, false),
+            row("l1", "Live (dup)", 5.0, false),
+        ];
+        let hidden = [
+            row("s1", "Stored", 4.0, false),
+            row("old", "Archived one", 1.0, false),
+        ];
+        assert!(a.apply_lists(g, &live, &stored, &hidden));
+        let ids: Vec<&str> = a.sessions.iter().map(|r| r.session_id.as_str()).collect();
+        assert_eq!(ids, ["l1", "s1"], "a session in both lists appears once");
+        assert_eq!(a.sessions[0].title, "Live", "the live row wins");
+        assert_eq!(a.archived.len(), 1);
+        assert_eq!(a.archived[0].session_id, "old");
     }
 
     #[test]

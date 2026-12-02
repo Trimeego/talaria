@@ -82,7 +82,21 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             runtime: Box::new(runtime),
         }));
         let g = s.begin_list_refresh();
-        s.apply_list(g, &rows);
+        let old: Vec<talaria_protocol::types::CanonicalSessionListRow> =
+            serde_json::from_value(json!([
+                row("old1", "Draft the vendor email", "", 1.0, false, false),
+                row(
+                    "old2",
+                    "Old spike: websocket fan-out",
+                    "",
+                    0.5,
+                    false,
+                    false
+                )
+            ]))
+            .expect("archived rows");
+        s.apply_lists(g, &rows, &[], &old);
+        s.show_archived = std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "archived");
     }));
 
     // A failed session and a working one, so the sidebar shows their markers.

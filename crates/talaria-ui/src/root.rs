@@ -375,7 +375,13 @@ impl Root {
             Some(ConnState::Reconnecting { .. }) => ("Reconnecting…", THEME.working),
             Some(ConnState::Failed { .. }) => ("Not connected", THEME.error),
         };
-        let sections = state.sidebar_sections();
+        let show_archived = state.show_archived;
+        let archived: Vec<SessionRow> = state.archived.clone();
+        let sections = if show_archived {
+            Vec::new()
+        } else {
+            state.sidebar_sections()
+        };
         let model = self.model.clone();
         let mut list = div().id("session-list").flex_1().overflow_y_scroll();
         for (section, rows) in sections {
@@ -460,6 +466,78 @@ impl Root {
                 );
             }
         }
+        if show_archived {
+            list = list.child(
+                div()
+                    .px_3()
+                    .pt_3()
+                    .pb_1()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(THEME.muted)
+                    .child("ARCHIVED"),
+            );
+            if archived.is_empty() {
+                list = list.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .text_sm()
+                        .text_color(THEME.muted)
+                        .child("Nothing is archived."),
+                );
+            }
+            for r in archived {
+                let id = r.session_id.clone();
+                let restore_id = id.clone();
+                let model = model.clone();
+                let restore_model = model.clone();
+                let title = if r.title.is_empty() {
+                    "Untitled".to_owned()
+                } else {
+                    r.title.clone()
+                };
+                list = list.child(
+                    div()
+                        .id(SharedString::from(format!("arch-row-{}", r.session_id)))
+                        .cursor_pointer()
+                        .px_3()
+                        .py_2()
+                        .flex()
+                        .gap_2()
+                        .items_center()
+                        .hover(|d| d.bg(THEME.panel))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(THEME.muted)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("restore-{}", r.session_id)))
+                                .cursor_pointer()
+                                .text_xs()
+                                .underline()
+                                .text_color(THEME.text)
+                                .child("Restore")
+                                .on_click(move |_, _, cx| {
+                                    cx.stop_propagation();
+                                    restore_model.read(cx).dispatch(Action::Unarchive {
+                                        session_id: restore_id.clone(),
+                                    })
+                                }),
+                        )
+                        .on_click(move |_, _, cx| {
+                            model.read(cx).dispatch(Action::Select(id.clone()))
+                        }),
+                );
+            }
+        }
+        let archived_count = self.model.read(cx).state.archived.len();
+        let toggle_model = self.model.clone();
         div()
             .w(px(280.))
             .h_full()
@@ -499,6 +577,28 @@ impl Root {
                     ),
             )
             .child(list)
+            .child(
+                div()
+                    .id("toggle-archived")
+                    .cursor_pointer()
+                    .px_3()
+                    .py_2()
+                    .border_t_1()
+                    .border_color(THEME.border)
+                    .text_sm()
+                    .text_color(THEME.muted)
+                    .hover(|d| d.text_color(THEME.text))
+                    .child(if show_archived {
+                        "← Back to sessions".to_owned()
+                    } else {
+                        format!("Archived ({archived_count})")
+                    })
+                    .on_click(move |_, _, cx| {
+                        toggle_model.update(cx, |m, cx| {
+                            m.update_state(cx, |st| st.show_archived = !st.show_archived)
+                        })
+                    }),
+            )
             .child(
                 div()
                     .px_3()
