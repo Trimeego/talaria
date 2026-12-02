@@ -67,6 +67,19 @@ pub enum Action {
         session_id: String,
         effort: Option<String>,
     },
+    /// Ask for completions of the `/` text in a session's composer. `seq` orders the requests.
+    Complete {
+        session_id: String,
+        text: String,
+        seq: u64,
+    },
+    /// Run a typed `/command` on the gateway. `queued`: the session is mid-turn, so anything the
+    /// command sends to the agent waits its turn.
+    Slash {
+        session_id: String,
+        text: String,
+        queued: bool,
+    },
     /// Connect a profile's gateway if it is not connected, and remember it as the one on screen.
     ConnectProfile,
     Interrupt {

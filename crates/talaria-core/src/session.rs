@@ -35,6 +35,7 @@ pub struct PendingInput {
     pub input_id: String,
     pub text: String,
     pub queued: bool,
+    pub display: Option<String>,
     pub status: InputStatus,
 }
 
@@ -189,8 +190,20 @@ impl SessionView {
     /// Records a message the user is sending and returns the intent to submit. The intent keeps its
     /// `input_id` through every retry.
     pub fn submit(&mut self, text: &str, queued: bool) -> PromptIntent {
+        self.submit_shown(text, None, queued)
+    }
+
+    /// Like `submit`, but the transcript shows `display` instead of `text` (a skill's invocation, not
+    /// its model-facing body).
+    pub fn submit_shown(
+        &mut self,
+        text: &str,
+        display: Option<String>,
+        queued: bool,
+    ) -> PromptIntent {
         let mut intent = PromptIntent::new(&self.session_id, text);
         intent.queued = queued;
+        intent.display = display;
         self.adopt_intent(&intent, InputStatus::Sending, Delivery::Sending);
         // The gateway sends queued images with the next message, so the chips are spent.
         self.attachments.clear();
@@ -217,12 +230,16 @@ impl SessionView {
     }
 
     fn adopt_intent(&mut self, intent: &PromptIntent, status: InputStatus, delivery: Delivery) {
-        self.transcript
-            .push_user(&intent.text, delivery, Some(intent.input_id.clone()));
+        self.transcript.push_user(
+            intent.display.as_deref().unwrap_or(&intent.text),
+            delivery,
+            Some(intent.input_id.clone()),
+        );
         self.inputs.push(PendingInput {
             input_id: intent.input_id.clone(),
             text: intent.text.clone(),
             queued: intent.queued,
+            display: intent.display.clone(),
             status,
         });
     }
@@ -236,6 +253,7 @@ impl SessionView {
                 input_id: i.input_id.clone(),
                 text: i.text.clone(),
                 queued: i.queued,
+                display: i.display.clone(),
             })
     }
 
@@ -380,8 +398,11 @@ impl SessionView {
                     InputStatus::Queued { .. } => Delivery::Queued,
                     InputStatus::Failed(m) => Delivery::Failed(m.clone()),
                 };
-                self.transcript
-                    .push_user(&i.text, delivery, Some(i.input_id.clone()));
+                self.transcript.push_user(
+                    i.display.as_deref().unwrap_or(&i.text),
+                    delivery,
+                    Some(i.input_id.clone()),
+                );
             }
             // Queued inputs from other clients appear too.
             for p in &snap.pending {
@@ -392,6 +413,7 @@ impl SessionView {
                         input_id: p.input_id.clone(),
                         text: p.text.clone(),
                         queued: true,
+                        display: None,
                         status: InputStatus::Queued {
                             admission_id: p.admission_id.clone(),
                         },
@@ -769,6 +791,37 @@ mod tests {
         });
         v.apply_snapshot(&s, Some(SnapshotReason::Gap));
         assert_eq!(delivery_of(&v, "other-in"), Some(Delivery::Queued));
+    }
+
+    #[test]
+    fn a_skill_is_shown_by_its_invocation_while_its_body_is_what_is_sent() {
+        let mut v = SessionView::new("s1");
+        let intent = v.submit_shown(
+            "SKILL BODY: do the thing",
+            Some("/work fix it".into()),
+            false,
+        );
+        assert_eq!(intent.text, "SKILL BODY: do the thing");
+        let shown: Vec<_> = v
+            .transcript
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::User { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shown, ["/work fix it"], "scaffolding is never shown");
+        // A retry rebuilds the intent with the same body and the same display.
+        let again = v.intent_for(&intent.input_id).unwrap();
+        assert_eq!(
+            (again.text.as_str(), again.display.as_deref()),
+            ("SKILL BODY: do the thing", Some("/work fix it"))
+        );
+        // And it survives being saved and restored after a restart.
+        let rec: crate::store::IntentRecord = (&again).into();
+        let back: PromptIntent = rec.into();
+        assert_eq!(back.display.as_deref(), Some("/work fix it"));
     }
 
     #[test]

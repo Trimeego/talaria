@@ -32,6 +32,8 @@ pub struct PromptIntent {
     pub text: String,
     /// Queue behind the running turn instead of interrupting it.
     pub queued: bool,
+    /// What to show in the transcript when `text` is model-facing scaffolding (a skill's body).
+    pub display: Option<String>,
 }
 
 impl PromptIntent {
@@ -41,6 +43,7 @@ impl PromptIntent {
             input_id: uuid::Uuid::new_v4().to_string(),
             text: text.into(),
             queued: false,
+            display: None,
         }
     }
 

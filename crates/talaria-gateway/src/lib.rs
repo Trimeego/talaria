@@ -8,6 +8,7 @@ pub mod error;
 pub mod mutate;
 pub mod prompt;
 pub mod rpc;
+pub mod slash;
 pub mod supervisor;
 pub mod transport;
 

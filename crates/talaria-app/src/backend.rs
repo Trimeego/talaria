@@ -483,6 +483,118 @@ async fn edit(sup: &Supervisor, ui: &Ui, id: &str, m: Mutation) {
     }
 }
 
+/// Adds the user's message (shown as `display` when given) and sends it. The row and its `input_id`
+/// exist, and are on disk, before any network call.
+async fn submit(
+    sup: &Supervisor,
+    ui: &Ui,
+    session_id: &str,
+    text: String,
+    display: Option<String>,
+    queued: bool,
+) {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let sid = session_id.to_owned();
+    let _ = ui.send(UiUpdate::new(move |s| {
+        let _ = tx.send(s.session_mut(&sid).submit_shown(&text, display, queued));
+    }));
+    if let Ok(intent) = rx.await {
+        persist(ui);
+        send_intent(sup, ui, intent).await;
+    }
+}
+
+fn notice(ui: &Ui, id: &str, text: String) {
+    let id = id.to_owned();
+    let _ = ui.send(UiUpdate::new(move |s| {
+        s.session_mut(&id).transcript.push_notice(&text)
+    }));
+}
+
+/// Runs a typed `/command` the way the gateway defines it, and acts on what it answers.
+async fn run_slash(sup: &Supervisor, ui: &Ui, id: &str, text: &str, queued: bool, depth: u8) {
+    use talaria_gateway::slash::{self, Directive};
+    let Some(parsed) = slash::parse(text) else {
+        return notice(
+            ui,
+            id,
+            "Type a command name after the slash, or / to list them.".into(),
+        );
+    };
+    if let Some(why) = slash::not_in_talaria(&parsed.name) {
+        return notice(ui, id, why);
+    }
+    match slash::run(sup, id, &parsed).await {
+        Ok(out) => {
+            // A command can change the session (model, title, a branch). Read it again first: a fresh
+            // snapshot rebuilds the transcript, which would drop a notice added before it.
+            if !matches!(out.directive, Directive::Alias(_)) {
+                open(sup, ui, id).await;
+            }
+            match out.directive {
+                Directive::Output(t) => {
+                    let body = if t.trim().is_empty() {
+                        format!("/{}: no output", parsed.name)
+                    } else {
+                        t
+                    };
+                    notice(
+                        ui,
+                        id,
+                        match out.warning {
+                            Some(w) => format!("warning: {w}\n{body}"),
+                            None => body,
+                        },
+                    );
+                }
+                Directive::Alias(target) if depth < 3 => {
+                    let again = if parsed.arg.is_empty() {
+                        format!("/{target}")
+                    } else {
+                        format!("/{target} {}", parsed.arg)
+                    };
+                    Box::pin(run_slash(sup, ui, id, &again, queued, depth + 1)).await;
+                }
+                Directive::Alias(_) => {
+                    notice(ui, id, "That command points around in a circle.".into())
+                }
+                Directive::Prefill { message, notice: n } => {
+                    if let Some(n) = n {
+                        notice(ui, id, n);
+                    }
+                    let id = id.to_owned();
+                    let _ = ui.send(UiUpdate::new(move |s| s.prefill = Some((id, message))));
+                }
+                Directive::Send {
+                    message,
+                    display,
+                    notice: n,
+                } => {
+                    if let Some(n) = n {
+                        notice(ui, id, n);
+                    }
+                    // `display` is what the user sees; `message` may be a skill's scaffolding.
+                    let shown = display.or_else(|| Some(text.to_owned()));
+                    submit(sup, ui, id, message, shown, queued).await;
+                }
+            }
+        }
+        Err(talaria_gateway::error::GatewayError::Rpc(e))
+            if e.reason() == Some("unsupported_command") =>
+        {
+            notice(
+                ui,
+                id,
+                format!(
+                    "There is no command /{}. Type / to see the list.",
+                    parsed.name
+                ),
+            );
+        }
+        Err(e) => notice(ui, id, format!("/{} failed: {e}", parsed.name)),
+    }
+}
+
 async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
     let sup = &*sup;
     match action {
@@ -527,18 +639,29 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             session_id,
             text,
             queued,
+        } => submit(sup, &ui, &session_id, text, None, queued).await,
+        Action::Complete {
+            session_id,
+            text,
+            seq,
         } => {
-            // The row and its input_id exist before any network call.
-            let (tx, rx) = tokio::sync::oneshot::channel();
-            let sid = session_id.clone();
-            let _ = ui.send(UiUpdate::new(move |s| {
-                let _ = tx.send(s.session_mut(&sid).submit(&text, queued));
-            }));
-            if let Ok(intent) = rx.await {
-                persist(&ui); // on disk before the first network attempt
-                send_intent(sup, &ui, intent).await;
+            if let Ok(completions) =
+                talaria_gateway::slash::complete(sup, Some(&session_id), &text).await
+            {
+                let menu = talaria_core::app::SlashMenu {
+                    session_id,
+                    text,
+                    seq,
+                    completions,
+                };
+                let _ = ui.send(UiUpdate::new(move |s| s.set_slash_menu(menu)));
             }
         }
+        Action::Slash {
+            session_id,
+            text,
+            queued,
+        } => run_slash(sup, &ui, &session_id, &text, queued, 0).await,
         Action::RetryInput {
             session_id,
             input_id,

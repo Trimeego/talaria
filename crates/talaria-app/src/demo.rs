@@ -97,6 +97,32 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             .expect("archived rows");
         s.apply_lists(g, &rows, &[], &old);
         s.show_archived = std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "archived");
+        // `TALARIA_DEMO=slash`: "/mo" typed in the open session, with the gateway's real-shaped answer.
+        if std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "slash") {
+            let cand = |t: &str, m: &str| talaria_gateway::slash::Candidate {
+                text: t.into(),
+                display: format!("/{t}"),
+                meta: m.into(),
+                kind: Some("command".into()),
+            };
+            s.drafts.insert("ask".into(), "/mo".into());
+            s.slash = Some(talaria_core::app::SlashMenu {
+                session_id: "ask".into(),
+                text: "/mo".into(),
+                seq: 1,
+                completions: talaria_gateway::slash::Completions {
+                    replace_from: 1,
+                    items: vec![
+                        cand(
+                            "model",
+                            "Switch model (session-scoped; --global to persist)",
+                        ),
+                        cand("moa", "Run one prompt through the Mixture of Agents preset"),
+                        cand("memory", "Review pending memory writes / toggle memory"),
+                    ],
+                },
+            });
+        }
         let prov = |slug: &str, name: &str, models: &[&str]| talaria_core::app::ProviderModels {
             slug: slug.into(),
             name: name.into(),

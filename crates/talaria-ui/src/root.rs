@@ -43,6 +43,10 @@ pub struct Root {
     confirm_delete: Option<String>,
     /// Session whose model/reasoning picker is open.
     picker_for: Option<String>,
+    /// Slash completion: the request counter, the highlighted row, and text whose menu was dismissed.
+    slash_seq: u64,
+    slash_sel: usize,
+    slash_dismissed: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -87,32 +91,41 @@ impl Root {
                 this.composer.update(cx, |c, cx| c.set_text(&next, cx));
                 this.draft_for = selected;
             }
+            // A command (`/undo`) asked for text in the composer.
+            let wanted = model.update(cx, |m, _| {
+                let here = m.state.selected.clone();
+                match &m.state.prefill {
+                    Some((id, _)) if Some(id) == here.as_ref() => m.state.prefill.take(),
+                    _ => None,
+                }
+            });
+            if let Some((_, text)) = wanted {
+                this.composer.update(cx, |c, cx| c.set_text(&text, cx));
+            }
+            this.sync_menu(cx);
             cx.notify();
         })];
         subs.push(
-            cx.subscribe(&composer, |this, composer, ev: &ComposerEvent, cx| {
+            cx.subscribe(&composer, |this, _composer, ev: &ComposerEvent, cx| {
                 let selected = this.model.read(cx).state.selected.clone();
                 let Some(session_id) = selected else { return };
                 match ev {
-                    ComposerEvent::Submit(text) => {
-                        let queued = this
-                            .model
-                            .read(cx)
-                            .state
-                            .open
-                            .get(&session_id)
-                            .is_some_and(|v| v.running);
-                        let draft_session = session_id.clone();
-                        this.model.read(cx).dispatch(Action::Submit {
-                            session_id,
-                            text: text.clone(),
-                            queued,
-                        });
-                        composer.update(cx, |c, cx| c.clear(cx));
-                        this.model.read(cx).dispatch(Action::Draft {
-                            session_id: draft_session,
-                            text: String::new(),
-                        });
+                    ComposerEvent::Submit(text) => this.submit_composer(text.clone(), cx),
+                    ComposerEvent::Changed(text) => this.on_composer_changed(text, cx),
+                    ComposerEvent::MenuMove(d) => {
+                        let n = this.menu_items(cx).len();
+                        if n > 0 {
+                            this.slash_sel = (this.slash_sel as i64 + i64::from(*d))
+                                .rem_euclid(n as i64)
+                                as usize;
+                        }
+                        cx.notify();
+                    }
+                    ComposerEvent::MenuAccept => this.accept_menu(None, cx),
+                    ComposerEvent::MenuDismiss => {
+                        this.slash_dismissed = Some(this.composer.read(cx).text().to_owned());
+                        this.sync_menu(cx);
+                        cx.notify();
                     }
                     ComposerEvent::Interrupt => {
                         let running = this
@@ -135,6 +148,9 @@ impl Root {
         );
         subs.push(
             cx.subscribe(&rename_box, |this, rename_box, ev: &ComposerEvent, cx| {
+                if !matches!(ev, ComposerEvent::Submit(_)) {
+                    return;
+                }
                 let Some(session_id) = this.renaming.take() else {
                     return;
                 };
@@ -161,12 +177,195 @@ impl Root {
             last_selected: None,
             draft_for: None,
             confirm_delete: None,
+            slash_seq: 0,
+            slash_sel: 0,
+            slash_dismissed: None,
             // `TALARIA_DEMO=picker` opens it on the demo session, for looking at it.
             picker_for: std::env::var("TALARIA_DEMO")
                 .is_ok_and(|v| v == "picker")
                 .then(|| "ask".to_owned()),
             _subs: subs,
         }
+    }
+
+    /// The completions to show now: the gateway's answer for this session, while the typed text still
+    /// extends what it answered, unless the user dismissed the menu for this text.
+    fn menu_items(&self, cx: &App) -> Vec<talaria_gateway::slash::Candidate> {
+        let st = &self.model.read(cx).state;
+        let Some(sel) = st.selected.as_deref() else {
+            return Vec::new();
+        };
+        let Some(menu) = st.slash.as_ref().filter(|m| m.session_id == sel) else {
+            return Vec::new();
+        };
+        let typed = self.composer.read(cx).text();
+        if !talaria_gateway::slash::completing(typed)
+            || !typed.starts_with(&menu.text)
+            || self.slash_dismissed.as_deref() == Some(typed)
+        {
+            return Vec::new();
+        }
+        menu.completions.items.iter().take(10).cloned().collect()
+    }
+
+    /// Tells the composer whether a menu is open, so it routes arrows, Tab, Enter and Esc to it.
+    fn sync_menu(&mut self, cx: &mut Context<Self>) {
+        let open = !self.menu_items(cx).is_empty();
+        if self.composer.read(cx).menu_open() != open {
+            self.composer.update(cx, |c, _| c.set_menu(open));
+        }
+    }
+
+    fn on_composer_changed(&mut self, text: &str, cx: &mut Context<Self>) {
+        let Some(session_id) = self.model.read(cx).state.selected.clone() else {
+            return;
+        };
+        if self.slash_dismissed.as_deref() != Some(text) {
+            self.slash_dismissed = None;
+            if talaria_gateway::slash::completing(text) {
+                self.slash_seq += 1;
+                self.slash_sel = 0;
+                self.model.read(cx).dispatch(Action::Complete {
+                    session_id,
+                    text: text.to_owned(),
+                    seq: self.slash_seq,
+                });
+            }
+        }
+        self.sync_menu(cx);
+        cx.notify();
+    }
+
+    /// Accept a completion row (the highlighted one when `index` is None). If the text already is that
+    /// command, Enter means send it.
+    fn accept_menu(&mut self, index: Option<usize>, cx: &mut Context<Self>) {
+        let items = self.menu_items(cx);
+        let Some(item) = items.get(
+            index
+                .unwrap_or(self.slash_sel)
+                .min(items.len().saturating_sub(1)),
+        ) else {
+            return;
+        };
+        let typed = self.composer.read(cx).text().to_owned();
+        let Some(menu) = self.model.read(cx).state.slash.clone() else {
+            return;
+        };
+        let tail: String = typed.chars().skip(menu.completions.replace_from).collect();
+        if tail == item.text && index.is_none() {
+            return self.submit_composer(typed.trim().to_owned(), cx);
+        }
+        let next = talaria_gateway::slash::accept(&typed, &menu.completions, item);
+        self.composer.update(cx, |c, cx| c.set_text(&next, cx));
+        self.on_composer_changed(&next, cx);
+    }
+
+    /// Sends what the composer holds: a message, or a `/command`.
+    fn submit_composer(&mut self, text: String, cx: &mut Context<Self>) {
+        let Some(session_id) = self.model.read(cx).state.selected.clone() else {
+            return;
+        };
+        let queued = self
+            .model
+            .read(cx)
+            .state
+            .open
+            .get(&session_id)
+            .is_some_and(|v| v.running);
+        let model = self.model.clone();
+        let parsed = talaria_gateway::slash::parse(&text);
+        match parsed {
+            // The model picker is ours, so a bare /model opens it instead of asking the gateway.
+            Some(p) if p.name == "model" && p.arg.is_empty() => {
+                self.picker_for = Some(session_id.clone());
+                model.read(cx).dispatch(Action::LoadModelOptions {
+                    session_id: session_id.clone(),
+                });
+            }
+            Some(p) if matches!(p.name.as_str(), "new" | "reset") && p.arg.is_empty() => {
+                model.read(cx).dispatch(Action::NewSession { cwd: None });
+            }
+            Some(_) => model.read(cx).dispatch(Action::Slash {
+                session_id: session_id.clone(),
+                text,
+                queued,
+            }),
+            None => model.read(cx).dispatch(Action::Submit {
+                session_id: session_id.clone(),
+                text,
+                queued,
+            }),
+        }
+        self.composer.update(cx, |c, cx| c.clear(cx));
+        self.slash_dismissed = None;
+        self.sync_menu(cx);
+        model.read(cx).dispatch(Action::Draft {
+            session_id,
+            text: String::new(),
+        });
+        cx.notify();
+    }
+
+    fn slash_menu_view(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let items = self.menu_items(cx);
+        if items.is_empty() {
+            return None;
+        }
+        let sel = self.slash_sel.min(items.len() - 1);
+        let rows: Vec<_> = items
+            .into_iter()
+            .enumerate()
+            .map(|(i, it)| {
+                let on = i == sel;
+                div()
+                    .id(("slash", i))
+                    .cursor_pointer()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .flex()
+                    .gap_3()
+                    .items_baseline()
+                    .when(on, |d| d.bg(THEME.user_bg))
+                    .hover(|s| s.bg(THEME.user_bg))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_sm()
+                            .font_weight(if on {
+                                FontWeight::BOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(THEME.text)
+                            .child(it.display.clone()),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(THEME.muted)
+                            .child(it.meta.clone()),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.accept_menu(Some(i), cx)))
+            })
+            .collect();
+        Some(
+            div()
+                .id("slash-menu")
+                .max_h(px(220.))
+                .overflow_y_scroll()
+                .p_1()
+                .flex()
+                .flex_col()
+                .rounded_md()
+                .bg(THEME.panel)
+                .border_1()
+                .border_color(THEME.border)
+                .children(rows)
+                .into_any_element(),
+        )
     }
 
     fn start_rename(
@@ -1454,6 +1653,7 @@ impl Root {
             .map(|r| self.row(r, &view))
             .collect();
         let prompts = self.prompts(&view);
+        let slash_menu = self.slash_menu_view(cx);
         let toast = self.toast.clone();
         let attachments = view.attachments.clone();
         let attach_error = view.attach_error.clone();
@@ -1647,6 +1847,7 @@ impl Root {
                         .flex_col()
                         .gap_2()
                         .child(self.attachment_row(&attach_session, &attachments, attach_error, cx))
+                        .when_some(slash_menu, |d, m| d.child(m))
                         .child(self.composer.clone()),
                 ),
             )

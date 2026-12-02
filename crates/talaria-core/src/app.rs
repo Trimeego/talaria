@@ -72,6 +72,26 @@ pub enum Section {
 pub const DEFAULT_PROFILE: &str = "default";
 
 /// One Hermes profile, as `profiles.list` reports it.
+/// Completions for the `/` text a session's composer held when they were asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlashMenu {
+    pub session_id: String,
+    /// The text the completions answer. They stay useful while the user types on from it.
+    pub text: String,
+    /// Request order; an older answer never replaces a newer one.
+    pub seq: u64,
+    pub completions: talaria_gateway::slash::Completions,
+}
+
+impl AppState {
+    /// Keeps `menu` unless a newer request has already answered.
+    pub fn set_slash_menu(&mut self, menu: SlashMenu) {
+        if self.slash.as_ref().is_none_or(|m| m.seq <= menu.seq) {
+            self.slash = Some(menu);
+        }
+    }
+}
+
 /// One provider's models in the picker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderModels {
@@ -168,6 +188,10 @@ pub struct AppState {
     pub show_archived: bool,
     /// The provider/model inventory for the picker, once asked for.
     pub model_options: Option<ModelOptions>,
+    /// Slash-command completions for what is being typed, newest request wins.
+    pub slash: Option<SlashMenu>,
+    /// Text a command asked to put in a session's composer (`/undo`). The window takes it once.
+    pub prefill: Option<(String, String)>,
     pub open: HashMap<String, SessionView>,
     pub selected: Option<String>,
     /// Composer drafts by session, kept while the user looks at another one.
@@ -195,6 +219,8 @@ impl AppState {
             archived: Vec::new(),
             show_archived: false,
             model_options: None,
+            slash: None,
+            prefill: None,
             open: HashMap::new(),
             selected: None,
             drafts: HashMap::new(),
@@ -443,6 +469,22 @@ impl AppState {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_slower_older_completion_answer_never_replaces_a_newer_one() {
+        let menu = |seq: u64, text: &str| super::SlashMenu {
+            session_id: "s".into(),
+            text: text.into(),
+            seq,
+            completions: Default::default(),
+        };
+        let mut st = super::AppState::new();
+        st.set_slash_menu(menu(2, "/mo"));
+        st.set_slash_menu(menu(1, "/m")); // answered late
+        assert_eq!(st.slash.as_ref().unwrap().text, "/mo");
+        st.set_slash_menu(menu(3, "/mod"));
+        assert_eq!(st.slash.as_ref().unwrap().text, "/mod");
+    }
+
     #[test]
     fn a_real_model_options_frame_parses_and_names_the_live_model() {
         let raw = include_str!("../../talaria-gateway/tests/fixtures/live/model_options.json");

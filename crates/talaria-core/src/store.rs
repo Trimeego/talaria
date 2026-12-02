@@ -22,6 +22,8 @@ pub struct IntentRecord {
     pub input_id: String,
     pub text: String,
     pub queued: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<String>,
 }
 
 fn default_profile() -> String {
@@ -36,6 +38,7 @@ impl From<&PromptIntent> for IntentRecord {
             input_id: i.input_id.clone(),
             text: i.text.clone(),
             queued: i.queued,
+            display: i.display.clone(),
         }
     }
 }
@@ -47,6 +50,7 @@ impl From<IntentRecord> for PromptIntent {
             input_id: r.input_id,
             text: r.text,
             queued: r.queued,
+            display: r.display,
         }
     }
 }

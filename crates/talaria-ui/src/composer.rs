@@ -23,11 +23,19 @@ pub struct Composer {
     selecting: bool,
     /// The x the caret keeps while moving up and down through lines of different lengths.
     goal_x: Option<Pixels>,
+    /// A completion menu is open: some keys belong to it.
+    menu: bool,
 }
 
 pub enum ComposerEvent {
     Submit(String),
     Interrupt,
+    /// The text changed by typing or editing (not by `set_text`).
+    Changed(String),
+    /// A menu is open over the composer: arrow keys move in it, Tab/Enter accept, Esc dismisses.
+    MenuMove(i32),
+    MenuAccept,
+    MenuDismiss,
 }
 
 impl EventEmitter<ComposerEvent> for Composer {}
@@ -92,7 +100,16 @@ impl Composer {
             layout: None,
             selecting: false,
             goal_x: None,
+            menu: false,
         }
+    }
+
+    pub fn set_menu(&mut self, open: bool) {
+        self.menu = open;
+    }
+
+    pub fn menu_open(&self) -> bool {
+        self.menu
     }
 
     pub fn focus(&self, window: &mut Window) {
@@ -115,6 +132,7 @@ impl Composer {
 
     fn touched(&mut self, cx: &mut Context<Self>) {
         self.goal_x = None;
+        cx.emit(ComposerEvent::Changed(self.ed.text().to_owned()));
         cx.notify();
     }
 
@@ -210,10 +228,21 @@ handlers! {
 
 impl Composer {
     fn up(&mut self, _: &a::Up, _: &mut Window, cx: &mut Context<Self>) {
+        if self.menu {
+            return cx.emit(ComposerEvent::MenuMove(-1));
+        }
         self.vertical(-1, false, cx);
     }
     fn down(&mut self, _: &a::Down, _: &mut Window, cx: &mut Context<Self>) {
+        if self.menu {
+            return cx.emit(ComposerEvent::MenuMove(1));
+        }
         self.vertical(1, false, cx);
+    }
+    fn tab(&mut self, _: &a::Tab, _: &mut Window, cx: &mut Context<Self>) {
+        if self.menu {
+            cx.emit(ComposerEvent::MenuAccept);
+        }
     }
     fn select_up(&mut self, _: &a::SelectUp, _: &mut Window, cx: &mut Context<Self>) {
         self.vertical(-1, true, cx);
@@ -250,12 +279,19 @@ impl Composer {
         if self.ed.marked().is_some() {
             return;
         }
+        if self.menu {
+            return cx.emit(ComposerEvent::MenuAccept);
+        }
         let t = self.ed.text().trim().to_owned();
         if !t.is_empty() {
             cx.emit(ComposerEvent::Submit(t));
         }
     }
     fn interrupt(&mut self, _: &a::Interrupt, _: &mut Window, cx: &mut Context<Self>) {
+        // Esc closes an open menu first; it only stops the turn when nothing is open.
+        if self.menu {
+            return cx.emit(ComposerEvent::MenuDismiss);
+        }
         cx.emit(ComposerEvent::Interrupt);
     }
 }
@@ -393,6 +429,7 @@ impl gpui::Render for Composer {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
+            .on_action(cx.listener(Self::tab))
             .on_action(cx.listener(Self::submit))
             .on_action(cx.listener(Self::interrupt))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))

@@ -348,3 +348,67 @@ async fn model_options_and_reasoning_and_model_picks_work_on_a_real_gateway() {
         .status()
         .await;
 }
+
+#[tokio::test]
+#[ignore = "needs hermes, python3 and a prepared temp HERMES_HOME"]
+async fn slash_completion_and_exec_work_on_a_real_gateway() {
+    use talaria_gateway::slash::{complete, parse, run};
+
+    let home = home();
+    std::fs::write(
+        home.join("config.yaml"),
+        format!("model:\n  provider: custom\n  default: stub-model\n  base_url: http://127.0.0.1:{PORT}/v1\n  api_key: stub\n"),
+    )
+    .unwrap();
+    let attacher = LocalAttacher {
+        env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
+        timeout: Duration::from_secs(90),
+        ..LocalAttacher::default()
+    };
+    let (sup, mut rx) = Supervisor::spawn(WsConnector { attacher }, SupervisorConfig::default());
+    wait_connected(&mut rx).await;
+    let params: CanonicalCreateParams = serde_json::from_value(json!({})).unwrap();
+    let sid = sup
+        .call::<SessionCreate>(&params)
+        .await
+        .expect("create")
+        .session_id;
+    sup.open_session(&sid).await.expect("open");
+
+    let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/live");
+    let mut record = serde_json::Map::new();
+    for text in ["/", "/mo", "/model ", "/reasoning h"] {
+        let c = complete(&sup, Some(&sid), text).await;
+        eprintln!("complete {text:?}: {c:?}");
+        let c = c.expect("complete.slash");
+        record.insert(
+            text.into(),
+            json!({ "replace_from": c.replace_from,
+                "items": c.items.iter().map(|i| json!({"text": i.text, "display": i.display, "meta": i.meta, "kind": i.kind})).collect::<Vec<_>>() }),
+        );
+    }
+    std::fs::write(
+        fixtures.join("complete_slash.json"),
+        serde_json::to_string_pretty(&record).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        record["/"]["items"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty()),
+        "a bare slash lists commands"
+    );
+
+    for cmd in ["/help", "/usage", "/no-such-command"] {
+        let out = run(&sup, &sid, &parse(cmd).unwrap()).await;
+        eprintln!("run {cmd}: {out:?}");
+    }
+    sup.shutdown();
+    let _ = tokio::process::Command::new("hermes")
+        .args(["gateway", "stop"])
+        .env("HERMES_HOME", &home)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
+}

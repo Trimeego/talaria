@@ -43,6 +43,7 @@ actions!(
         Undo,
         Redo,
         Submit,
+        Tab,
         Newline,
         Interrupt,
     ]
@@ -88,6 +89,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-z", Undo, c),
         KeyBinding::new("cmd-shift-z", Redo, c),
         KeyBinding::new("enter", Submit, c),
+        KeyBinding::new("tab", Tab, c),
         KeyBinding::new("shift-enter", Newline, c),
         KeyBinding::new("escape", Interrupt, c),
         // window and app
