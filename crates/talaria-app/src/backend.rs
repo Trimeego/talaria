@@ -16,9 +16,10 @@ use talaria_gateway::{
     supervisor::{ConnState, Msg, Supervisor, SupervisorConfig},
 };
 use talaria_protocol::{
-    methods::{SessionCreate, SessionInterrupt, SessionList},
+    methods::{PromptSteerQueued, SessionCreate, SessionInterrupt, SessionList},
     types::{
         CanonicalControlParams, CanonicalCreateParams, CanonicalListParams, CanonicalSnapshot,
+        CanonicalSteerQueuedParams,
     },
 };
 use talaria_ui::Action;
@@ -331,6 +332,19 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: UnboundedSender<UiUpda
             }));
             if let Ok(Some(intent)) = rx.await {
                 send_intent(sup, &ui, intent).await;
+            }
+        }
+        Action::Steer {
+            session_id,
+            admission_id,
+        } => {
+            let params = CanonicalSteerQueuedParams {
+                admission_id,
+                profile: None,
+                session_id,
+            };
+            if let Err(e) = sup.call::<PromptSteerQueued>(&params).await {
+                tracing::warn!("steer failed: {e}");
             }
         }
         Action::DiscardInput {

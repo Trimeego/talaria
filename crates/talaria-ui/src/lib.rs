@@ -32,6 +32,11 @@ pub enum Action {
         session_id: String,
         input_id: String,
     },
+    /// Turn a message queued behind the running turn into a steer: the agent reads it mid-turn.
+    Steer {
+        session_id: String,
+        admission_id: String,
+    },
     DiscardInput {
         session_id: String,
         input_id: String,

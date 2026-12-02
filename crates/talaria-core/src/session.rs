@@ -200,6 +200,17 @@ impl SessionView {
             })
     }
 
+    /// The admission of an input waiting behind a running turn, which is what a steer names.
+    pub fn queued_admission(&self, input_id: &str) -> Option<&str> {
+        self.inputs
+            .iter()
+            .find(|i| i.input_id == input_id)
+            .and_then(|i| match &i.status {
+                InputStatus::Queued { admission_id } => Some(admission_id.as_str()),
+                _ => None,
+            })
+    }
+
     pub fn input_settled(&mut self, input_id: &str, settled: Settled) {
         let Some(pos) = self.inputs.iter().position(|i| i.input_id == input_id) else {
             return;
@@ -598,10 +609,13 @@ mod tests {
             },
         );
         assert_eq!(delivery_of(&v, &intent.input_id), Some(Delivery::Queued));
+        assert_eq!(v.queued_admission(&intent.input_id), Some("a2"));
+        assert_eq!(v.queued_admission("nope"), None);
         // After a reconnect the gateway no longer lists it: it started.
         v.apply_snapshot(&snap(false), Some(SnapshotReason::Reattached));
         assert_eq!(delivery_of(&v, &intent.input_id), Some(Delivery::Persisted));
         assert!(v.inputs.is_empty());
+        assert_eq!(v.queued_admission(&intent.input_id), None);
     }
 
     #[test]

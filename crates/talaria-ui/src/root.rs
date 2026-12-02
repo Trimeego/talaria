@@ -706,6 +706,10 @@ impl Root {
                     Delivery::Persisted => None,
                 };
                 let failed = matches!(delivery, Delivery::Failed(_));
+                let steer_admission = match (delivery, input_id) {
+                    (Delivery::Queued, Some(id)) => view.queued_admission(id).map(str::to_owned),
+                    _ => None,
+                };
                 let model = self.model.clone();
                 let session_id = view.session_id.clone();
                 let input_id = input_id.clone();
@@ -725,6 +729,24 @@ impl Root {
                             .child(div().child(text.clone()))
                             .when_some(status, |d, (s, c)| {
                                 d.child(div().text_xs().text_color(c).child(s))
+                            })
+                            .when_some(steer_admission, |d, admission_id| {
+                                let (m, s) = (model.clone(), session_id.clone());
+                                d.child(
+                                    div()
+                                        .id("steer-input")
+                                        .cursor_pointer()
+                                        .text_xs()
+                                        .underline()
+                                        .text_color(THEME.text)
+                                        .child("Steer now: the agent reads this mid-turn")
+                                        .on_click(move |_, _, cx| {
+                                            m.read(cx).dispatch(Action::Steer {
+                                                session_id: s.clone(),
+                                                admission_id: admission_id.clone(),
+                                            })
+                                        }),
+                                )
                             })
                             .when(failed && input_id.is_some(), |d| {
                                 let input_id = input_id.clone().unwrap_or_default();
