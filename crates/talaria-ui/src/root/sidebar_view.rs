@@ -356,6 +356,15 @@ impl Root {
                                 window.dispatch_action(Box::new(crate::actions::InstallCli), cx);
                             }),
                         ),
+                    )
+                    .child(
+                        item("about", "About Talaria".into(), None).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.title_menu = None;
+                                this.about = true;
+                                cx.notify();
+                            },
+                        )),
                     );
             }
         }

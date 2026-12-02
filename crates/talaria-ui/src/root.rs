@@ -29,6 +29,7 @@ struct Toast {
 mod manage_view;
 mod palette_view;
 mod sidebar_view;
+mod splash_view;
 
 /// A field to focus at the next render (focusing needs the window, which actions do not have).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +41,12 @@ enum Focus {
 
 pub struct Root {
     model: Entity<Model>,
+    /// The first launch has shown the window; the splash never comes back after that.
+    splash_done: bool,
+    /// When the window opened, so the splash gives up after [`splash_view::SPLASH_MAX`].
+    opened: std::time::Instant,
+    /// About Talaria is open.
+    about: bool,
     /// Talaria's own terminals that have been shown, by block id; each stays attached while the app runs.
     terminal_views: std::collections::HashMap<String, Entity<crate::terminal_view::TerminalView>>,
     /// The terminal last given the keyboard, so a newly shown one takes it once.
@@ -320,8 +327,21 @@ impl Root {
                 }
             }));
         }
+        // Wake once the splash's wait is up, so it ends even if nothing else changes.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(splash_view::SPLASH_MAX)
+                .await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+        let demo = std::env::var("TALARIA_DEMO").ok();
         Self {
             model,
+            // Demo modes skip it; `TALARIA_DEMO=splash` holds it and `about` opens About, for screenshots.
+            splash_done: demo.as_deref().is_some_and(|d| d != "splash"),
+            opened: std::time::Instant::now(),
+            about: demo.as_deref() == Some("about"),
             composer,
             rename_box,
             project_name_box,
@@ -1507,6 +1527,11 @@ impl Root {
 
     /// ⌘1, ⌘2, … pick the choice of the first open prompt; no choice is ever the default.
     fn on_shortcut(&mut self, ev: &gpui::KeyDownEvent, cx: &mut Context<Self>) {
+        if self.about && ev.keystroke.key == "escape" {
+            self.about = false;
+            cx.notify();
+            return;
+        }
         let m = &ev.keystroke.modifiers;
         if !m.platform || m.shift || m.alt {
             return;
@@ -2224,7 +2249,24 @@ impl gpui::Render for Root {
         if self.stick {
             self.scroll.scroll_to_bottom();
         }
-        div()
+        // The splash covers the first launch until there is something true to show.
+        let splash = if self.splash_done {
+            None
+        } else {
+            let m = self.model.read(cx);
+            let projects = m.view.focus == talaria_core::projects::Focus::Projects;
+            let step = m.state.loading_step(projects);
+            let hold = std::env::var("TALARIA_DEMO").is_ok_and(|d| d == "splash");
+            match step {
+                Some(s) if hold || self.opened.elapsed() < splash_view::SPLASH_MAX => Some(s),
+                _ if hold => Some("Connecting to Hermes…"),
+                _ => {
+                    self.splash_done = true;
+                    None
+                }
+            }
+        };
+        let root = div()
             .size_full()
             .on_key_down(
                 cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| this.on_shortcut(ev, cx)),
@@ -2297,12 +2339,20 @@ impl gpui::Render for Root {
                 this.model
                     .update(cx, |m, cx| m.set_view(cx, |v| v.swap_side()))
             }))
+            .on_action(cx.listener(|this, _: &crate::actions::About, _, cx| {
+                this.about = true;
+                this.title_menu = None;
+                cx.notify();
+            }))
             .relative()
             .flex()
             .flex_col()
             .bg(THEME.bg)
-            .text_color(THEME.text)
-            .child(self.title_bar(cx))
+            .text_color(THEME.text);
+        if let Some(step) = splash {
+            return root.child(self.splash_view(step)).into_any_element();
+        }
+        root.child(self.title_bar(cx))
             .child({
                 use talaria_core::projects::SidebarPlace;
                 let place = self.model.read(cx).view.sidebar;
@@ -2315,6 +2365,8 @@ impl gpui::Render for Root {
             })
             .children(self.title_menu_view(cx))
             .when(self.palette.is_some(), |d| d.child(self.palette_view(cx)))
+            .when(self.about, |d| d.child(self.about_view(cx)))
+            .into_any_element()
     }
 }
 

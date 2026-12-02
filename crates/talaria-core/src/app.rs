@@ -42,6 +42,29 @@ impl SessionRow {
     }
 }
 
+/// The connection, as far as the splash screen cares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Link {
+    Connecting,
+    Connected,
+    Trouble,
+}
+
+fn loading_step(
+    link: Link,
+    listed: bool,
+    needs_projects: bool,
+    projects: bool,
+) -> Option<&'static str> {
+    match link {
+        Link::Trouble => None,
+        Link::Connecting => Some("Connecting to Hermes…"),
+        Link::Connected if !listed => Some("Loading your sessions…"),
+        Link::Connected if needs_projects && !projects => Some("Loading your projects…"),
+        Link::Connected => None,
+    }
+}
+
 impl From<&CanonicalSessionListRow> for SessionRow {
     fn from(r: &CanonicalSessionListRow) -> Self {
         Self {
@@ -200,6 +223,9 @@ pub struct AppState {
     /// The profile this state belongs to. Its gateway connection is the only one it talks to.
     pub profile: String,
     pub conn: Option<ConnState>,
+    /// Whether a session list has arrived yet (an empty list counts): until then the sidebar is not
+    /// known to be empty, only not loaded.
+    pub listed: bool,
     /// Sidebar order: pinned first, then most recently active.
     pub sessions: Vec<SessionRow>,
     /// Scheduled-task sessions the last refresh returned. Not shown in Recents; for a Scheduled view.
@@ -245,10 +271,25 @@ impl AppState {
         Self::default()
     }
 
+    /// What the first launch still waits for, in words for the splash screen; None once the window
+    /// has something true to show. `needs_projects`: the sidebar shows projects. A connection in
+    /// trouble ends the wait too, since the window explains it and offers Retry.
+    pub fn loading_step(&self, needs_projects: bool) -> Option<&'static str> {
+        let link = match &self.conn {
+            None | Some(ConnState::Connecting { .. }) => Link::Connecting,
+            // Hermes starting its gateway looks like a retry with no reason yet.
+            Some(ConnState::Reconnecting { reason: None, .. }) => Link::Connecting,
+            Some(ConnState::Connected { .. }) => Link::Connected,
+            Some(ConnState::Reconnecting { .. } | ConnState::Failed { .. }) => Link::Trouble,
+        };
+        loading_step(link, self.listed, needs_projects, self.projects.is_some())
+    }
+
     pub fn for_profile(profile: &str) -> Self {
         Self {
             profile: profile.to_owned(),
             conn: None,
+            listed: false,
             sessions: Vec::new(),
             scheduled: Vec::new(),
             archived: Vec::new(),
@@ -317,6 +358,7 @@ impl AppState {
         if generation != self.list_generation {
             return false;
         }
+        self.listed = true;
         let mut seen: std::collections::HashSet<&str> =
             live.iter().map(|r| r.session_id.as_str()).collect();
         let mut all: Vec<SessionRow> = live.iter().map(SessionRow::from).collect();
@@ -773,6 +815,54 @@ mod tests {
             "message_count": 2, "running": false, "last_active_at": active, "pinned": pinned
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn the_splash_waits_for_the_connection_the_session_list_and_projects_but_not_for_trouble() {
+        let mut a = AppState::new();
+        assert_eq!(a.loading_step(true), Some("Connecting to Hermes…"));
+        a.conn = Some(ConnState::Reconnecting {
+            attempt: 1,
+            delay: std::time::Duration::from_secs(1),
+            reason: None,
+        });
+        assert_eq!(
+            a.loading_step(true),
+            Some("Connecting to Hermes…"),
+            "Hermes starting up"
+        );
+        a.conn = Some(ConnState::Failed {
+            message: "no hermes".into(),
+        });
+        assert_eq!(a.loading_step(true), None, "the window shows the failure");
+        a.conn = Some(ConnState::Reconnecting {
+            attempt: 2,
+            delay: std::time::Duration::from_secs(2),
+            reason: Some("host unreachable".into()),
+        });
+        assert_eq!(a.loading_step(true), None);
+
+        use super::{loading_step, Link};
+        assert_eq!(
+            loading_step(Link::Connected, false, true, false),
+            Some("Loading your sessions…")
+        );
+        assert_eq!(
+            loading_step(Link::Connected, true, true, false),
+            Some("Loading your projects…")
+        );
+        assert_eq!(
+            loading_step(Link::Connected, true, false, false),
+            None,
+            "Recents needs no projects"
+        );
+        assert_eq!(loading_step(Link::Connected, true, true, true), None);
+
+        // An empty list is still a list.
+        let g = a.begin_list_refresh();
+        assert!(!a.listed);
+        a.apply_lists(g, &[], &[], &[]);
+        assert!(a.listed);
     }
 
     #[test]

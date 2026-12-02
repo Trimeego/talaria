@@ -14,6 +14,7 @@ actions!(
         FindSessions,
         CommandPalette,
         InstallCli,
+        About,
         SwitchProfile,
         ToggleSidebar,
         SwapSidebar,
@@ -127,6 +128,8 @@ pub fn init(cx: &mut App) {
         Menu {
             name: "Talaria".into(),
             items: vec![
+                MenuItem::action("About Talaria", About),
+                MenuItem::separator(),
                 MenuItem::action("Install Command Line Tool…", InstallCli),
                 MenuItem::separator(),
                 MenuItem::os_submenu("Services", gpui::SystemMenuType::Services),
