@@ -55,16 +55,43 @@ impl From<IntentRecord> for PromptIntent {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// What is kept for one profile.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ProfileSaved {
+    /// Draft text by durable session id. Empty drafts are not stored.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub drafts: BTreeMap<String, String>,
+    /// When the Inbox (scheduled-task runs) was last looked at, as a session `last_active_at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inbox_seen: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Persisted {
     #[serde(default)]
     pub unsent: Vec<IntentRecord>,
-    /// Draft text by durable session id. Empty drafts are not stored.
-    #[serde(default)]
+    /// Drafts from before they were kept per profile. Read once, moved to the start profile, and
+    /// never written again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub drafts: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub profiles: BTreeMap<String, ProfileSaved>,
     /// The profile on screen when the app last ran.
     #[serde(default)]
     pub active_profile: Option<String>,
+}
+
+impl Persisted {
+    /// Moves drafts saved before they were kept per profile into `profile` (the one shown first).
+    pub fn migrate_drafts(&mut self, profile: &str) {
+        if self.drafts.is_empty() {
+            return;
+        }
+        let into = &mut self.profiles.entry(profile.to_owned()).or_default().drafts;
+        for (k, v) in std::mem::take(&mut self.drafts) {
+            into.entry(k).or_insert(v);
+        }
+    }
 }
 
 pub struct Store {
@@ -150,7 +177,10 @@ mod tests {
         let intent = PromptIntent::new("s1", "hello");
         let mut p = Persisted::default();
         p.unsent.push((&intent).into());
-        p.drafts.insert("s1".into(), "half typed".into());
+        let mut ps = ProfileSaved::default();
+        ps.drafts.insert("s1".into(), "half typed".into());
+        ps.inbox_seen = Some(12.5);
+        p.profiles.insert("default".into(), ps);
         store.save(&p).unwrap();
         let back = store.load();
         assert_eq!(back, p);
@@ -196,7 +226,14 @@ mod tests {
             br#"{"unsent":[],"drafts":{"a":"b"},"future":1}"#,
         )
         .unwrap();
-        assert_eq!(Store::new(&dir).load().drafts["a"], "b");
+        let mut p = Store::new(&dir).load();
+        assert_eq!(p.drafts["a"], "b");
+        p.migrate_drafts("default");
+        assert!(p.drafts.is_empty());
+        assert_eq!(
+            p.profiles["default"].drafts["a"], "b",
+            "old drafts move to the start profile"
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 }

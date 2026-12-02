@@ -6,7 +6,7 @@ use std::{sync::Arc, time::Duration};
 use talaria_core::{
     app::{parse_profiles, AppState, ProfileInfo, DEFAULT_PROFILE},
     session::Settled,
-    store::{Persisted, Store},
+    store::{Persisted, ProfileSaved, Store},
 };
 use talaria_gateway::{
     attach::LocalAttacher,
@@ -115,6 +115,8 @@ struct Hub {
     sups: std::sync::Mutex<std::collections::HashMap<String, Arc<Supervisor>>>,
     /// Unsent messages from the last run, by profile, resent once that profile connects.
     restored: Arc<std::sync::Mutex<std::collections::HashMap<String, Vec<PromptIntent>>>>,
+    /// Drafts and Inbox state from the last run, by profile, given back when the profile is first used.
+    saved: std::sync::Mutex<std::collections::BTreeMap<String, ProfileSaved>>,
 }
 
 impl Hub {
@@ -138,6 +140,13 @@ impl Hub {
         let (sup, msgs) = Supervisor::spawn(connector, cfg);
         let sup = Arc::new(sup);
         sups.insert(profile.to_owned(), sup.clone());
+        // Before any gateway message, so the first save of this profile already includes them.
+        if let Some(ps) = self.saved.lock().unwrap().remove(profile) {
+            let _ = Ui::new(self.ui.clone(), profile).send(UiUpdate::new(move |s| {
+                s.drafts = ps.drafts.into_iter().collect();
+                s.inbox_seen = ps.inbox_seen;
+            }));
+        }
         self.forward(profile, sup.clone(), msgs);
         sup
     }
@@ -212,11 +221,27 @@ async fn refresh_profiles(sup: &Supervisor, ui: &UnboundedSender<UiUpdate>) {
 pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<UiUpdate>) {
     // Durable state: unsent messages (resent with their original input_id) and drafts.
     let store = Store::new(&state_dir());
-    let saved = store.load();
+    let mut saved = store.load();
+    let start = saved
+        .active_profile
+        .clone()
+        .filter(|p| talaria_core::is_plain_profile_name(p))
+        .unwrap_or_else(|| DEFAULT_PROFILE.to_owned());
+    saved.migrate_drafts(&start);
     let (persist_tx, mut persist_rx) = tokio::sync::mpsc::unbounded_channel::<PersistMsg>();
+    // The writer starts from what was loaded, so a profile not used this run keeps what it had.
+    let mut per_profile: std::collections::BTreeMap<String, ProfileSaved> = saved.profiles.clone();
+    let mut unsent_by: std::collections::BTreeMap<String, Vec<talaria_core::store::IntentRecord>> =
+        Default::default();
+    for r in &saved.unsent {
+        unsent_by
+            .entry(r.profile.clone())
+            .or_default()
+            .push(r.clone());
+    }
+    let first_active = saved.active_profile.clone();
     tokio::spawn(async move {
-        let mut per_profile: std::collections::BTreeMap<String, Persisted> = Default::default();
-        let mut active: Option<String> = None;
+        let mut active: Option<String> = first_active;
         let mut last: Option<Persisted> = None;
         while let Some(first) = persist_rx.recv().await {
             let mut batch = vec![first];
@@ -225,8 +250,9 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
             }
             for m in batch {
                 match m {
-                    PersistMsg::State(p, st) => {
-                        per_profile.insert(p, st);
+                    PersistMsg::State(p, mut st) => {
+                        per_profile.insert(p.clone(), st.profiles.remove(&p).unwrap_or_default());
+                        unsent_by.insert(p, st.unsent);
                     }
                     PersistMsg::Active(p) => active = Some(p),
                 }
@@ -235,10 +261,12 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 active_profile: active.clone(),
                 ..Persisted::default()
             };
-            for st in per_profile.values() {
-                merged.unsent.extend(st.unsent.iter().cloned());
-                merged.drafts.extend(st.drafts.clone());
-            }
+            merged.unsent = unsent_by.values().flatten().cloned().collect();
+            merged.profiles = per_profile
+                .iter()
+                .filter(|(_, ps)| **ps != ProfileSaved::default())
+                .map(|(p, ps)| (p.clone(), ps.clone()))
+                .collect();
             if last.as_ref() != Some(&merged) {
                 match store.save(&merged) {
                     Ok(()) => last = Some(merged),
@@ -261,21 +289,16 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
         ui: ui.clone(),
         sups: Default::default(),
         restored: Arc::new(std::sync::Mutex::new(by_profile.clone())),
+        saved: std::sync::Mutex::new(saved.profiles.clone()),
     });
     for (profile, intents) in &by_profile {
-        let (drafts, intents) = (saved.drafts.clone(), intents.clone());
+        let intents = intents.clone();
         let _ = Ui::new(ui.clone(), profile).send(UiUpdate::new(move |s| {
-            s.drafts = drafts.into_iter().collect();
             for i in &intents {
                 s.session_mut(&i.session_id).restore_intent(i);
             }
         }));
     }
-    let start = saved
-        .active_profile
-        .clone()
-        .filter(|p| talaria_core::is_plain_profile_name(p))
-        .unwrap_or_else(|| DEFAULT_PROFILE.to_owned());
     if start != DEFAULT_PROFILE {
         let _ = ui.send(UiUpdate::Show(start.clone()));
     }

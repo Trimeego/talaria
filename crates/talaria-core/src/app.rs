@@ -209,6 +209,8 @@ pub struct AppState {
     pub selected: Option<String>,
     /// Composer drafts by session, kept while the user looks at another one.
     pub drafts: HashMap<String, String>,
+    /// When the Inbox was last looked at (a session `last_active_at`); runs after it are new.
+    pub inbox_seen: Option<f64>,
     list_generation: u64,
 }
 
@@ -238,6 +240,7 @@ impl AppState {
             open: HashMap::new(),
             selected: None,
             drafts: HashMap::new(),
+            inbox_seen: None,
             list_generation: 0,
         }
     }
@@ -353,11 +356,19 @@ impl AppState {
                     r
                 })
                 .collect(),
-            drafts: self
-                .drafts
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect(),
+            drafts: Default::default(),
+            profiles: [(
+                self.profile.clone(),
+                crate::store::ProfileSaved {
+                    drafts: self
+                        .drafts
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect(),
+                    inbox_seen: self.inbox_seen,
+                },
+            )]
+            .into(),
             active_profile: None,
         }
     }
@@ -679,9 +690,10 @@ mod tests {
         let ids: Vec<String> = a.unsent_intents().into_iter().map(|i| i.input_id).collect();
         assert!(ids.contains(&i1.input_id) && ids.contains(&i2.input_id));
         a.set_draft("a", "typing");
-        assert_eq!(a.persisted().drafts["a"], "typing");
+        let p = a.profile.clone();
+        assert_eq!(a.persisted().profiles[&p].drafts["a"], "typing");
         a.set_draft("a", "");
-        assert!(a.persisted().drafts.is_empty());
+        assert!(a.persisted().profiles[&p].drafts.is_empty());
     }
 
     #[test]
