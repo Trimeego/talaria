@@ -42,8 +42,12 @@ project can be navigated into.
   Status is read once with `program_status` and followed through `program_status_changed` and
   `program_status_removed` events. A terminal's `msg` is shown as plain text in the project list but never in
   notifications or the menu bar, which name the terminal and the kind of wait only (as for prompts, ADR 0005).
-- **Attention counts terminals.** A blocked terminal counts toward the Dock badge, the menu bar and
-  notifications like a waiting approval, and appears in `talaria status`.
+- **Attention counts terminals.** A blocked terminal counts toward the Dock badge, joins the sidebar's Needs you,
+  is listed in the menu bar (Approve, Answer or Sign in, then "Claude Code · Kraft") and notifies once per wait
+  while Talaria is not in front; clicking any of these brings Rex forward at it. Working and failed terminals
+  are listed in the menu bar too. `talaria status` and the status socket carry every terminal as a record
+  with `kind: "terminal"`, `profile: "rex"`, the block id as `session_id` and the label as `title` (a
+  session's record is unchanged). None of these ever carries the program's message.
 - **Talking to Rex** goes through the `rex` command line with `--json` in the gpui-free `talaria-rex` crate,
   found through `TALARIA_REX`, the PATH, or Rex's server bundle (an app opened from the Finder has no shell
   PATH). Reading never starts a Rex server (`--autostart=false`); only opening a terminal may. Rex scopes block

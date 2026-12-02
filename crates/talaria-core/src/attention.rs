@@ -93,13 +93,93 @@ pub fn busy<'a>(states: impl IntoIterator<Item = &'a AppState>) -> Vec<Busy> {
     out
 }
 
-/// The badge text: how many sessions wait on the user, or nothing.
-pub fn badge(waiting: &[Waiting]) -> Option<String> {
+/// The badge text: how many sessions and Rex terminals wait on the user, or nothing.
+pub fn badge(waiting: &[Waiting], terminals: &[TerminalItem]) -> Option<String> {
     let sessions: HashSet<(&str, &str)> = waiting
         .iter()
         .map(|w| (w.profile.as_str(), w.session_id.as_str()))
         .collect();
-    (!sessions.is_empty()).then(|| sessions.len().to_string())
+    let n = sessions.len() + terminals.iter().filter(|t| t.waiting()).count();
+    (n > 0).then(|| n.to_string())
+}
+
+/// A Rex terminal with something to say, for the badge, the menu bar, notifications and the status
+/// socket (ADR 0010). It never carries the program's message: these surfaces show on the lock screen
+/// and in screen shares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalItem {
+    pub block_id: String,
+    /// "Claude Code · Kraft": the program (or tab) and its project (or folder).
+    pub label: String,
+    pub activity: crate::terminals::TerminalActivity,
+    /// When the deciding status was reported: a new report notifies again.
+    pub updated_at: String,
+}
+
+impl TerminalItem {
+    pub fn waiting(&self) -> bool {
+        matches!(
+            self.activity,
+            crate::terminals::TerminalActivity::NeedsYou(_)
+        )
+    }
+}
+
+/// Every terminal, labelled with the project it belongs to among `projects` (the profile on screen,
+/// when it is on this Mac) or else its folder's name.
+pub fn terminals(
+    rex: &crate::terminals::RexView,
+    projects: &[crate::projects::ProjectSummary],
+    profile: &str,
+) -> Vec<TerminalItem> {
+    let owner = crate::terminals::assign(&rex.terminals, projects, |p| {
+        crate::terminals::session_key(profile, p).and_then(|k| rex.sessions.get(&k).cloned())
+    });
+    rex.terminals
+        .list
+        .iter()
+        .map(|t| {
+            let place = owner
+                .get(&t.block_id)
+                .and_then(|id| projects.iter().find(|p| &p.id == id))
+                .map(|p| p.name.clone())
+                .or_else(|| {
+                    t.cwd
+                        .as_deref()
+                        .and_then(|c| c.trim_end_matches('/').rsplit('/').next())
+                        .filter(|n| !n.is_empty())
+                        .map(str::to_owned)
+                });
+            let name = crate::terminals::display_name(t);
+            TerminalItem {
+                block_id: t.block_id.clone(),
+                label: match place {
+                    Some(p) => format!("{name} · {p}"),
+                    None => name,
+                },
+                activity: rex.activity(t),
+                updated_at: t.status().updated_at,
+            }
+        })
+        .collect()
+}
+
+/// Remembers which terminal waits were already notified about (by terminal and report time).
+#[derive(Debug, Default)]
+pub struct TerminalsSeen(HashSet<(String, String)>);
+
+impl TerminalsSeen {
+    pub fn new_since(&mut self, now: &[TerminalItem]) -> Vec<TerminalItem> {
+        let waiting: Vec<&TerminalItem> = now.iter().filter(|t| t.waiting()).collect();
+        let key = |t: &TerminalItem| (t.block_id.clone(), t.updated_at.clone());
+        let fresh = waiting
+            .iter()
+            .filter(|t| !self.0.contains(&key(t)))
+            .map(|t| (*t).clone())
+            .collect();
+        self.0 = waiting.iter().map(|t| key(t)).collect();
+        fresh
+    }
 }
 
 /// Remembers which prompts were already seen, so each is notified about once.
@@ -155,7 +235,7 @@ mod tests {
         let w = waiting([&a, &b]);
         assert_eq!(w.len(), 3);
         assert_eq!(
-            badge(&w).as_deref(),
+            badge(&w, &[]).as_deref(),
             Some("2"),
             "two sessions, three prompts"
         );
@@ -169,6 +249,48 @@ mod tests {
         let fresh = seen.new_since(&waiting([&a, &b]));
         assert_eq!(fresh.len(), 1);
         assert_eq!(fresh[0].prompt_id, "q2");
-        assert_eq!(badge(&[]), None);
+        assert_eq!(badge(&[], &[]), None);
+    }
+
+    #[test]
+    fn a_waiting_terminal_counts_notifies_once_and_names_no_message() {
+        let mut rex = crate::terminals::RexView::default();
+        let mut t = talaria_rex::Terminal::new("block:1", "session:1");
+        t.cwd = Some("/w/kraft/src".into());
+        t.set_records(
+            &json!({ "records": [{ "id": "", "state": "blocked", "kind": "question",
+            "effective_app": "claude-code", "msg": "Deploy to prod?", "updated_at": "1" }] }),
+        );
+        let mut quiet = talaria_rex::Terminal::new("block:2", "session:1");
+        quiet.cwd = Some("/elsewhere/notes".into());
+        rex.set(talaria_rex::Terminals {
+            list: vec![t.clone(), quiet],
+        });
+        let projects = crate::projects::parse_tree(
+            &json!({ "projects": [{ "id": "p_k", "label": "Kraft", "path": "/w/kraft" }] }),
+        )
+        .0;
+        let items = terminals(&rex, &projects, "default");
+        assert_eq!(items[0].label, "Claude Code · Kraft");
+        assert_eq!(
+            items[1].label, "Terminal · notes",
+            "no project: the folder's name"
+        );
+        assert!(
+            items.iter().all(|i| !i.label.contains("Deploy")),
+            "never the message"
+        );
+        assert_eq!(badge(&[], &items).as_deref(), Some("1"));
+
+        let mut seen = TerminalsSeen::default();
+        assert_eq!(seen.new_since(&items).len(), 1);
+        assert!(seen.new_since(&items).is_empty(), "once");
+        t.set_records(
+            &json!({ "records": [{ "id": "", "state": "blocked", "kind": "question",
+            "effective_app": "claude-code", "updated_at": "2" }] }),
+        );
+        rex.set(talaria_rex::Terminals { list: vec![t] });
+        let again = terminals(&rex, &projects, "default");
+        assert_eq!(seen.new_since(&again).len(), 1, "a new wait notifies again");
     }
 }

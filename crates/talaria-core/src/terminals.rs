@@ -181,6 +181,7 @@ pub fn display_name(t: &Terminal) -> String {
     match t.display_name().as_str() {
         "claude-code" | "claude" => "Claude Code".to_owned(),
         "codex" => "Codex".to_owned(),
+        "" => "Terminal".to_owned(),
         other => other.to_owned(),
     }
 }

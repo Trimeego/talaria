@@ -270,6 +270,14 @@ async fn status(path: &Path, json: bool, watch: bool) -> ExitCode {
 }
 
 fn record_text(r: &Record) -> String {
+    if r.kind == crate::Kind::Terminal {
+        return format!(
+            "{:<11} terminal  {}  (since {})",
+            r.state.as_str(),
+            r.title,
+            r.since
+        );
+    }
     format!(
         "{:<11} {}/{}  {}  (since {})",
         r.state.as_str(),

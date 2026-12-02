@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, sync::Mutex};
 
 use tokio::sync::broadcast;
 
-use crate::{time::now_rfc3339, Aggregate, Record, State, LOCAL, VERSION};
+use crate::{time::now_rfc3339, Aggregate, Kind, Record, State, LOCAL, TERMINALS, VERSION};
 
 /// One session as the app sees it. The hub adds the connection, version and `since`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +71,11 @@ impl Hub {
                     title: it.title.clone(),
                     state: it.state,
                     since: now.clone(),
+                    kind: if profile == TERMINALS {
+                        Kind::Terminal
+                    } else {
+                        Kind::Session
+                    },
                 },
             };
             if g.records.get(&key) != Some(&record) {
@@ -243,6 +248,29 @@ mod tests {
             .iter()
             .map(|s| s.to_string())
             .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn terminals_are_tagged_and_sessions_stay_as_they_were() {
+        let hub = Hub::new();
+        hub.publish(crate::TERMINALS, &[item("block:1", State::NeedsInput)]);
+        hub.publish("default", &[item("s", State::Idle)]);
+        let lines = hub.snapshot();
+        let term = lines.iter().find(|l| l.contains("block:1")).unwrap();
+        let session = lines
+            .iter()
+            .find(|l| l.contains(r#""session_id":"s""#))
+            .unwrap();
+        let terminal: Record = serde_json::from_str(term).unwrap();
+        assert_eq!(terminal.kind, crate::Kind::Terminal);
+        assert!(
+            !session.contains("kind"),
+            "a session's line is unchanged: {session}"
+        );
+        assert!(
+            lines.last().unwrap().contains("needs_input"),
+            "terminals count in the aggregate"
         );
     }
 }

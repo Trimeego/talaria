@@ -97,6 +97,15 @@ fn main() {
                                 macos::MacEvent::QuickEntry => {
                                     return talaria_ui::open_quick_entry(cx, model2.clone());
                                 }
+                                macos::MacEvent::Terminal(block) => {
+                                    // Rex comes forward, not Talaria.
+                                    if let Some(t) = m.rex.get(&block).cloned() {
+                                        m.rex.mark_seen(&block);
+                                        m.dispatch(talaria_ui::Action::FocusTerminal(t));
+                                        cx.notify();
+                                    }
+                                    return;
+                                }
                             }
                             cx.activate(true);
                         });
@@ -130,6 +139,7 @@ fn main() {
                 .detach();
             }
             let mut seen = talaria_core::attention::Seen::default();
+            let mut terminals_seen = talaria_core::attention::TerminalsSeen::default();
             cx.spawn(async move |cx| {
                 while let Some(update) = ui_rx.recv().await {
                     let done = model
@@ -162,6 +172,15 @@ fn main() {
                             backend::UiUpdate::Show(name) => m.switch_profile(&name, cx),
                             backend::UiUpdate::Rex(apply) => {
                                 apply(&mut m.rex);
+                                let items: Vec<_> = terminal_items(m)
+                                    .into_iter()
+                                    .map(|t| talaria_status::Item {
+                                        session_id: t.block_id,
+                                        title: t.label,
+                                        state: terminal_state(t.activity),
+                                    })
+                                    .collect();
+                                status.publish(talaria_status::TERMINALS, &items);
                                 cx.notify();
                             }
                         })
@@ -170,16 +189,21 @@ fn main() {
                             model.update(cx, |m, cx| {
                                 let waiting = talaria_core::attention::waiting(m.all_states());
                                 let fresh = seen.new_since(&waiting);
+                                let terminals = terminal_items(m);
+                                let fresh_terminals = terminals_seen.new_since(&terminals);
                                 #[cfg(target_os = "macos")]
                                 {
                                     let busy = talaria_core::attention::busy(m.all_states());
-                                    macos::update(&waiting, &busy);
+                                    macos::update(&waiting, &busy, &terminals);
                                     // Only when the window is not in front: otherwise the card is right there.
-                                    if !fresh.is_empty() && cx.active_window().is_none() {
-                                        macos::notify(&fresh);
+                                    if cx.active_window().is_none() {
+                                        if !fresh.is_empty() {
+                                            macos::notify(&fresh);
+                                        }
+                                        macos::notify_terminals(&fresh_terminals);
                                     }
                                 }
-                                let _ = (fresh, cx);
+                                let _ = (fresh, fresh_terminals, terminals, cx);
                             })
                         });
                     if done.is_err() {
@@ -189,6 +213,27 @@ fn main() {
             })
             .detach();
         });
+}
+
+/// This Mac's terminals for the badge, menu, notifications and status socket, named by the projects
+/// of the profile on screen when it is on this Mac.
+fn terminal_items(m: &talaria_ui::Model) -> Vec<talaria_core::attention::TerminalItem> {
+    let local = talaria_core::machines::split(&m.state.profile).1.is_none();
+    let projects = match (&m.state.projects, local) {
+        (Some(p), true) => p.as_slice(),
+        _ => &[],
+    };
+    talaria_core::attention::terminals(&m.rex, projects, &m.state.profile)
+}
+
+fn terminal_state(a: talaria_core::terminals::TerminalActivity) -> talaria_status::State {
+    use talaria_core::terminals::TerminalActivity as A;
+    match a {
+        A::NeedsYou(_) => talaria_status::State::NeedsInput,
+        A::Working => talaria_status::State::Working,
+        A::Failed => talaria_status::State::Error,
+        A::Finished | A::Idle => talaria_status::State::Idle,
+    }
 }
 
 /// Talaria's log: `~/Library/Logs/Talaria/talaria.log`, owner-only, started afresh once it passes

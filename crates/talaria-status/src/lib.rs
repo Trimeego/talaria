@@ -49,7 +49,24 @@ impl State {
     }
 }
 
-/// One session's state. `since` is when Talaria first saw it in this state.
+/// What a record is: a Hermes session (the default, left out of the JSON) or a Rex terminal on this Mac.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    #[default]
+    Session,
+    Terminal,
+}
+
+impl Kind {
+    fn is_session(&self) -> bool {
+        *self == Kind::Session
+    }
+}
+
+/// One session's state. `since` is when Talaria first saw it in this state. For a terminal
+/// (`kind: "terminal"`), `profile` is [`TERMINALS`], `session_id` is the Rex block id and `title` names
+/// the program and project, never what the program said.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Record {
     pub v: u8,
@@ -59,7 +76,12 @@ pub struct Record {
     pub title: String,
     pub state: State,
     pub since: String,
+    #[serde(default, skip_serializing_if = "Kind::is_session")]
+    pub kind: Kind,
 }
+
+/// The key Rex terminals are published under ([`Hub::publish`]); not a Hermes profile.
+pub const TERMINALS: &str = "rex";
 
 /// The most urgent state across all sessions: needs_input > error > working > idle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

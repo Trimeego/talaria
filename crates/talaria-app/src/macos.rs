@@ -17,8 +17,9 @@ use objc2_user_notifications::{
     UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
     UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
-use talaria_core::attention::{Busy, Waiting};
+use talaria_core::attention::{Busy, TerminalItem, Waiting};
 use talaria_core::session::Activity;
+use talaria_core::terminals::{TerminalActivity, Wait};
 use talaria_gateway::prompt::PromptKind;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -33,6 +34,8 @@ pub enum MacEvent {
     NewSession,
     /// The global hotkey (or its menu item): open the quick-entry panel.
     QuickEntry,
+    /// Bring Rex forward at this terminal (block id).
+    Terminal(String),
 }
 
 thread_local! {
@@ -53,8 +56,18 @@ fn encode(profile: &str, session: &str) -> Retained<NSString> {
     NSString::from_str(&format!("{profile}\t{session}"))
 }
 
+/// A terminal's target: a block id behind a marker no profile name can contain.
+const TERMINAL_MARK: &str = "\u{1}rex\t";
+
+fn encode_terminal(block: &str) -> Retained<NSString> {
+    NSString::from_str(&format!("{TERMINAL_MARK}{block}"))
+}
+
 fn decode(s: &NSString) -> MacEvent {
     let s = s.to_string();
+    if let Some(block) = s.strip_prefix(TERMINAL_MARK) {
+        return MacEvent::Terminal(block.to_owned());
+    }
     let (p, id) = s.split_once('\t').unwrap_or(("", &s));
     MacEvent::Open {
         profile: Some(p.to_owned()).filter(|p| !p.is_empty()),
@@ -140,7 +153,7 @@ struct Surfaces {
     /// Notifications need a bundle id; a bare `cargo run` binary has none and would crash asking.
     notify: bool,
     last_badge: Option<String>,
-    last_menu: Option<(Vec<Waiting>, Vec<Busy>)>,
+    last_menu: Option<(Vec<Waiting>, Vec<Busy>, Vec<TerminalItem>)>,
 }
 
 /// Sets up the badge, notifications and the menu-bar item. Call once on the main thread.
@@ -187,19 +200,19 @@ pub fn init(events: UnboundedSender<MacEvent>) {
             last_menu: None,
         })
     });
-    update(&[], &[]);
+    update(&[], &[], &[]);
     hotkey::register();
 }
 
 /// Brings the badge and the menu-bar item up to date. Cheap when nothing changed.
-pub fn update(waiting: &[Waiting], busy: &[Busy]) {
+pub fn update(waiting: &[Waiting], busy: &[Busy], terminals: &[TerminalItem]) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
     STATE.with(|cell| {
         let mut guard = cell.borrow_mut();
         let Some(s) = guard.as_mut() else { return };
-        let badge = talaria_core::attention::badge(waiting);
+        let badge = talaria_core::attention::badge(waiting, terminals);
         if badge != s.last_badge {
             if std::env::var_os("TALARIA_DEMO").is_some() {
                 eprintln!("dock badge: {badge:?}");
@@ -217,10 +230,10 @@ pub fn update(waiting: &[Waiting], busy: &[Busy]) {
             }
             s.last_badge = badge;
         }
-        let menu_state = (waiting.to_vec(), busy.to_vec());
+        let menu_state = (waiting.to_vec(), busy.to_vec(), terminals.to_vec());
         if s.last_menu.as_ref() != Some(&menu_state) {
             s.status
-                .setMenu(Some(&build_menu(mtm, &s.target, waiting, busy)));
+                .setMenu(Some(&build_menu(mtm, &s.target, waiting, busy, terminals)));
             s.last_menu = Some(menu_state);
         }
     });
@@ -262,14 +275,43 @@ fn build_menu(
     target: &Target,
     waiting: &[Waiting],
     busy: &[Busy],
+    terminals: &[TerminalItem],
 ) -> Retained<NSMenu> {
     let menu = NSMenu::new(mtm);
     menu.setAutoenablesItems(false);
-    if waiting.is_empty() && busy.is_empty() {
+    let terminal_item = |t: &TerminalItem, title: String| {
+        let it = item(mtm, &title, Some(sel!(openSession:)), Some(target));
+        unsafe { it.setRepresentedObject(Some(&encode_terminal(&t.block_id))) };
+        it
+    };
+    let shown: Vec<&TerminalItem> = terminals
+        .iter()
+        .filter(|t| {
+            matches!(
+                t.activity,
+                TerminalActivity::NeedsYou(_)
+                    | TerminalActivity::Working
+                    | TerminalActivity::Failed
+            )
+        })
+        .collect();
+    if waiting.is_empty() && busy.is_empty() && shown.is_empty() {
         menu.addItem(&item(mtm, "Nothing needs you", None, None));
     }
-    if !waiting.is_empty() {
+    if !waiting.is_empty() || shown.iter().any(|t| t.waiting()) {
         menu.addItem(&item(mtm, "Needs you", None, None));
+        // A terminal's wait by its kind only; never what the program asked.
+        for t in shown.iter().filter(|t| t.waiting()) {
+            let what = match t.activity {
+                TerminalActivity::NeedsYou(Some(Wait::Permission)) => "Approve",
+                TerminalActivity::NeedsYou(Some(Wait::Auth)) => "Sign in",
+                _ => "Answer",
+            };
+            menu.addItem(&terminal_item(
+                t,
+                format!("{what}: {}", shorten(&t.label, 48)),
+            ));
+        }
         for w in waiting {
             let what = match w.kind {
                 PromptKind::Approval => "Approve",
@@ -286,16 +328,24 @@ fn build_menu(
             menu.addItem(&it);
         }
     }
-    for (label, kind) in [
-        ("Working", Activity::Working),
-        ("Last turn failed", Activity::Error),
+    for (label, kind, term) in [
+        ("Working", Activity::Working, TerminalActivity::Working),
+        (
+            "Last turn failed",
+            Activity::Error,
+            TerminalActivity::Failed,
+        ),
     ] {
         let rows: Vec<&Busy> = busy.iter().filter(|b| b.activity == kind).collect();
-        if rows.is_empty() {
+        let term_rows: Vec<&&TerminalItem> = shown.iter().filter(|t| t.activity == term).collect();
+        if rows.is_empty() && term_rows.is_empty() {
             continue;
         }
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         menu.addItem(&item(mtm, label, None, None));
+        for t in term_rows {
+            menu.addItem(&terminal_item(t, shorten(&t.label, 48)));
+        }
         for b in rows {
             let it = item(
                 mtm,
@@ -398,6 +448,44 @@ pub fn notify(fresh: &[Waiting]) {
             &w.title,
             Some(w),
         );
+    }
+}
+
+/// Posts a notification per terminal that started waiting (only while the window is not focused).
+/// It names the terminal and the kind of wait, never the program's message.
+pub fn notify_terminals(fresh: &[TerminalItem]) {
+    let on = STATE.with(|s| s.borrow().as_ref().is_some_and(|s| s.notify));
+    if !on || fresh.is_empty() {
+        return;
+    }
+    let center = UNUserNotificationCenter::currentNotificationCenter();
+    for t in fresh {
+        let heading = match t.activity {
+            TerminalActivity::NeedsYou(Some(Wait::Permission)) => "Approval needed in a terminal",
+            TerminalActivity::NeedsYou(Some(Wait::Auth)) => "A terminal needs you to sign in",
+            _ => "A terminal is waiting for you",
+        };
+        let content = UNMutableNotificationContent::new();
+        content.setTitle(&NSString::from_str(heading));
+        content.setSubtitle(&NSString::from_str(&t.label));
+        content.setBody(&NSString::from_str("Click to open it in Rex."));
+        content.setThreadIdentifier(&NSString::from_str(&t.block_id));
+        let info: Retained<NSDictionary<NSString, objc2::runtime::AnyObject>> =
+            NSDictionary::from_retained_objects(
+                &[&*NSString::from_str("target")],
+                &[Retained::into_super(Retained::into_super(encode_terminal(
+                    &t.block_id,
+                )))],
+            );
+        let info: Retained<NSDictionary<objc2::runtime::AnyObject, objc2::runtime::AnyObject>> =
+            unsafe { Retained::cast_unchecked(info) };
+        unsafe { content.setUserInfo(&info) };
+        let req = UNNotificationRequest::requestWithIdentifier_content_trigger(
+            &NSString::from_str(&format!("rex:{}:{}", t.block_id, t.updated_at)),
+            &content,
+            None,
+        );
+        center.addNotificationRequest_withCompletionHandler(&req, None);
     }
 }
 

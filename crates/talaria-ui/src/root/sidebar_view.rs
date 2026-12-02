@@ -1464,6 +1464,36 @@ impl Root {
             .flex()
             .flex_col();
         let mut recents = Vec::new();
+        // Terminals on this Mac waiting for the user join the sessions that are (ADR 0010).
+        let waiting_terminals: Vec<talaria_rex::Terminal> = if searching {
+            Vec::new()
+        } else {
+            m.rex
+                .terminals
+                .list
+                .iter()
+                .filter(|t| {
+                    matches!(
+                        m.rex.activity(t),
+                        talaria_core::terminals::TerminalActivity::NeedsYou(_)
+                    )
+                })
+                .cloned()
+                .collect()
+        };
+        let has_needs_you = sections.iter().any(|(s, _)| *s == Section::NeedsYou);
+        if !has_needs_you && !waiting_terminals.is_empty() {
+            list = list.child(
+                div()
+                    .px_3()
+                    .pt_3()
+                    .pb_1()
+                    .child(section_label("NEEDS YOU".to_owned()).text_color(THEME.accent)),
+            );
+            for t in &waiting_terminals {
+                list = list.child(self.terminal_line(t, 0., None, cx));
+            }
+        }
         for (section, rows) in sections {
             let title = match section {
                 Section::NeedsYou => "Needs you",
@@ -1485,6 +1515,11 @@ impl Root {
             }
             for (r, activity) in rows {
                 list = list.child(self.session_line(Line::row(&r, activity), cx));
+            }
+            if section == Section::NeedsYou {
+                for t in &waiting_terminals {
+                    list = list.child(self.terminal_line(t, 0., None, cx));
+                }
             }
         }
         // A search shows what it found in place of the focus block.
