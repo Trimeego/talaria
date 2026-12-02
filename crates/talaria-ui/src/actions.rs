@@ -7,6 +7,7 @@ actions!(
     [
         Quit,
         NewSession,
+        NewSessionInFolder,
         CloseWindow,
         Minimize,
         Zoom,
@@ -92,6 +93,7 @@ pub fn init(cx: &mut App) {
         // window and app
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-n", NewSession, None),
+        KeyBinding::new("cmd-shift-n", NewSessionInFolder, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("cmd-m", Minimize, None),
     ]);
@@ -118,6 +120,7 @@ pub fn init(cx: &mut App) {
             name: "File".into(),
             items: vec![
                 MenuItem::action("New Session", NewSession),
+                MenuItem::action("New Session in Folder…", NewSessionInFolder),
                 MenuItem::separator(),
                 MenuItem::action("Close Window", CloseWindow),
             ],

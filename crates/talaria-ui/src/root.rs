@@ -18,9 +18,21 @@ use crate::{
     Action, Model,
 };
 
+/// A short message with an optional undo, shown for a few seconds.
+#[derive(Clone)]
+struct Toast {
+    id: u64,
+    text: String,
+    undo: Option<Action>,
+}
+
 pub struct Root {
     model: Entity<Model>,
     composer: Entity<Composer>,
+    /// One-line editor for renaming the open session.
+    rename_box: Entity<Composer>,
+    renaming: Option<String>,
+    toast: Option<Toast>,
     scroll: ScrollHandle,
     /// Follow new output only while the reader is at the bottom.
     stick: bool,
@@ -52,7 +64,9 @@ pub fn open_main_window(cx: &mut App, model: Entity<Model>) {
 
 impl Root {
     pub fn new(model: Entity<Model>, cx: &mut Context<Self>) -> Self {
-        let composer = cx.new(Composer::new);
+        let composer =
+            cx.new(|cx| Composer::new(cx, "Message Hermes. Enter sends; Shift+Enter adds a line."));
+        let rename_box = cx.new(|cx| Composer::new(cx, "Session name"));
         let mut subs = vec![cx.observe(&model, |this, model, cx| {
             // Switching sessions: keep what was typed for the old one, show the new one's draft.
             let selected = model.read(cx).state.selected.clone();
@@ -117,9 +131,29 @@ impl Root {
                 }
             }),
         );
+        subs.push(
+            cx.subscribe(&rename_box, |this, rename_box, ev: &ComposerEvent, cx| {
+                let Some(session_id) = this.renaming.take() else {
+                    return;
+                };
+                if let ComposerEvent::Submit(text) = ev {
+                    let title = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    if !title.is_empty() {
+                        this.model
+                            .read(cx)
+                            .dispatch(Action::Rename { session_id, title });
+                    }
+                }
+                rename_box.update(cx, |c, cx| c.clear(cx));
+                cx.notify();
+            }),
+        );
         Self {
             model,
             composer,
+            rename_box,
+            renaming: None,
+            toast: None,
             scroll: ScrollHandle::new(),
             stick: true,
             last_selected: None,
@@ -127,6 +161,101 @@ impl Root {
             confirm_delete: None,
             _subs: subs,
         }
+    }
+
+    fn start_rename(
+        &mut self,
+        session_id: &str,
+        title: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.renaming = Some(session_id.to_owned());
+        let title = if title == "Untitled" { "" } else { title };
+        self.rename_box.update(cx, |c, cx| {
+            c.set_text(title, cx);
+            c.focus(window);
+        });
+        cx.notify();
+    }
+
+    /// Shows a message for a few seconds; a newer one replaces it.
+    fn show_toast(&mut self, text: String, undo: Option<Action>, cx: &mut Context<Self>) {
+        let id = self.toast.as_ref().map_or(1, |t| t.id + 1);
+        self.toast = Some(Toast { id, text, undo });
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(8))
+                .await;
+            let _ = this.update(cx, |t, cx| {
+                if t.toast.as_ref().is_some_and(|x| x.id == id) {
+                    t.toast = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn toast_view(&self, t: Toast, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .absolute()
+            .bottom_4()
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .flex()
+                    .gap_4()
+                    .items_center()
+                    .px_4()
+                    .py_2()
+                    .rounded_lg()
+                    .bg(THEME.user_bg)
+                    .border_1()
+                    .border_color(THEME.border)
+                    .text_color(THEME.text)
+                    .child(t.text.clone())
+                    .when_some(t.undo.clone(), |d, undo| {
+                        d.child(
+                            div()
+                                .id("toast-undo")
+                                .cursor_pointer()
+                                .underline()
+                                .child("Undo")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.model.read(cx).dispatch(undo.clone());
+                                    this.toast = None;
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+    }
+
+    fn new_in_folder(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Start Here".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await {
+                if let Some(dir) = paths.first() {
+                    let cwd = dir.to_string_lossy().into_owned();
+                    let _ = this.update(cx, |t, cx| {
+                        t.model
+                            .read(cx)
+                            .dispatch(Action::NewSession { cwd: Some(cwd) })
+                    });
+                }
+            }
+        })
+        .detach();
     }
 
     /// Pin, archive and delete for one sidebar row, shown on hover. Delete asks twice.
@@ -144,6 +273,11 @@ impl Root {
         let confirming = self.confirm_delete.as_deref() == Some(id.as_str());
         let (m1, i1, pinned) = (self.model.clone(), id.clone(), r.pinned);
         let (m2, i2) = (self.model.clone(), id.clone());
+        let archived_title = if r.title.is_empty() {
+            "Untitled".to_owned()
+        } else {
+            r.title.clone()
+        };
         let i3 = id.clone();
         div()
             .id(SharedString::from(format!("acts-{id}")))
@@ -177,12 +311,21 @@ impl Root {
                 }),
             )
             .child(
-                btn(format!("arch-{id}"), "Archive", THEME.muted).on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    m2.read(cx).dispatch(Action::Archive {
-                        session_id: i2.clone(),
-                    })
-                }),
+                btn(format!("arch-{id}"), "Archive", THEME.muted).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        m2.read(cx).dispatch(Action::Archive {
+                            session_id: i2.clone(),
+                        });
+                        this.show_toast(
+                            format!("Archived “{archived_title}”"),
+                            Some(Action::Unarchive {
+                                session_id: i2.clone(),
+                            }),
+                            cx,
+                        );
+                    },
+                )),
             )
             .child(
                 btn(
@@ -349,7 +492,9 @@ impl Root {
                             .child("+ New")
                             .on_click({
                                 let model = model.clone();
-                                move |_, _, cx| model.read(cx).dispatch(Action::NewSession)
+                                move |_, _, cx| {
+                                    model.read(cx).dispatch(Action::NewSession { cwd: None })
+                                }
                             }),
                     ),
             )
@@ -538,62 +683,134 @@ impl Root {
                     )
                 })
                 .into_any_element(),
-            Row::Reasoning { text, open, .. } => div()
-                .text_sm()
-                .text_color(THEME.muted)
-                .pl_3()
-                .border_l_2()
-                .border_color(THEME.border)
-                .child(if *open {
-                    format!("Thinking… {text}")
-                } else {
-                    "Thought for a moment".to_owned()
-                })
-                .into_any_element(),
+            Row::Reasoning { key, text, open } => {
+                let shown = *open || view.expanded.contains(key);
+                let key = *key;
+                div()
+                    .text_sm()
+                    .text_color(THEME.muted)
+                    .pl_3()
+                    .border_l_2()
+                    .border_color(THEME.border)
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        self.toggle_header(
+                            format!("reason-{}", key.0),
+                            &view.session_id,
+                            key,
+                            if *open { "Thinking…" } else { "Reasoning" },
+                            shown,
+                        )
+                        .when(*open, |d| d.text_color(THEME.working)),
+                    )
+                    .when(shown, |d| d.child(div().child(text.clone())))
+                    .into_any_element()
+            }
             Row::Tool {
+                key,
                 name,
                 context,
                 state,
                 percent,
                 summary,
+                args,
+                output,
+                duration_s,
+                failed,
+                diff,
                 ..
-            } => div()
-                .px_3()
-                .py_1()
-                .rounded_md()
-                .bg(THEME.panel)
-                .text_sm()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_color(if *state == ToolState::Running {
-                                    THEME.working
+            } => {
+                let open = view.expanded.contains(key);
+                let (icon, color) = match (*failed, *state) {
+                    (true, _) => ("✗", THEME.error),
+                    (false, ToolState::Running) => ("▸", THEME.working),
+                    (false, ToolState::Done) => ("✓", THEME.ok),
+                };
+                let key = *key;
+                let model = self.model.clone();
+                let session_id = view.session_id.clone();
+                let has_detail = args.is_some() || output.is_some() || diff.is_some();
+                div()
+                    .px_3()
+                    .py_1()
+                    .rounded_md()
+                    .bg(THEME.panel)
+                    .when(*failed, |d| d.border_1().border_color(THEME.error))
+                    .text_sm()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("tool-{}", key.0)))
+                            .flex()
+                            .gap_2()
+                            .items_center()
+                            .when(has_detail, |d| d.cursor_pointer())
+                            .child(div().text_color(color).child(icon))
+                            .child(div().font_family(MONO).child(name.clone()))
+                            .when_some(context.clone(), |d, c| {
+                                d.child(div().flex_1().truncate().text_color(THEME.muted).child(c))
+                            })
+                            .when(context.is_none(), |d| d.child(div().flex_1()))
+                            .when_some(*percent, |d, p| {
+                                d.child(div().text_color(THEME.muted).child(format!("{p}%")))
+                            })
+                            .when_some(*duration_s, |d, t| {
+                                d.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(THEME.muted)
+                                        .child(format_duration(t)),
+                                )
+                            })
+                            .when(has_detail, |d| {
+                                d.child(div().text_color(THEME.muted).child(if open {
+                                    "▾"
                                 } else {
-                                    THEME.ok
-                                })
-                                .child(if *state == ToolState::Running {
                                     "▸"
-                                } else {
-                                    "✓"
-                                }),
+                                }))
+                            })
+                            .on_click(move |_, _, cx| {
+                                if has_detail {
+                                    let (sid, key) = (session_id.clone(), key);
+                                    model.update(cx, |m, cx| {
+                                        m.update_state(cx, |st| {
+                                            st.session_mut(&sid).toggle_expanded(key)
+                                        })
+                                    });
+                                }
+                            }),
+                    )
+                    .when(*failed && !open, |d| {
+                        d.child(
+                            div().text_xs().text_color(THEME.error).child(
+                                summary
+                                    .clone()
+                                    .unwrap_or_else(|| "This tool reported an error".into()),
+                            ),
                         )
-                        .child(div().font_family(MONO).child(name.clone()))
-                        .when_some(context.clone(), |d, c| {
-                            d.child(div().flex_1().truncate().text_color(THEME.muted).child(c))
+                    })
+                    .when(!*failed && !open, |d| {
+                        d.when_some(summary.clone(), |d, s| {
+                            d.child(div().text_xs().text_color(THEME.muted).child(s))
                         })
-                        .when_some(*percent, |d, p| {
-                            d.child(div().text_color(THEME.muted).child(format!("{p}%")))
-                        }),
-                )
-                .when_some(summary.clone(), |d, s| {
-                    d.child(div().text_xs().text_color(THEME.muted).child(s))
-                })
-                .into_any_element(),
+                    })
+                    .when(open, |d| {
+                        d.when_some(args.clone(), |d, a| {
+                            d.child(detail_block(format!("args-{}", key.0), "Arguments", a))
+                        })
+                        .when_some(output.clone(), |d, o| {
+                            d.child(detail_block(format!("out-{}", key.0), "Output", o))
+                        })
+                        .when_some(diff.clone(), |d, o| {
+                            d.child(detail_block(format!("diff-{}", key.0), "Changes", o))
+                        })
+                    })
+                    .into_any_element()
+            }
             Row::Notice { text, .. } => div()
                 .text_sm()
                 .text_color(THEME.muted)
@@ -666,7 +883,18 @@ impl Root {
                                     .when(!busy, |d| {
                                         d.cursor_pointer().hover(|d| d.bg(THEME.border))
                                     })
-                                    .child(choice.clone())
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .gap_2()
+                                            .child(choice.clone())
+                                            // The shortcut that picks this choice.
+                                            .child(
+                                                div()
+                                                    .text_color(THEME.muted)
+                                                    .child(format!("⌘{}", i + 1)),
+                                            ),
+                                    )
                                     .on_click(move |_, _, cx| {
                                         if busy {
                                             return;
@@ -783,6 +1011,22 @@ impl Root {
             Activity::NeedsInput => ("Needs your input", THEME.accent),
             Activity::Error => ("Last turn failed", THEME.error),
         };
+        let renaming = self.renaming.as_deref() == Some(view.session_id.as_str());
+        let context_line: String = [view.model.clone(), view.cwd.as_deref().map(tidy_path)]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join("  ·  ");
+        let banner = match &state.conn {
+            Some(ConnState::Reconnecting { .. }) => Some((
+                "Reconnecting to Hermes… messages you send wait and go out when it is back.",
+                THEME.working,
+                false,
+            )),
+            Some(ConnState::Failed { message }) => Some((message.as_str(), THEME.error, true)),
+            _ => None,
+        };
+        let banner = banner.map(|(t, c, retry)| (t.to_owned(), c, retry));
         let rows: Vec<gpui::AnyElement> = view
             .transcript
             .rows
@@ -790,9 +1034,13 @@ impl Root {
             .map(|r| self.row(r, &view))
             .collect();
         let prompts = self.prompts(&view);
+        let toast = self.toast.clone();
+        let sid_for_title = view.session_id.clone();
+        let title_for_rename = title.clone();
         div()
             .flex_1()
             .h_full()
+            .relative()
             .flex()
             .flex_col()
             .child(
@@ -802,13 +1050,61 @@ impl Root {
                     .flex()
                     .items_center()
                     .justify_between()
+                    .gap_4()
                     .border_b_1()
                     .border_color(THEME.border)
                     .child(
                         div()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(THEME.text)
-                            .child(title),
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .when(renaming, |d| {
+                                d.child(div().w(px(420.)).child(self.rename_box.clone()))
+                            })
+                            .when(!renaming, |d| {
+                                d.child(
+                                    div()
+                                        .id("title")
+                                        .group("title")
+                                        .cursor_pointer()
+                                        .flex()
+                                        .gap_2()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(THEME.text)
+                                                .child(title),
+                                        )
+                                        .child(
+                                            div()
+                                                .invisible()
+                                                .group_hover("title", |s| s.visible())
+                                                .text_xs()
+                                                .text_color(THEME.muted)
+                                                .child("Rename"),
+                                        )
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.start_rename(
+                                                &sid_for_title,
+                                                &title_for_rename,
+                                                window,
+                                                cx,
+                                            )
+                                        })),
+                                )
+                            })
+                            .when(!context_line.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .text_xs()
+                                        .truncate()
+                                        .text_color(THEME.muted)
+                                        .child(context_line),
+                                )
+                            }),
                     )
                     .child(
                         div()
@@ -842,6 +1138,38 @@ impl Root {
                             }),
                     ),
             )
+            .when_some(banner, |d, (text, color, retry)| {
+                let model = self.model.clone();
+                d.child(
+                    div()
+                        .px_4()
+                        .py_2()
+                        .flex()
+                        .gap_3()
+                        .items_center()
+                        .bg(THEME.panel)
+                        .border_b_1()
+                        .border_color(color)
+                        .text_sm()
+                        .text_color(color)
+                        .child(div().flex_1().child(text))
+                        .when(retry, |d| {
+                            d.child(
+                                div()
+                                    .id("banner-retry")
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .rounded_md()
+                                    .bg(THEME.user_bg)
+                                    .text_color(THEME.text)
+                                    .child("Retry")
+                                    .on_click(move |_, _, cx| {
+                                        model.read(cx).dispatch(Action::RetryConnection)
+                                    }),
+                            )
+                        }),
+                )
+            })
             .child(
                 div()
                     .id("transcript")
@@ -850,21 +1178,39 @@ impl Root {
                     .track_scroll(&self.scroll)
                     .px_4()
                     .py_3()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
                     .text_color(THEME.text)
-                    .children(rows)
-                    .children(prompts),
+                    .child(
+                        // A readable measure: replies do not stretch across a wide window.
+                        div()
+                            .max_w(px(780.))
+                            .mx_auto()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .children(rows),
+                    ),
             )
+            // Prompts live outside the scrolling transcript so they cannot be scrolled out of sight.
+            .when(!prompts.is_empty(), |d| {
+                d.child(
+                    div().px_4().pt_3().child(
+                        div()
+                            .max_w(px(780.))
+                            .mx_auto()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .children(prompts),
+                    ),
+                )
+            })
             .child(
                 div()
                     .px_4()
                     .py_3()
-                    .border_t_1()
-                    .border_color(THEME.border)
-                    .child(self.composer.clone()),
+                    .child(div().max_w(px(780.)).mx_auto().child(self.composer.clone())),
             )
+            .when_some(toast, |d, t| d.child(self.toast_view(t, cx)))
             .into_any_element()
     }
 }
@@ -925,6 +1271,23 @@ impl gpui::Render for Root {
             .on_key_down(
                 cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| this.on_shortcut(ev, cx)),
             )
+            .on_action(cx.listener(|this, _: &crate::actions::NewSession, _, cx| {
+                this.model
+                    .read(cx)
+                    .dispatch(Action::NewSession { cwd: None })
+            }))
+            .on_action(
+                cx.listener(|this, _: &crate::actions::NewSessionInFolder, _, cx| {
+                    this.new_in_folder(cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|_, _: &crate::actions::CloseWindow, window, _| window.remove_window()),
+            )
+            .on_action(
+                cx.listener(|_, _: &crate::actions::Minimize, window, _| window.minimize_window()),
+            )
+            .on_action(cx.listener(|_, _: &crate::actions::Zoom, window, _| window.zoom_window()))
             .flex()
             .bg(THEME.bg)
             .text_color(THEME.text)
@@ -974,5 +1337,92 @@ fn status_dot(id: &str, activity: Activity) -> gpui::AnyElement {
             )
             .into_any_element(),
         Activity::Idle => dot.into_any_element(),
+    }
+}
+
+fn format_duration(secs: f64) -> String {
+    if secs < 1.0 {
+        format!("{:.0} ms", secs * 1000.0)
+    } else if secs < 60.0 {
+        format!("{secs:.1} s")
+    } else {
+        format!("{}m {:02.0}s", (secs / 60.0).floor(), secs % 60.0)
+    }
+}
+
+/// A labelled monospace block that scrolls both ways and can be copied. Nothing is clipped.
+fn detail_block(id: String, label: &str, text: String) -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .text_xs()
+                .text_color(THEME.muted)
+                .child(label.to_owned()),
+        )
+        .child(
+            div()
+                .id(SharedString::from(format!("blk-{id}")))
+                .group("detail")
+                .relative()
+                .rounded_md()
+                .bg(THEME.code_bg)
+                .child(
+                    div()
+                        .id(SharedString::from(format!("blkscroll-{id}")))
+                        .max_h(px(260.))
+                        .overflow_scroll()
+                        .px_3()
+                        .py_2()
+                        .font_family(MONO)
+                        .text_xs()
+                        .child(text.clone()),
+                )
+                .child(
+                    copy_button(format!("copy-{id}"), "Copy", text, "detail")
+                        .absolute()
+                        .top_1()
+                        .right_1(),
+                ),
+        )
+}
+
+impl Root {
+    /// A clickable header with a chevron that opens or closes a row's detail.
+    fn toggle_header(
+        &self,
+        id: String,
+        session_id: &str,
+        key: talaria_core::transcript::RowKey,
+        label: &str,
+        open: bool,
+    ) -> gpui::Stateful<gpui::Div> {
+        let model = self.model.clone();
+        let sid = session_id.to_owned();
+        div()
+            .id(SharedString::from(id))
+            .cursor_pointer()
+            .flex()
+            .gap_2()
+            .child(div().child(if open { "▾" } else { "▸" }))
+            .child(div().child(label.to_owned()))
+            .on_click(move |_, _, cx| {
+                let sid = sid.clone();
+                model.update(cx, |m, cx| {
+                    m.update_state(cx, |st| st.session_mut(&sid).toggle_expanded(key))
+                });
+            })
+    }
+}
+
+/// A path as people write it: the home folder becomes `~`.
+fn tidy_path(p: &str) -> String {
+    match std::env::var("HOME") {
+        Ok(home) if !home.is_empty() && (p == home || p.starts_with(&format!("{home}/"))) => {
+            format!("~{}", &p[home.len()..])
+        }
+        _ => p.to_owned(),
     }
 }

@@ -59,6 +59,12 @@ pub enum Row {
         percent: Option<i64>,
         summary: Option<String>,
         diff: Option<String>,
+        /// What the tool was called with, as the gateway showed it.
+        args: Option<String>,
+        /// What it returned (capped); the one-line `summary` is separate.
+        output: Option<String>,
+        duration_s: Option<f64>,
+        failed: bool,
     },
     Notice {
         key: RowKey,
@@ -108,6 +114,46 @@ pub struct Transcript {
     pub turn_id: Option<String>,
     /// How the latest turn ended, until the next one starts.
     pub last_end: Option<TurnEnd>,
+}
+
+/// What a tool handed back.
+#[derive(Debug, Clone, Default)]
+pub struct ToolResult {
+    pub output: Option<String>,
+    pub duration_s: Option<f64>,
+    pub failed: bool,
+}
+
+const OUTPUT_CAP: usize = 20_000;
+
+/// Keeps a row from growing without bound; says how much was left out.
+pub fn cap_output(s: &str) -> String {
+    if s.chars().count() <= OUTPUT_CAP {
+        return s.to_owned();
+    }
+    let kept: String = s.chars().take(OUTPUT_CAP).collect();
+    let more = s.chars().count() - OUTPUT_CAP;
+    format!("{kept}\n… {more} more characters not shown")
+}
+
+/// Whether tool output reports an error. The gateway has no failure flag on `tool.complete`, so this
+/// reads the common shapes: a JSON object with a non-empty `error`, or `success: false`.
+pub fn looks_failed(output: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<Value>(output.trim()) else {
+        return false;
+    };
+    json_failed(&v)
+}
+
+pub fn json_failed(v: &Value) -> bool {
+    let Some(o) = v.as_object() else { return false };
+    let err = o.get("error").is_some_and(|e| match e {
+        Value::String(s) => !s.is_empty(),
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        _ => true,
+    });
+    err || o.get("success") == Some(&Value::Bool(false))
 }
 
 fn utf16_len(s: &str) -> usize {
@@ -182,8 +228,12 @@ impl Transcript {
                         context: m.context.clone(),
                         state: ToolState::Done,
                         percent: None,
-                        summary: (!text.is_empty()).then_some(text),
+                        summary: (!text.is_empty()).then_some(text.clone()),
                         diff: None,
+                        args: None,
+                        output: (!text.is_empty()).then(|| cap_output(&text)),
+                        duration_s: None,
+                        failed: looks_failed(&text),
                     });
                 }
                 _ => {}
@@ -407,6 +457,10 @@ impl Transcript {
             percent: None,
             summary: None,
             diff: None,
+            args: None,
+            output: None,
+            duration_s: None,
+            failed: false,
         });
     }
 
@@ -462,7 +516,47 @@ impl Transcript {
             percent: None,
             summary: summary.map(str::to_owned),
             diff: diff.map(str::to_owned),
+            args: None,
+            output: None,
+            duration_s: None,
+            failed: false,
         });
+    }
+
+    /// Records what a tool was called with.
+    pub fn tool_set_args(&mut self, tool_id: &str, text: Option<String>) {
+        for r in &mut self.rows {
+            if let Row::Tool {
+                tool_id: id, args, ..
+            } = r
+            {
+                if id == tool_id {
+                    *args = text;
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Records what a finished tool returned, how long it took, and whether it failed.
+    pub fn tool_set_result(&mut self, tool_id: &str, result: ToolResult) {
+        for r in &mut self.rows {
+            if let Row::Tool {
+                tool_id: id,
+                output,
+                duration_s,
+                failed,
+                ..
+            } = r
+            {
+                if id == tool_id {
+                    *output = result.output.as_deref().map(cap_output);
+                    *duration_s = result.duration_s;
+                    *failed = result.failed;
+                    return;
+                }
+            }
+        }
     }
 
     pub fn error(&mut self, message: &str) {
@@ -689,6 +783,55 @@ mod tests {
         assert!(
             matches!(&t.rows[0], Row::Tool { name, state: ToolState::Done, .. } if name == "read_file")
         );
+    }
+
+    #[test]
+    fn tool_args_output_duration_and_failure_are_kept() {
+        let mut t = Transcript::new();
+        t.tool_start("tc", "shell", Some("cargo test"));
+        t.tool_set_args("tc", Some("{\"command\":\"cargo test\"}".into()));
+        t.tool_complete("tc", "shell", Some("1 failed"), None);
+        t.tool_set_result(
+            "tc",
+            ToolResult {
+                output: Some("boom".into()),
+                duration_s: Some(2.5),
+                failed: true,
+            },
+        );
+        let Row::Tool {
+            args,
+            output,
+            duration_s,
+            failed,
+            state,
+            ..
+        } = &t.rows[0]
+        else {
+            panic!()
+        };
+        assert_eq!(args.as_deref(), Some("{\"command\":\"cargo test\"}"));
+        assert_eq!(
+            (output.as_deref(), *duration_s, *failed, *state),
+            (Some("boom"), Some(2.5), true, ToolState::Done)
+        );
+    }
+
+    #[test]
+    fn failure_is_read_from_common_result_shapes() {
+        assert!(looks_failed(r#"{"error":"no such file"}"#));
+        assert!(looks_failed(r#"{"success": false, "output": ""}"#));
+        assert!(!looks_failed(r#"{"error": null, "ok": 1}"#));
+        assert!(!looks_failed("plain text with the word error in it"));
+        assert!(!looks_failed(r#"[1,2,3]"#));
+    }
+
+    #[test]
+    fn huge_output_is_capped_with_a_note() {
+        let big = "x".repeat(OUTPUT_CAP + 50);
+        let c = cap_output(&big);
+        assert!(c.ends_with("50 more characters not shown"));
+        assert_eq!(cap_output("short"), "short");
     }
 
     #[test]

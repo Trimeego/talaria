@@ -33,6 +33,10 @@ impl UiUpdate {
     fn new(f: impl FnOnce(&mut AppState) + Send + 'static) -> Self {
         Self(Box::new(f))
     }
+    pub fn from_box(f: Apply) -> Self {
+        Self(f)
+    }
+
     pub fn apply(self, s: &mut AppState) {
         (self.0)(s)
     }
@@ -256,12 +260,15 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: UnboundedSender<UiUpda
             let _ = ui.send(UiUpdate::new(move |s| s.select(&sel)));
             open(sup, &ui, &id).await;
         }
-        Action::NewSession => {
-            let params =
-                match serde_json::from_value::<CanonicalCreateParams>(serde_json::json!({})) {
-                    Ok(p) => p,
-                    Err(e) => return tracing::warn!("session.create params: {e}"),
-                };
+        Action::NewSession { cwd } => {
+            let body = match cwd {
+                Some(c) => serde_json::json!({ "cwd": c, "cwd_explicit": true }),
+                None => serde_json::json!({}),
+            };
+            let params = match serde_json::from_value::<CanonicalCreateParams>(body) {
+                Ok(p) => p,
+                Err(e) => return tracing::warn!("session.create params: {e}"),
+            };
             match sup.call::<SessionCreate>(&params).await {
                 Ok(snap) => {
                     let id = snap.session_id.clone();
@@ -336,6 +343,9 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: UnboundedSender<UiUpda
         } => answer(sup, &ui, prompt, Reply::Clarify(text)).await,
         Action::Rename { session_id, title } => {
             edit(sup, &ui, &session_id, Mutation::Rename(title)).await
+        }
+        Action::Unarchive { session_id } => {
+            edit(sup, &ui, &session_id, Mutation::Archive(false)).await
         }
         Action::Archive { session_id } => {
             edit(sup, &ui, &session_id, Mutation::Archive(true)).await

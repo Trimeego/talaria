@@ -19,8 +19,10 @@ pub use root::{open_main_window, Root};
 pub enum Action {
     RefreshList,
     Select(String),
-    /// A new session, opened in the working directory the gateway chooses.
-    NewSession,
+    /// A new session; `cwd` is a folder the user chose, else the gateway picks its default.
+    NewSession {
+        cwd: Option<String>,
+    },
     Submit {
         session_id: String,
         text: String,
@@ -55,6 +57,9 @@ pub enum Action {
     Rename {
         session_id: String,
         title: String,
+    },
+    Unarchive {
+        session_id: String,
     },
     Archive {
         session_id: String,

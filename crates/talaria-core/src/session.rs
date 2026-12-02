@@ -56,6 +56,8 @@ pub struct SessionView {
     pub session_id: String,
     pub title: Option<String>,
     pub model: Option<String>,
+    /// The session's working directory, as the gateway reports it.
+    pub cwd: Option<String>,
     pub status_text: Option<String>,
     pub running: bool,
     pub revision: i64,
@@ -65,7 +67,54 @@ pub struct SessionView {
     pub inputs: Vec<PendingInput>,
     /// Prompts with an answer in flight; a second click on the same card does nothing.
     pub answering: Vec<String>,
+    /// Rows the user opened (tool detail, reasoning). Survives streaming; cleared with the session.
+    pub expanded: std::collections::HashSet<crate::transcript::RowKey>,
     pub last_error: Option<String>,
+}
+
+/// How a tool call is shown: its text form, else its arguments as JSON, else the preview.
+fn tool_args_text(p: &Value) -> Option<String> {
+    if let Some(t) = str_field(p, "args_text").filter(|t| !t.is_empty()) {
+        return Some(t.to_owned());
+    }
+    if let Some(a) = p
+        .get("args")
+        .filter(|a| a.as_object().is_some_and(|o| !o.is_empty()))
+    {
+        return serde_json::to_string_pretty(a).ok();
+    }
+    str_field(p, "preview")
+        .filter(|t| !t.is_empty())
+        .map(str::to_owned)
+}
+
+fn tool_result(p: &Value) -> crate::transcript::ToolResult {
+    let raw = p.get("result");
+    let output = str_field(p, "result_text")
+        .map(str::to_owned)
+        .or_else(|| match raw {
+            Some(Value::String(s)) => Some(s.clone()),
+            Some(Value::Null) | None => None,
+            // A result that is only an error message reads as that message, not as JSON.
+            Some(Value::Object(o))
+                if o.len() == 1 && o.get("error").is_some_and(Value::is_string) =>
+            {
+                o.get("error").and_then(Value::as_str).map(str::to_owned)
+            }
+            Some(v) => serde_json::to_string_pretty(v).ok(),
+        })
+        .or_else(|| str_field(p, "summary").map(str::to_owned));
+    let failed = raw.is_some_and(|v| match v {
+        Value::String(s) => crate::transcript::looks_failed(s),
+        other => crate::transcript::json_failed(other),
+    }) || output
+        .as_deref()
+        .is_some_and(crate::transcript::looks_failed);
+    crate::transcript::ToolResult {
+        output,
+        duration_s: p.get("duration_s").and_then(Value::as_f64),
+        failed,
+    }
 }
 
 fn s(v: &Value, k: &str) -> Option<String> {
@@ -78,6 +127,7 @@ impl SessionView {
             session_id: session_id.to_owned(),
             title: None,
             model: None,
+            cwd: None,
             status_text: None,
             running: false,
             revision: 0,
@@ -86,7 +136,14 @@ impl SessionView {
             prompts: Vec::new(),
             inputs: Vec::new(),
             answering: Vec::new(),
+            expanded: Default::default(),
             last_error: None,
+        }
+    }
+
+    pub fn toggle_expanded(&mut self, key: crate::transcript::RowKey) {
+        if !self.expanded.remove(&key) {
+            self.expanded.insert(key);
         }
     }
 
@@ -246,6 +303,7 @@ impl SessionView {
         if let Ok(info) = serde_json::to_value(&snap.info) {
             self.title = s(&info, "title").or_else(|| self.title.take());
             self.model = s(&info, "model").or_else(|| self.model.take());
+            self.cwd = s(&info, "cwd").or_else(|| self.cwd.take());
         }
 
         let queued_ids: Vec<&str> = snap.pending.iter().map(|p| p.input_id.as_str()).collect();
@@ -365,6 +423,7 @@ impl SessionView {
                         str_field(p, "name").unwrap_or("tool"),
                         str_field(p, "context"),
                     );
+                    self.transcript.tool_set_args(id, tool_args_text(p));
                 }
             }
             "tool.progress" => {
@@ -388,6 +447,7 @@ impl SessionView {
                         summary,
                         str_field(p, "inline_diff"),
                     );
+                    self.transcript.tool_set_result(id, tool_result(p));
                 }
             }
             "status.update" => self.status_text = s(p, "text"),
@@ -397,6 +457,9 @@ impl SessionView {
                 }
                 if let Some(m) = s(p, "model") {
                     self.model = Some(m);
+                }
+                if let Some(c) = s(p, "cwd") {
+                    self.cwd = Some(c);
                 }
                 if let Some(r) = p.get("running").and_then(Value::as_bool) {
                     self.running = r;
@@ -790,6 +853,45 @@ mod tests {
         e.execution_generation = Some(2);
         v.apply_event(&e);
         assert_eq!(v.execution_generation, 4);
+    }
+
+    #[test]
+    fn a_tool_event_pair_keeps_args_output_duration_and_marks_failure() {
+        let mut v = SessionView::new("s1");
+        v.apply_event(&ev(
+            "tool.start",
+            json!({ "tool_id": "t", "name": "read_file", "args": { "path": "a.rs" } }),
+        ));
+        v.apply_event(&ev(
+            "tool.complete",
+            json!({ "tool_id": "t", "name": "read_file", "duration_s": 0.4, "result": { "error": "not found" } }),
+        ));
+        let Row::Tool {
+            args,
+            output,
+            duration_s,
+            failed,
+            ..
+        } = &v.transcript.rows[0]
+        else {
+            panic!()
+        };
+        assert!(args.as_deref().unwrap().contains("a.rs"));
+        assert!(output.as_deref().unwrap().contains("not found"));
+        assert_eq!(*duration_s, Some(0.4));
+        assert!(failed);
+    }
+
+    #[test]
+    fn expanding_a_row_toggles_and_survives_more_events() {
+        let mut v = SessionView::new("s1");
+        v.apply_event(&ev("reasoning.delta", json!({ "text": "hmm" })));
+        let key = v.transcript.rows[0].key();
+        v.toggle_expanded(key);
+        v.apply_event(&ev("reasoning.delta", json!({ "text": " more" })));
+        assert!(v.expanded.contains(&key));
+        v.toggle_expanded(key);
+        assert!(!v.expanded.contains(&key));
     }
 
     #[test]

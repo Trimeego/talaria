@@ -18,6 +18,7 @@ use crate::{actions as a, theme::THEME};
 pub struct Composer {
     ed: Editor,
     focus: FocusHandle,
+    placeholder: SharedString,
     layout: Option<Layout>,
     selecting: bool,
     /// The x the caret keeps while moving up and down through lines of different lengths.
@@ -83,14 +84,19 @@ impl Layout {
 }
 
 impl Composer {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>, placeholder: &str) -> Self {
         Self {
             ed: Editor::new(),
             focus: cx.focus_handle(),
+            placeholder: placeholder.to_owned().into(),
             layout: None,
             selecting: false,
             goal_x: None,
         }
+    }
+
+    pub fn focus(&self, window: &mut Window) {
+        window.focus(&self.focus);
     }
 
     pub fn text(&self) -> &str {
@@ -467,8 +473,6 @@ impl gpui::IntoElement for TextArea {
     }
 }
 
-const PLACEHOLDER: &str = "Message Hermes. Enter sends; Shift+Enter adds a line.";
-
 impl Element for TextArea {
     type RequestLayoutState = ();
     type PrepaintState = Prepaint;
@@ -490,7 +494,7 @@ impl Element for TextArea {
     ) -> (LayoutId, ()) {
         let c = self.composer.read(cx);
         let text: SharedString = if c.ed.is_empty() {
-            PLACEHOLDER.into()
+            c.placeholder.clone()
         } else {
             c.ed.text().to_owned().into()
         };
@@ -529,7 +533,7 @@ impl Element for TextArea {
         let c = self.composer.read(cx);
         let placeholder = c.ed.is_empty();
         let text: SharedString = if placeholder {
-            PLACEHOLDER.into()
+            c.placeholder.clone()
         } else {
             c.ed.text().to_owned().into()
         };

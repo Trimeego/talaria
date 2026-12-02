@@ -1,0 +1,191 @@
+//! `TALARIA_DEMO=1`: fills the window with canned sessions through the real reducers, with no gateway.
+//! For looking at the interface (and taking screenshots) without touching a Hermes profile.
+
+use serde_json::{json, Value};
+use talaria_gateway::{
+    rpc::EventFrame,
+    supervisor::{ConnState, Msg},
+};
+use talaria_protocol::types::RuntimeDescribeResult;
+use tokio::sync::mpsc::UnboundedSender;
+
+use crate::backend::UiUpdate;
+
+const HANDSHAKE: &str = include_str!("../../talaria-gateway/tests/fixtures/handshake.v0.23.5.json");
+
+fn ev(session: &str, kind: &str, payload: Value) -> Msg {
+    Msg::Event {
+        frame: EventFrame {
+            kind: kind.into(),
+            payload,
+            session_id: Some(session.into()),
+            seq: None,
+            replay_epoch: None,
+            authority_epoch: None,
+            execution_generation: Some(1),
+            admission_id: None,
+        },
+        replayed: false,
+    }
+}
+
+fn row(id: &str, title: &str, preview: &str, active: f64, pinned: bool, running: bool) -> Value {
+    json!({
+        "session_id": id, "id": id, "title": title, "source": "tui", "started_at": 1.0,
+        "message_count": 6, "running": running, "last_active_at": active, "pinned": pinned,
+        "preview": preview, "model": "claude-sonnet-5-5", "cwd": "/Users/demo/code/uploader"
+    })
+}
+
+pub fn run(ui: UnboundedSender<UiUpdate>) {
+    let frames: Vec<Value> = serde_json::from_str(HANDSHAKE).expect("handshake fixture");
+    let runtime: RuntimeDescribeResult =
+        serde_json::from_value(frames[4]["frame"]["result"].clone())
+            .expect("runtime.describe result");
+    let rows: Vec<talaria_protocol::types::CanonicalSessionListRow> =
+        serde_json::from_value(json!([
+            row("ask", "Add retry to the uploader", "", 9.0, false, true),
+            row("bad", "Fix flaky CI test", "", 8.0, false, false),
+            row("work", "Summarize the Q3 report", "", 7.0, false, true),
+            row(
+                "plan",
+                "Plan the kitchen remodel",
+                "Cabinets first, then the island…",
+                6.0,
+                true,
+                false
+            ),
+            row(
+                "refac",
+                "Refactor the session store",
+                "Split the reducer from the cache.",
+                5.0,
+                false,
+                false
+            ),
+            row(
+                "poem",
+                "Write a limerick about Rust",
+                "There once was a borrow checker…",
+                4.0,
+                false,
+                false
+            ),
+        ]))
+        .expect("demo rows");
+
+    let send = |f: Box<dyn FnOnce(&mut talaria_core::app::AppState) + Send>| {
+        let _ = ui.send(UiUpdate::from_box(f));
+    };
+    send(Box::new(move |s| {
+        let _ = s.apply(Msg::State(ConnState::Connected {
+            runtime: Box::new(runtime),
+        }));
+        let g = s.begin_list_refresh();
+        s.apply_list(g, &rows);
+    }));
+
+    // A failed session and a working one, so the sidebar shows their markers.
+    for m in [
+        ev("bad", "message.start", json!({ "turn_id": "b1" })),
+        ev(
+            "bad",
+            "message.complete",
+            json!({ "status": "error", "error": "provider timeout" }),
+        ),
+        ev("work", "message.start", json!({ "turn_id": "w1" })),
+    ] {
+        send(Box::new(move |s| {
+            let _ = s.apply(m);
+        }));
+    }
+
+    // The open session: a streamed turn with reasoning, tools (done, failed, running), and an approval.
+    let md = "I'll add exponential backoff around the upload call.\n\n```rust\nasync fn upload_with_retry(c: &Client, body: Bytes) -> Result<()> {\n    let mut delay = Duration::from_millis(200);\n    for attempt in 0..5 {\n        match c.put(body.clone()).await {\n            Ok(_) => return Ok(()),\n            Err(e) if attempt < 4 && e.is_transient() => sleep(delay).await,\n            Err(e) => return Err(e),\n        }\n        delay *= 2;\n    }\n    unreachable!()\n}\n```\n\nThen I'll run the tests: **retry on 503** and **give up after five tries**.";
+    let msgs = vec![
+        ev("ask", "message.start", json!({ "turn_id": "t1" })),
+        ev(
+            "ask",
+            "reasoning.delta",
+            json!({ "text": "The uploader has no retry. A 503 should be retried; a 400 should not." }),
+        ),
+        ev(
+            "ask",
+            "tool.start",
+            json!({ "tool_id": "t-read", "name": "read_file", "context": "src/uploader.rs", "args": { "path": "src/uploader.rs", "limit": 80 } }),
+        ),
+        ev(
+            "ask",
+            "tool.complete",
+            json!({ "tool_id": "t-read", "name": "read_file", "duration_s": 0.04, "summary": "80 lines", "result_text": "pub struct Uploader {\n    client: Client,\n}\n\nimpl Uploader {\n    pub async fn put(&self, body: Bytes) -> Result<()> {\n        self.client.put(body).await\n    }\n}" }),
+        ),
+        ev(
+            "ask",
+            "message.delta",
+            json!({ "text": md, "turn_id": "t1", "segment": 0, "offset": 0 }),
+        ),
+        ev(
+            "ask",
+            "message.interim",
+            json!({ "text": md, "already_streamed": true, "turn_id": "t1", "segment": 0 }),
+        ),
+        ev(
+            "ask",
+            "tool.start",
+            json!({ "tool_id": "t-test", "name": "shell", "context": "cargo test -p uploader", "args": { "command": "cargo test -p uploader" } }),
+        ),
+        ev(
+            "ask",
+            "tool.complete",
+            json!({ "tool_id": "t-test", "name": "shell", "duration_s": 12.6, "summary": "1 failed", "result": { "error": "test retry_gives_up_after_five ... FAILED\nassertion `left == right` failed: left: 6, right: 5" } }),
+        ),
+        ev(
+            "ask",
+            "tool.start",
+            json!({ "tool_id": "t-edit", "name": "edit_file", "context": "src/uploader.rs" }),
+        ),
+        ev(
+            "ask",
+            "approval.request",
+            json!({ "prompt_id": "p1", "command": "cargo test -p uploader -- --nocapture", "choices": ["Allow once", "Always for this session", "Deny"] }),
+        ),
+    ];
+    for m in msgs {
+        send(Box::new(move |s| {
+            let _ = s.apply(m);
+        }));
+    }
+    send(Box::new(|s| {
+        s.select("ask");
+        let v = s.session_mut("ask");
+        v.title = Some("Add retry to the uploader".into());
+        v.model = Some("claude-sonnet-5-5".into());
+        v.cwd = Some("/Users/demo/code/uploader".into());
+        // Open the failed tool and the reasoning, as a reader would.
+        let keys: Vec<_> = v
+            .transcript
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                talaria_core::transcript::Row::Tool {
+                    key, failed: true, ..
+                } => Some(*key),
+                talaria_core::transcript::Row::Tool { key, name, .. } if name == "read_file" => {
+                    Some(*key)
+                }
+                _ => None,
+            })
+            .collect();
+        for k in keys {
+            v.toggle_expanded(k);
+        }
+        let i = v.submit("Also keep the existing timeout.", true);
+        v.input_settled(
+            &i.input_id,
+            talaria_core::session::Settled::Admitted {
+                admission_id: "a".into(),
+                status: "queued".into(),
+            },
+        );
+    }));
+}
