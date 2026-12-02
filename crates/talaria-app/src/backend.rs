@@ -41,6 +41,8 @@ pub enum UiUpdate {
     State { profile: String, apply: Apply },
     /// The profiles one machine's `profiles.list` reported (None: this Mac).
     Profiles(Option<String>, Vec<ProfileInfo>),
+    /// Whether the sidebar's Manage group was unfolded when the app last ran.
+    ManageOpen(bool),
     /// The SSH remotes, and the hosts `~/.ssh/config` names (suggestions for adding one).
     Machines(Vec<SshHost>, Vec<String>),
     /// Show this profile (restored from the last run).
@@ -92,6 +94,7 @@ impl Ui {
 enum PersistMsg {
     State(String, Persisted),
     Active(String),
+    ManageOpen(bool),
 }
 
 static PERSIST: std::sync::OnceLock<UnboundedSender<PersistMsg>> = std::sync::OnceLock::new();
@@ -349,6 +352,8 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
             .push(r.clone());
     }
     let first_active = saved.active_profile.clone();
+    let mut manage_open = saved.manage_open;
+    let _ = ui.send(UiUpdate::ManageOpen(manage_open));
     tokio::spawn(async move {
         let mut active: Option<String> = first_active;
         let mut last: Option<Persisted> = None;
@@ -364,10 +369,12 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                         unsent_by.insert(p, st.unsent);
                     }
                     PersistMsg::Active(p) => active = Some(p),
+                    PersistMsg::ManageOpen(o) => manage_open = o,
                 }
             }
             let mut merged = Persisted {
                 active_profile: active.clone(),
+                manage_open,
                 ..Persisted::default()
             };
             merged.unsent = unsent_by.values().flatten().cloned().collect();
@@ -482,6 +489,12 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 continue;
             }
             Action::ShowPanel(Some(Panel::Machines)) => send_machines(),
+            Action::SetManageOpen(open) => {
+                if let Some(tx) = PERSIST.get() {
+                    let _ = tx.send(PersistMsg::ManageOpen(open));
+                }
+                continue;
+            }
             _ => {}
         }
         if matches!(action, Action::ConnectProfile) {
@@ -996,7 +1009,10 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
     match action {
         // Handled by the router before it reaches a connection.
         // Handled in the dispatch loop: they belong to no one connection.
-        Action::ConnectProfile | Action::AddRemote(_) | Action::RemoveRemote(_) => {}
+        Action::ConnectProfile
+        | Action::AddRemote(_)
+        | Action::RemoveRemote(_)
+        | Action::SetManageOpen(_) => {}
         Action::RefreshList => refresh_list(sup, &ui).await,
         Action::RetryConnection => sup.retry(),
         Action::Draft { session_id, text } => {

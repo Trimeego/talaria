@@ -154,6 +154,8 @@ pub enum Action {
     AddRemote(talaria_core::machines::SshHost),
     /// Forget an SSH remote: its connections close and its profiles leave the sidebar.
     RemoveRemote(String),
+    /// Fold or unfold the sidebar's Manage group; remembered across launches.
+    SetManageOpen(bool),
     Interrupt {
         session_id: String,
         execution_generation: i64,
@@ -208,6 +210,8 @@ pub struct Model {
     /// The SSH remotes the user added, and the hosts `~/.ssh/config` names (suggestions).
     pub machines: Vec<talaria_core::machines::SshHost>,
     pub ssh_suggestions: Vec<String>,
+    /// The sidebar's Manage group is unfolded.
+    pub manage_open: bool,
     actions: UnboundedSender<Dispatch>,
 }
 
@@ -222,6 +226,7 @@ impl Model {
             profiles: Vec::new(),
             machines: Vec::new(),
             ssh_suggestions: Vec::new(),
+            manage_open: false,
             actions,
         }
     }

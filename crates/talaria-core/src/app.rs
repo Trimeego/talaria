@@ -387,6 +387,7 @@ impl AppState {
             )]
             .into(),
             active_profile: None,
+            manage_open: false,
         }
     }
 

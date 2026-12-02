@@ -149,6 +149,10 @@ fn main() {
                         backend::UiUpdate::Profiles(machine, list) => {
                             m.set_profiles(machine, list, cx)
                         }
+                        backend::UiUpdate::ManageOpen(open) => {
+                            m.manage_open = open;
+                            cx.notify();
+                        }
                         backend::UiUpdate::Machines(hosts, suggestions) => {
                             m.set_machines(hosts, suggestions, cx)
                         }

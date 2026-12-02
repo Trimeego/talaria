@@ -79,6 +79,9 @@ pub struct Persisted {
     /// The profile on screen when the app last ran.
     #[serde(default)]
     pub active_profile: Option<String>,
+    /// Whether the sidebar's Manage group (Inbox, Scheduled tasks, …) is unfolded. Folded by default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manage_open: bool,
 }
 
 impl Persisted {
@@ -140,6 +143,27 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_manage_group_is_folded_unless_saved_open() {
+        use super::Persisted;
+        let old: Persisted = serde_json::from_str(r#"{"unsent":[]}"#).unwrap();
+        assert!(
+            !old.manage_open,
+            "a file from before the setting starts folded"
+        );
+        let folded = serde_json::to_string(&Persisted::default()).unwrap();
+        assert!(
+            !folded.contains("manage_open"),
+            "folded is not written: {folded}"
+        );
+        let open = Persisted {
+            manage_open: true,
+            ..Persisted::default()
+        };
+        let back: Persisted = serde_json::from_str(&serde_json::to_string(&open).unwrap()).unwrap();
+        assert!(back.manage_open);
+    }
+
     #[test]
     fn a_record_from_before_profiles_belongs_to_the_default_profile() {
         let old = r#"{"session_id":"s","input_id":"i","text":"t","queued":false}"#;
