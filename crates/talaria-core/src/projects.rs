@@ -352,6 +352,37 @@ pub enum SidebarPlace {
     Hidden,
 }
 
+/// Light or dark: macOS's choice, or one locked by the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Appearance {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Appearance {
+    pub const ALL: [Appearance; 3] = [Appearance::System, Appearance::Light, Appearance::Dark];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Appearance::System => "Match macOS appearance",
+            Appearance::Light => "Always light",
+            Appearance::Dark => "Always dark",
+        }
+    }
+
+    /// Whether to draw light, given whether macOS is in light mode.
+    pub fn is_light(self, system_light: bool) -> bool {
+        match self {
+            Appearance::System => system_light,
+            Appearance::Light => true,
+            Appearance::Dark => false,
+        }
+    }
+}
+
 /// The window's layout and the sidebar's grouping, remembered across launches (not per profile).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct ViewPrefs {
@@ -365,6 +396,8 @@ pub struct ViewPrefs {
     /// Where new terminals open.
     #[serde(default)]
     pub terminals: crate::terminals::TerminalBackend,
+    #[serde(default)]
+    pub appearance: Appearance,
 }
 
 impl ViewPrefs {

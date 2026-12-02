@@ -5,11 +5,14 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Requested
 
-- **Light and dark themes** (requested 2026-12-02). Follow macOS's appearance by default, with a setting to
-  lock Light or Dark. Today there is one dark palette (`talaria-ui/src/theme.rs`, a `const`); it becomes two
-  palettes chosen at run time, redrawn when the system appearance changes. Everything already draws from
-  `THEME`, including the splash and About card. Check syntax colours, status colours and libghostty's
-  terminal palette in both.
+- **Scheduled job results in the project sidebar** (requested 2026-12-02): lightweight per-client
+  dashboards. A scheduled job belongs to a project when its working folder (`workdir` on the job row) is
+  under one of the project's folders. Its latest run shows in that project's sidebar area, marked for
+  attention, until dismissed. A newer run of the same job replaces the shown one; a dismissed run never
+  comes back (only a later run shows again). Example: a morning health check for Kraft. Runs are the
+  session list's `source:"cron"` rows (as the Inbox uses); the dismissed run per job is kept by Talaria.
+  Talaria cannot set a job's working folder (`cron.manage add` has no field for it); the agent's cron tool
+  and Hermes's CLI can. Check how a run session's cwd and the job relate.
 - **Providers screen** (requested 2026-12-02), like Hermes Desktop's Settings, Providers, as a management
   screen beside Tools and MCP servers (Settings menu and ⌘K), per profile:
   - *Accounts:* connected sign-ins with their state (Connected), Disconnect; sign-in itself happens in a
@@ -47,6 +50,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Light and dark themes: Settings → Match macOS appearance / Always light / Always dark (requested 2026-12-02).
 - New branch lane: a worktree beside the repo, attached to the project, with a session or Claude Code; lane headers start sessions and Claude Code there and remove a worktree (requested 2026-12-02).
 - Model icons: makers' logos by default, or a chosen icon per model family or model, beside its sessions in the sidebar (requested 2026-12-02).
 - Project ⋯ menu: Open in Cursor / Zed, only for editors installed on this Mac (requested 2026-12-02).

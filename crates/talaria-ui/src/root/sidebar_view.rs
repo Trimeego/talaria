@@ -343,6 +343,24 @@ impl Root {
                         );
                     }
                 }
+                list = list.child(div().my_1().h(px(1.)).bg(THEME.border));
+                for a in talaria_core::projects::Appearance::ALL {
+                    let model = self.model.clone();
+                    list = list.child(
+                        item(
+                            &format!("ap-{a:?}"),
+                            a.label().to_owned(),
+                            Some(view.appearance == a),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                model.update(cx, |m, cx| m.set_view(cx, |v| v.appearance = a));
+                                this.title_menu = None;
+                                window.refresh();
+                            },
+                        )),
+                    );
+                }
                 list = list
                     .child(div().my_1().h(px(1.)).bg(THEME.border))
                     .child(

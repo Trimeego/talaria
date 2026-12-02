@@ -127,6 +127,7 @@ pub struct Root {
     /// The lane (its folder) whose Remove worktree was clicked once.
     confirm_lane_remove: Option<String>,
     demo_lane_done: bool,
+    appearance_sub: Option<gpui::Subscription>,
     /// A project the user clicked Remove on once; a second click within a few seconds removes it.
     confirm_project_delete: Option<String>,
     /// The project whose New terminal menu (Terminal, Claude Code) is open.
@@ -144,9 +145,18 @@ pub fn open_main_window(cx: &mut App, model: Entity<Model>) {
         })
         .unwrap_or((1100., 760.));
     let bounds = Bounds::centered(None, gpui::size(px(w), px(h)), cx);
+    // A demo window (for screenshots) never takes the user's keys: a panel that does not activate
+    // the app, above other windows (a hidden window stops drawing).
+    let demo = std::env::var_os("TALARIA_DEMO").is_some();
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            focus: !demo,
+            kind: if demo {
+                gpui::WindowKind::PopUp
+            } else {
+                gpui::WindowKind::Normal
+            },
             // Talaria draws its own title bar (settings and layout at its right end).
             titlebar: Some(gpui::TitlebarOptions {
                 title: Some("Talaria".into()),
@@ -163,7 +173,9 @@ pub fn open_main_window(cx: &mut App, model: Entity<Model>) {
         },
     )
     .expect("open the main window");
-    cx.activate(true);
+    if !demo {
+        cx.activate(true);
+    }
 }
 
 impl Root {
@@ -404,6 +416,7 @@ impl Root {
             new_lanes: Vec::new(),
             confirm_lane_remove: None,
             demo_lane_done: false,
+            appearance_sub: None,
             confirm_project_delete: None,
             terminal_menu: None,
             terminal_views: Default::default(),
@@ -765,6 +778,30 @@ impl Root {
             });
         })
         .detach();
+    }
+
+    /// Picks the light or dark palette for this frame: the user's lock, else macOS's appearance
+    /// (`TALARIA_APPEARANCE=light|dark` overrides both, for screenshots). Watches macOS's switch.
+    fn apply_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.appearance_sub.is_none() {
+            self.appearance_sub = Some(cx.observe_window_appearance(window, |_, window, cx| {
+                cx.notify();
+                window.refresh();
+            }));
+        }
+        let system_light = matches!(
+            window.appearance(),
+            gpui::WindowAppearance::Light | gpui::WindowAppearance::VibrantLight
+        );
+        let light = match std::env::var("TALARIA_APPEARANCE").as_deref() {
+            Ok("light") => true,
+            Ok("dark") => false,
+            _ => self.model.read(cx).view.appearance.is_light(system_light),
+        };
+        if crate::theme::set_light(light) {
+            // Views drawn from a cache this frame catch up on the next one.
+            window.refresh();
+        }
     }
 
     /// `TALARIA_DEMO_LANE=1` (with `TALARIA_DEMO=project`): once the project is open, its New branch
@@ -2377,15 +2414,16 @@ fn code_text(text: &str, lang: Option<&str>) -> gpui::StyledText {
         .unwrap_or_default()
         .into_iter()
         .map(|s| {
+            let k = &THEME.syntax;
             let color = match s.class {
-                Class::Keyword => 0xc4a7e7,
-                Class::String => 0x7fc8c0,
-                Class::Comment => 0x6e7da0,
-                Class::Number | Class::Constant => 0xd6c27a,
-                Class::Function => 0x9db7e8,
-                Class::Type => 0xe0a8c4,
-                Class::Property => 0xb7c4e6,
-                Class::Operator => 0x93a0bd,
+                Class::Keyword => k.keyword,
+                Class::String => k.string,
+                Class::Comment => k.comment,
+                Class::Number | Class::Constant => k.number,
+                Class::Function => k.function,
+                Class::Type => k.ty,
+                Class::Property => k.property,
+                Class::Operator => k.operator,
             };
             let h = gpui::HighlightStyle {
                 color: Some(gpui::rgb(color).into()),
@@ -2438,6 +2476,7 @@ fn spans_text(spans: &[markdown::Span]) -> gpui::StyledText {
 impl gpui::Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.demo_lane(cx);
+        self.apply_appearance(window, cx);
         // A terminal just put in the main pane takes the keyboard.
         let shown = self.model.read(cx).shown_terminal().map(str::to_owned);
         if shown != self.terminal_focused {

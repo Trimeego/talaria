@@ -1,4 +1,22 @@
-use gpui::{rgb, Rgba};
+//! The app's colours: a dark and a light palette, one of them current. Views read `THEME.<colour>`
+//! while they draw, so switching the palette (`set_light`) and redrawing changes every view. The
+//! window follows macOS's appearance unless the user locked Light or Dark (`ViewPrefs.appearance`).
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use gpui::Rgba;
+
+/// Syntax colours for code blocks, as 0xRRGGBB.
+pub struct Syntax {
+    pub keyword: u32,
+    pub string: u32,
+    pub comment: u32,
+    pub number: u32,
+    pub function: u32,
+    pub ty: u32,
+    pub property: u32,
+    pub operator: u32,
+}
 
 pub struct Theme {
     pub bg: Rgba,
@@ -20,110 +38,121 @@ pub struct Theme {
     pub link: Rgba,
     pub focus: Rgba,
     pub selection: Rgba,
+    pub syntax: Syntax,
 }
 
-pub const THEME: Theme = Theme {
-    bg: Rgba {
-        r: 0.043,
-        g: 0.106,
-        b: 0.227,
-        a: 1.0,
-    },
-    sidebar: Rgba {
-        r: 0.035,
-        g: 0.086,
-        b: 0.188,
-        a: 1.0,
-    },
-    panel: Rgba {
-        r: 0.075,
-        g: 0.153,
-        b: 0.290,
-        a: 1.0,
-    },
-    border: Rgba {
-        r: 0.130,
-        g: 0.220,
-        b: 0.380,
-        a: 1.0,
-    },
-    separator: Rgba {
-        r: 0.130,
-        g: 0.220,
-        b: 0.380,
-        a: 0.45,
-    },
-    text: Rgba {
-        r: 0.910,
-        g: 0.929,
-        b: 0.961,
-        a: 1.0,
-    },
-    muted: Rgba {
-        r: 0.560,
-        g: 0.620,
-        b: 0.720,
-        a: 1.0,
-    },
-    accent: Rgba {
-        r: 1.0,
-        g: 0.478,
-        b: 0.102,
-        a: 1.0,
-    },
-    code_bg: Rgba {
-        r: 0.027,
-        g: 0.067,
-        b: 0.149,
-        a: 1.0,
-    },
-    user_bg: Rgba {
-        r: 0.098,
-        g: 0.190,
-        b: 0.345,
-        a: 1.0,
-    },
-    error: Rgba {
-        r: 0.95,
-        g: 0.36,
-        b: 0.36,
-        a: 1.0,
-    },
-    ok: Rgba {
-        r: 0.35,
-        g: 0.78,
-        b: 0.52,
-        a: 1.0,
-    },
-    working: Rgba {
-        r: 0.36,
-        g: 0.78,
-        b: 1.0,
-        a: 1.0,
-    },
-    link: Rgba {
-        r: 0.55,
-        g: 0.72,
-        b: 1.0,
-        a: 1.0,
-    },
-    focus: Rgba {
-        r: 0.38,
-        g: 0.62,
-        b: 1.0,
-        a: 1.0,
-    },
-    selection: Rgba {
-        r: 0.38,
-        g: 0.62,
-        b: 1.0,
-        a: 0.35,
+const fn hex(v: u32) -> Rgba {
+    hexa(v, 1.0)
+}
+
+const fn hexa(v: u32, a: f32) -> Rgba {
+    Rgba {
+        r: ((v >> 16) & 0xff) as f32 / 255.0,
+        g: ((v >> 8) & 0xff) as f32 / 255.0,
+        b: (v & 0xff) as f32 / 255.0,
+        a,
+    }
+}
+
+/// Night blue, the original palette.
+pub const DARK: Theme = Theme {
+    bg: hex(0x0b1b3a),
+    sidebar: hex(0x091630),
+    panel: hex(0x13274a),
+    border: hex(0x213861),
+    separator: hexa(0x213861, 0.45),
+    text: hex(0xe8edf5),
+    muted: hex(0x8f9eb8),
+    accent: hex(0xff7a1a),
+    code_bg: hex(0x071126),
+    user_bg: hex(0x193058),
+    error: hex(0xf25c5c),
+    ok: hex(0x59c785),
+    working: hex(0x5cc7ff),
+    link: hex(0x8cb8ff),
+    focus: hex(0x619eff),
+    selection: hexa(0x619eff, 0.35),
+    syntax: Syntax {
+        keyword: 0xc4a7e7,
+        string: 0x7fc8c0,
+        comment: 0x6e7da0,
+        number: 0xd6c27a,
+        function: 0x9db7e8,
+        ty: 0xe0a8c4,
+        property: 0xb7c4e6,
+        operator: 0x93a0bd,
     },
 };
 
-#[allow(dead_code)]
-pub fn hex(v: u32) -> Rgba {
-    rgb(v)
+/// Paper white with the same blues, the accent and status colours darkened to read on white.
+pub const LIGHT: Theme = Theme {
+    bg: hex(0xfafbfd),
+    sidebar: hex(0xf0f3f8),
+    panel: hex(0xe6ecf5),
+    border: hex(0xd0d9e7),
+    separator: hexa(0xd0d9e7, 0.7),
+    text: hex(0x172033),
+    muted: hex(0x5b6880),
+    accent: hex(0xc9570a),
+    code_bg: hex(0xf1f4f9),
+    user_bg: hex(0xdde6f6),
+    error: hex(0xc23434),
+    ok: hex(0x1d8049),
+    working: hex(0x1769c2),
+    link: hex(0x1d5bc2),
+    focus: hex(0x3a78e0),
+    selection: hexa(0x3a78e0, 0.25),
+    syntax: Syntax {
+        keyword: 0x8a3fb0,
+        string: 0x1b7a70,
+        comment: 0x7a869c,
+        number: 0x966500,
+        function: 0x2c5cb0,
+        ty: 0xae2f68,
+        property: 0x3c5285,
+        operator: 0x5a6680,
+    },
+};
+
+static LIGHT_ON: AtomicBool = AtomicBool::new(false);
+
+/// The current palette. Deref gives its colours: `THEME.text`.
+pub struct Current;
+
+impl std::ops::Deref for Current {
+    type Target = Theme;
+    fn deref(&self) -> &Theme {
+        if LIGHT_ON.load(Ordering::Relaxed) {
+            &LIGHT
+        } else {
+            &DARK
+        }
+    }
+}
+
+pub static THEME: Current = Current;
+
+/// Makes the light (or dark) palette current; true when that changed something.
+pub fn set_light(light: bool) -> bool {
+    LIGHT_ON.swap(light, Ordering::Relaxed) != light
 }
 
 pub const MONO: &str = "Menlo";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_dark_palette_is_the_original_and_switching_reports_a_change() {
+        // The values the app shipped with, to the third decimal.
+        let close = |a: f32, b: f32| (a - b).abs() < 0.003;
+        assert!(close(DARK.bg.r, 0.043) && close(DARK.bg.g, 0.106) && close(DARK.bg.b, 0.227));
+        assert!(close(DARK.accent.g, 0.478));
+        assert!(set_light(true));
+        assert!(!set_light(true));
+        assert!(close(THEME.bg.r, LIGHT.bg.r));
+        assert!(set_light(false));
+        assert!(close(THEME.bg.r, DARK.bg.r));
+    }
+}
