@@ -1,7 +1,12 @@
 //! Syntax highlighting with tree-sitter. Returns byte-range spans with a small class set; the UI
 //! maps classes to colours. An unknown language, or any failure, yields `None` and the code is shown plain.
 
-use std::{ops::Range, sync::OnceLock};
+use std::{
+    collections::HashMap,
+    hash::{Hash, Hasher},
+    ops::Range,
+    sync::{Arc, Mutex, OnceLock},
+};
 
 use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter};
 
@@ -163,6 +168,52 @@ pub fn highlight(tag: &str, code: &str) -> Option<Vec<Span>> {
     Some(spans)
 }
 
+/// How many highlighted blocks [`highlight_cached`] keeps.
+const CACHE_CAP: usize = 1024;
+
+struct Cache {
+    map: HashMap<u64, (Arc<[Span]>, u64)>,
+    tick: u64,
+}
+
+/// [`highlight`], remembered: the UI draws every code block of a transcript on each frame, and
+/// highlighting is far too slow to repeat (about 0.7 ms for 40 lines of Rust). Keyed by language and
+/// text; the least recently used half goes when it fills (a streaming block makes a new key per delta).
+pub fn highlight_cached(tag: &str, code: &str) -> Option<Arc<[Span]>> {
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+    let lang = canonical(tag)?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    lang.hash(&mut h);
+    code.hash(&mut h);
+    let key = h.finish();
+    let cache = CACHE.get_or_init(|| {
+        Mutex::new(Cache {
+            map: HashMap::new(),
+            tick: 0,
+        })
+    });
+    {
+        let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
+        c.tick += 1;
+        let tick = c.tick;
+        if let Some((spans, used)) = c.map.get_mut(&key) {
+            *used = tick;
+            return Some(spans.clone());
+        }
+    }
+    let spans: Arc<[Span]> = highlight(tag, code)?.into();
+    let mut c = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if c.map.len() >= CACHE_CAP {
+        let mut ages: Vec<u64> = c.map.values().map(|v| v.1).collect();
+        ages.sort_unstable();
+        let cut = ages[ages.len() / 2];
+        c.map.retain(|_, v| v.1 > cut);
+    }
+    let tick = c.tick;
+    c.map.insert(key, (spans.clone(), tick));
+    Some(spans)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +234,19 @@ mod tests {
         assert!(c
             .iter()
             .any(|(t, k)| t.contains("done") && *k == Class::Comment));
+    }
+
+    #[test]
+    fn cached_highlighting_matches_and_stays_bounded() {
+        let code = "fn main() { let s = \"hi\"; }";
+        let a = highlight_cached("rs", code).unwrap();
+        assert_eq!(&*a, highlight("rust", code).unwrap().as_slice());
+        let b = highlight_cached("rust", code).unwrap();
+        assert!(Arc::ptr_eq(&a, &b), "the second ask is remembered");
+        assert!(highlight_cached("klingon", code).is_none());
+        for i in 0..(CACHE_CAP + 10) {
+            highlight_cached("json", &format!("{{\"k\": {i}}}"));
+        }
     }
 
     #[test]

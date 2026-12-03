@@ -2470,11 +2470,11 @@ fn follows_end(max: f32, offset_y: f32) -> bool {
 
 /// Code with syntax colours when the fence names a language we have a grammar for, else plain.
 fn code_text(text: &str, lang: Option<&str>) -> gpui::StyledText {
-    use talaria_core::highlight::{highlight, Class};
+    use talaria_core::highlight::{highlight_cached, Class};
     let runs = lang
-        .and_then(|l| highlight(l, text))
-        .unwrap_or_default()
-        .into_iter()
+        .and_then(|l| highlight_cached(l, text))
+        .unwrap_or_else(|| std::sync::Arc::from(Vec::new()))
+        .iter()
         .map(|s| {
             let k = &THEME.syntax;
             let color = match s.class {
@@ -2492,7 +2492,7 @@ fn code_text(text: &str, lang: Option<&str>) -> gpui::StyledText {
                 font_style: (s.class == Class::Comment).then_some(gpui::FontStyle::Italic),
                 ..Default::default()
             };
-            (s.range, h)
+            (s.range.clone(), h)
         })
         .collect::<Vec<_>>();
     gpui::StyledText::new(text.to_owned()).with_highlights(runs)
@@ -2541,6 +2541,7 @@ impl gpui::Render for Root {
         self.apply_appearance(window, cx);
         // A terminal just put on screen takes the keyboard (never in a demo window, which must not
         // take the user's keys).
+        self.drop_hidden_pane_views(cx);
         // The active pane, keyed `terminal/pane`, so moving between panes moves the keyboard too.
         let shown = self.shown_pane(cx);
         let key = shown.as_ref().map(|(b, p)| format!("{b}/{p}"));

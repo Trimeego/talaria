@@ -52,24 +52,24 @@ impl Root {
             return Some(v.clone());
         }
         let tv = TerminalView::new(pane.to_owned(), cx)?;
+        // No observer: a view's own notify redraws it, without re-rendering everything around it.
         let v = cx.new(|_| tv);
-        cx.observe(&v, |_, _, cx| cx.notify()).detach();
         self.terminal_views.insert(pane.to_owned(), v.clone());
         Some(v)
     }
 
-    /// Drops the views of panes that have ended, keeping those of `keep` (shown before the host lists them).
-    fn prune_pane_views(&mut self, keep: &[&str], cx: &Context<Self>) {
-        let m = self.model.read(cx);
-        let live: std::collections::HashSet<&str> = m
-            .rex
-            .terminals
-            .list
-            .iter()
-            .flat_map(|t| t.panes.iter().map(String::as_str))
-            .chain(keep.iter().copied())
-            .collect();
-        self.terminal_views.retain(|k, _| live.contains(k.as_str()));
+    /// Drops the views of terminals not on screen: each one attached keeps reading its terminal's
+    /// output and redrawing the window, and Talaria accumulated them as terminals were opened. The
+    /// host keeps the screen and scrollback, and a view attaching again gets them back.
+    pub(super) fn drop_hidden_pane_views(&mut self, cx: &Context<Self>) {
+        let keep: Vec<String> = self
+            .model
+            .read(cx)
+            .shown_terminal()
+            .and_then(|b| self.tree_for(b, cx))
+            .map(|t| t.panes().iter().map(|p| p.to_string()).collect())
+            .unwrap_or_default();
+        self.terminal_views.retain(|k, _| keep.contains(k));
     }
 
     /// The pane that has (or should get) the keyboard on screen: `(terminal, pane)`.
@@ -152,7 +152,6 @@ impl Root {
     ) -> Option<AnyElement> {
         let tree = self.tree_for(block, cx)?;
         let panes: Vec<String> = tree.panes().iter().map(|p| p.to_string()).collect();
-        self.prune_pane_views(&panes.iter().map(String::as_str).collect::<Vec<_>>(), cx);
         let multi = panes.len() > 1;
         let active = tree.active().unwrap_or_default().to_owned();
         let body = match tree
