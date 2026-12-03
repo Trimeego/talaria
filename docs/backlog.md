@@ -19,8 +19,6 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 - **Performance pass (requested 2026-12-03), continued:** switching views lagged and got worse over time. Fixed
   the two causes measured (below); next, if still slow: give the sidebar and transcript their own cached views,
   so terminal output stops re-rendering the whole window, and virtualize long transcripts.
-- **Empty sessions (requested 2026-12-03):** sessions with no messages leave the recents list, and ideally are
-  never stored; sessions with content stay.
 - **Layouts, stage 3 (on hold, 2026-12-02, at the user's request):** a divider to drag between the conversation and the docked terminal; Quad and saved
   layouts (what Quad's four places hold is the user's call: Hermes Desktop's are sessions and files, chat,
   terminal and review, and Talaria has no files or review panes).
@@ -43,6 +41,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Empty sessions (requested 2026-12-03): sessions with no messages leave Recents and search (the open one, and one with a draft, attachment or unsent message, stay); a session Talaria made and the user left without writing in is deleted, once Hermes confirms it is still empty. Empty sessions from other clients are only hidden.
 - Performance, part 1 (requested 2026-12-03): code blocks were re-highlighted on every frame (about 100 ms a frame for a long session; now remembered, 0.13 ms), and every terminal ever shown stayed attached, reading output and redrawing the window (now only the terminal on screen is attached). `cargo run --release -p talaria-core --example render_cost` measures the transcript's cost.
 - Terminal panes (requested 2026-12-03, ADR 0012): split right or down (⌘D, ⌘⇧D, header buttons, Terminal menu), drag dividers or ⌘⌃-arrows to resize, zoom a pane (⌘⇧↩), move between panes (⌘⌥-arrows, ⌘] ⌘[); the layout survives restarts; a muted pane count in the sidebar; End closes every pane.
 - Palette choices (requested 2026-12-02): Blue (the original), Charcoal and Midnight black, each in light and dark, from the settings menu (`ViewPrefs.tint`); Talaria's terminals take the palette's text and background (`Request::Appearance.colors`, additive).

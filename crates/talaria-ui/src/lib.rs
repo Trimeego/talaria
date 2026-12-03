@@ -274,6 +274,10 @@ pub enum Action {
     Delete {
         session_id: String,
     },
+    /// Delete a session Talaria made, if Hermes confirms it still has no messages.
+    DiscardEmpty {
+        session_id: String,
+    },
     Pin {
         session_id: String,
         pinned: bool,
@@ -431,6 +435,7 @@ impl Model {
         if !self.view.panes.docks() {
             self.state.selected = None;
             self.state.manage.panel = None;
+            self.discard_abandoned();
         }
         cx.emit(Changed);
         cx.notify();
@@ -534,8 +539,25 @@ impl Model {
                 .entry(profile.to_owned())
                 .or_insert_with(|| AppState::for_profile(profile)));
         }
+        self.discard_abandoned();
         cx.emit(Changed);
         cx.notify();
+    }
+
+    /// Deletes the sessions Talaria made that the user left without a message, in every profile.
+    pub fn discard_abandoned(&mut self) {
+        let mut gone: Vec<(String, String)> = self
+            .state
+            .take_abandoned()
+            .into_iter()
+            .map(|id| (self.state.profile.clone(), id))
+            .collect();
+        for (p, s) in self.parked.iter_mut() {
+            gone.extend(s.take_abandoned().into_iter().map(|id| (p.clone(), id)));
+        }
+        for (profile, session_id) in gone {
+            self.dispatch_to(&profile, Action::DiscardEmpty { session_id });
+        }
     }
 
     /// One machine's profiles (None: this Mac), replacing what that machine listed before.

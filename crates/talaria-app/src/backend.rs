@@ -1338,7 +1338,10 @@ async fn create_session(sup: &Supervisor, ui: &Ui, cwd: Option<String>) -> Optio
         Ok(snap) => {
             let id = snap.session_id.clone();
             let sel = id.clone();
-            let _ = ui.send(UiUpdate::new(move |s| s.select(&sel)));
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.created_here.insert(sel.clone());
+                s.select(&sel)
+            }));
             // Track it so events keep flowing, then show it.
             open(sup, ui, &id).await;
             refresh_list(sup, ui).await;
@@ -1349,6 +1352,32 @@ async fn create_session(sup: &Supervisor, ui: &Ui, cwd: Option<String>) -> Optio
             None
         }
     }
+}
+
+/// Deletes a session Talaria made and the user left without writing in, if Hermes still holds no
+/// message, run or pending input for it (another client could have used it meanwhile).
+async fn discard_empty(sup: &Supervisor, ui: &Ui, id: &str) {
+    let snap = match sup.open_session(id).await {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!("discard: could not read the session: {e}");
+            return;
+        }
+    };
+    if snap.message_count > 0
+        || snap.running
+        || !snap.pending.is_empty()
+        || !snap.messages.is_empty()
+    {
+        refresh_list(sup, ui).await;
+        return;
+    }
+    let intent = MutationIntent::new(id, Mutation::Delete);
+    match mutate(sup, &intent, snap.revision, Some(snap.execution_generation)).await {
+        MutateOutcome::Applied(..) => {}
+        _ => tracing::warn!("discard: an empty session was not deleted"),
+    }
+    refresh_list(sup, ui).await;
 }
 
 /// `edit` for callers that do not need the receipt.
@@ -2196,6 +2225,7 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             notice(&ui, &session_id, result.unwrap_or_else(|e| e));
         }
         Action::Delete { session_id } => edit_only(sup, &ui, &session_id, Mutation::Delete).await,
+        Action::DiscardEmpty { session_id } => discard_empty(sup, &ui, &session_id).await,
         Action::Pin { session_id, pinned } => {
             edit_only(sup, &ui, &session_id, Mutation::Pin(pinned)).await
         }

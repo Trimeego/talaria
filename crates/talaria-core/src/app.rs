@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use talaria_gateway::supervisor::{ConnState, Msg};
 use talaria_protocol::types::CanonicalSessionListRow;
 
+use crate::transcript::Row;
+
 use crate::session::{Activity, SessionView};
 
 /// One row of the sidebar.
@@ -256,6 +258,10 @@ pub struct AppState {
     pub selected: Option<String>,
     /// Composer drafts by session, kept while the user looks at another one.
     pub drafts: HashMap<String, String>,
+    /// Sessions Talaria created this run and nobody has written in yet: deleted when the user leaves
+    /// them empty (sessions with no messages are of no use; the user asked that they not be kept).
+    /// Only Talaria's own: an empty session from another client may be in use there.
+    pub created_here: std::collections::HashSet<String>,
     /// When the Inbox was last looked at (a session `last_active_at`); runs after it are new.
     pub inbox_seen: Option<f64>,
     /// Per scheduled job, the run whose card the user dismissed (`job_cards`).
@@ -312,6 +318,7 @@ impl AppState {
             open: HashMap::new(),
             selected: None,
             drafts: HashMap::new(),
+            created_here: Default::default(),
             inbox_seen: None,
             dismissed_runs: Default::default(),
             manage: Default::default(),
@@ -569,13 +576,17 @@ impl AppState {
     fn search_rows(&self, s: &Search) -> Vec<SessionRow> {
         if let Some((q, rows)) = &s.results {
             if *q == s.query {
-                return rows.iter().filter(|r| r.is_recent()).cloned().collect();
+                return rows
+                    .iter()
+                    .filter(|r| r.is_recent() && (r.message_count > 0 || self.shows(r)))
+                    .cloned()
+                    .collect();
             }
         }
         let needle = s.query.to_lowercase();
         self.sessions
             .iter()
-            .filter(|r| r.title.to_lowercase().contains(&needle))
+            .filter(|r| self.shows(r) && r.title.to_lowercase().contains(&needle))
             .cloned()
             .collect()
     }
@@ -595,7 +606,7 @@ impl AppState {
         let mut needs = Vec::new();
         let mut pinned = Vec::new();
         let mut recents = Vec::new();
-        for r in &self.sessions {
+        for r in self.sessions.iter().filter(|r| self.shows(r)) {
             let a = self.activity_of(r);
             let item = (r.clone(), a);
             if a == Activity::NeedsInput {
@@ -614,6 +625,67 @@ impl AppState {
         .into_iter()
         .filter(|(_, v)| !v.is_empty())
         .collect()
+    }
+
+    /// Whether a session holds anything: a message (listed or in its open transcript), a run, a pin,
+    /// a draft, an attachment, or a message waiting to go out. One without is dropped from Recents.
+    pub fn has_content(&self, session_id: &str) -> bool {
+        let row = self
+            .sessions
+            .iter()
+            .find(|r| r.session_id == session_id)
+            .is_some_and(|r| r.message_count > 0 || r.running || r.pinned);
+        let view = self.open.get(session_id).is_some_and(|v| {
+            v.running
+                || !v.inputs.is_empty()
+                || !v.attachments.is_empty()
+                || v.transcript.rows.iter().any(|r| {
+                    matches!(
+                        r,
+                        Row::User { .. }
+                            | Row::Assistant { .. }
+                            | Row::Tool { .. }
+                            | Row::Reasoning { .. }
+                    )
+                })
+        });
+        let draft = self
+            .drafts
+            .get(session_id)
+            .is_some_and(|d| !d.trim().is_empty());
+        row || view || draft
+    }
+
+    /// Whether a listed session shows in Recents (and search): one with content, or the one open.
+    fn shows(&self, r: &SessionRow) -> bool {
+        self.selected.as_deref() == Some(r.session_id.as_str()) || self.has_content(&r.session_id)
+    }
+
+    /// The sessions Talaria made this run that the user has left without writing in: forgotten here,
+    /// for the caller to delete. One that has content is never taken, now or later.
+    pub fn take_abandoned(&mut self) -> Vec<String> {
+        let keep: Vec<String> = self
+            .created_here
+            .iter()
+            .filter(|id| self.has_content(id))
+            .cloned()
+            .collect();
+        for id in keep {
+            self.created_here.remove(&id);
+        }
+        let gone: Vec<String> = self
+            .created_here
+            .iter()
+            .filter(|id| self.selected.as_deref() != Some(id.as_str()))
+            .cloned()
+            .collect();
+        for id in &gone {
+            self.created_here.remove(id);
+            self.sessions.retain(|r| &r.session_id != id);
+            self.open.remove(id);
+            self.drafts.remove(id);
+        }
+        gone
     }
 
     pub fn session_mut(&mut self, session_id: &str) -> &mut SessionView {
@@ -828,6 +900,68 @@ mod tests {
             "message_count": 2, "running": false, "last_active_at": active, "pinned": pinned
         }))
         .unwrap()
+    }
+
+    fn empty(id: &str, active: f64) -> CanonicalSessionListRow {
+        let mut r = row(id, "New session", active, false);
+        r.message_count = 0;
+        r
+    }
+
+    fn recents(a: &AppState) -> Vec<String> {
+        a.sidebar_sections()
+            .into_iter()
+            .flat_map(|(_, v)| v.into_iter().map(|(r, _)| r.session_id))
+            .collect()
+    }
+
+    #[test]
+    fn sessions_without_messages_leave_recents_unless_open_or_holding_something() {
+        let mut a = AppState::new();
+        let g = a.begin_list_refresh();
+        a.apply_list(
+            g,
+            &[
+                row("talk", "Talk", 3.0, false),
+                empty("blank", 2.0),
+                empty("drafted", 1.0),
+            ],
+        );
+        assert_eq!(recents(&a), vec!["talk"]);
+        a.select("blank");
+        assert_eq!(recents(&a), vec!["talk", "blank"], "the open one shows");
+        a.drafts.insert("drafted".into(), "half a thought".into());
+        a.select("talk");
+        assert_eq!(recents(&a), vec!["talk", "drafted"], "a draft counts");
+        // A message sent, before the list catches up, counts too.
+        let _ = a.session_mut("blank").submit_shown("hello", None, false);
+        assert_eq!(recents(&a), vec!["talk", "blank", "drafted"]);
+    }
+
+    #[test]
+    fn only_sessions_made_here_and_left_empty_are_taken_for_deleting() {
+        let mut a = AppState::new();
+        let g = a.begin_list_refresh();
+        a.apply_list(
+            g,
+            &[empty("mine", 2.0), empty("theirs", 1.0), empty("used", 0.5)],
+        );
+        a.created_here.insert("mine".into());
+        a.created_here.insert("used".into());
+        let _ = a.session_mut("used").submit_shown("hi", None, false);
+        a.select("mine");
+        assert!(a.take_abandoned().is_empty(), "still open");
+        a.select("theirs");
+        assert_eq!(a.take_abandoned(), vec!["mine".to_owned()]);
+        assert!(a.sessions.iter().all(|r| r.session_id != "mine"));
+        assert!(
+            a.created_here.is_empty(),
+            "the used one is never taken, even later"
+        );
+        assert!(
+            a.take_abandoned().is_empty(),
+            "another client's empty session is only hidden"
+        );
     }
 
     #[test]
