@@ -22,8 +22,6 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 - **Layouts, stage 3 (on hold, 2026-12-02, at the user's request):** a divider to drag between the conversation and the docked terminal; Quad and saved
   layouts (what Quad's four places hold is the user's call: Hermes Desktop's are sessions and files, chat,
   terminal and review, and Talaria has no files or review panes).
-- **In-app updates:** link Sparkle 2, publish notarized releases with an appcast to GitHub Releases
-  (ADR 0008). Sign Sparkle.framework inside-out in `xtask bundle`.
 
 ## Later
 
@@ -41,6 +39,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- In-app updates (ADR 0008): Sparkle 2 is embedded and signed inside out by `xtask bundle` and loaded at run time; "Check for Updates…" in the app menu; `cargo xtask release [--publish]` signs the notarized zip for Sparkle, writes the appcast and creates the GitHub release. Tried end to end with a local feed.
 - Empty sessions (requested 2026-12-03): sessions with no messages leave Recents and search (the open one, and one with a draft, attachment or unsent message, stay); a session Talaria made and the user left without writing in is deleted, once Hermes confirms it is still empty. Empty sessions from other clients are only hidden.
 - Performance, part 1 (requested 2026-12-03): code blocks were re-highlighted on every frame (about 100 ms a frame for a long session; now remembered, 0.13 ms), and every terminal ever shown stayed attached, reading output and redrawing the window (now only the terminal on screen is attached). `cargo run --release -p talaria-core --example render_cost` measures the transcript's cost.
 - Terminal panes (requested 2026-12-03, ADR 0012): split right or down (⌘D, ⌘⇧D, header buttons, Terminal menu), drag dividers or ⌘⌃-arrows to resize, zoom a pane (⌘⇧↩), move between panes (⌘⌥-arrows, ⌘] ⌘[); the layout survives restarts; a muted pane count in the sidebar; End closes every pane.

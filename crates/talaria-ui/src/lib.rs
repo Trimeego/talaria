@@ -15,7 +15,7 @@ use talaria_core::app::{AppState, ProfileInfo};
 use talaria_gateway::prompt::PromptRef;
 use tokio::sync::mpsc::UnboundedSender;
 
-pub use actions::init;
+pub use actions::{init, CheckForUpdates};
 pub use icons::Assets;
 pub use quick::open_quick_entry;
 pub use root::{open_main_window, Root};

@@ -326,7 +326,7 @@ fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
         resources.join("AppIcon.icns"),
     )
     .map_err(|e| e.to_string())?;
-    let version = env!("CARGO_PKG_VERSION");
+    let version = bundle_version();
     let plist = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -358,6 +358,29 @@ fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
 "#
     );
     fs::write(app.join("Contents/Info.plist"), plist).map_err(|e| e.to_string())?;
+    let sparkle = embed_sparkle(&app)?;
+    // Inside out, without --deep: Sparkle's helpers, the framework, then the app. Only the app
+    // takes Talaria's entitlements.
+    for part in [
+        sparkle.join("Versions/B/Autoupdate"),
+        sparkle.join("Versions/B/Updater.app"),
+        sparkle.clone(),
+    ] {
+        let mut cs = Command::new("codesign");
+        cs.arg("--force");
+        match &identity {
+            Some(id) => cs.args(["--options", "runtime", "--timestamp", "--sign", id]),
+            None => cs.args(["--sign", "-"]),
+        };
+        let out = cs.arg(&part).output().map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(format!(
+                "codesign {} failed: {}",
+                part.display(),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+    }
     let mut codesign = Command::new("codesign");
     codesign.arg("--force");
     match &identity {
@@ -445,6 +468,194 @@ fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
     Ok(app)
 }
 
+/// The version stamped into the bundle: the workspace's, or `TALARIA_BUNDLE_VERSION` (for trying
+/// an update between two local builds).
+fn bundle_version() -> String {
+    std::env::var("TALARIA_BUNDLE_VERSION")
+        .ok()
+        .filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.'))
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned())
+}
+
+const REPO: &str = "Trimeego/talaria";
+/// Sparkle's key is kept under this keychain account (ADR 0008).
+const SPARKLE_ACCOUNT: &str = "dev.trimeego.talaria";
+
+/// `cargo xtask release [--publish] [--unsigned [--debug]] [--base-url <url>]`: a notarized
+/// `Talaria-<version>.zip`, signed for Sparkle with the keychain's EdDSA key, and an
+/// `appcast.xml` for it, both in target/bundle. `--publish` then creates the GitHub release
+/// `v<version>` with both attached; the app's feed is the latest release's appcast. `--unsigned`
+/// skips Developer ID signing and notarization (only for trying an update locally, never with
+/// `--publish`); `--base-url` replaces the release's download URL in the appcast.
+fn release(args: &[String]) -> Result<(), String> {
+    use std::process::Command;
+    let flag = |f: &str| args.iter().any(|a| a == f);
+    let value = |f: &str| {
+        args.iter()
+            .position(|a| a == f)
+            .and_then(|i| args.get(i + 1))
+            .cloned()
+    };
+    let (publish, unsigned, debug) = (flag("--publish"), flag("--unsigned"), flag("--debug"));
+    if publish && (unsigned || debug || value("--base-url").is_some()) {
+        return Err("--publish takes a notarized release build only".into());
+    }
+    if debug && !unsigned {
+        return Err("--debug needs --unsigned".into());
+    }
+    let version = bundle_version();
+    let tag = format!("v{version}");
+    if publish {
+        let dirty = Command::new("git")
+            .args(["status", "--porcelain"])
+            .current_dir(root())
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !dirty.stdout.is_empty() {
+            return Err("commit or stash changes before publishing a release".into());
+        }
+        let exists = Command::new("gh")
+            .args(["release", "view", &tag, "-R", REPO])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if exists.status.success() {
+            return Err(format!(
+                "release {tag} already exists: bump the workspace version"
+            ));
+        }
+    }
+    let app = bundle(debug, false, !unsigned)?;
+    let dir = app.parent().unwrap().to_path_buf();
+    let zip = dir.join(format!("Talaria-{version}.zip"));
+    if unsigned {
+        let _ = fs::remove_file(&zip);
+        run(Command::new("ditto")
+            .args(["-c", "-k", "--sequesterRsrc", "--keepParent"])
+            .arg(&app)
+            .arg(&zip))?;
+    }
+    let dist = sparkle_dist()?;
+    eprintln!(
+        "Signing the update with Sparkle's key (macOS may ask to allow sign_update to use it)…"
+    );
+    let out = Command::new(dist.join("bin/sign_update"))
+        .args(["--account", SPARKLE_ACCOUNT])
+        .arg(&zip)
+        .output()
+        .map_err(|e| e.to_string())?;
+    let attrs = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if !out.status.success() || !attrs.starts_with("sparkle:edSignature=") {
+        return Err(format!(
+            "sign_update failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    let date = Command::new("date")
+        .args(["-u", "+%a, %d %b %Y %H:%M:%S +0000"])
+        .env("LC_ALL", "C")
+        .output()
+        .map_err(|e| e.to_string())?;
+    let date = String::from_utf8_lossy(&date.stdout).trim().to_owned();
+    let base = value("--base-url")
+        .unwrap_or_else(|| format!("https://github.com/{REPO}/releases/download/{tag}"));
+    let appcast = format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Talaria</title>
+    <link>https://github.com/{REPO}/releases</link>
+    <item>
+      <title>Talaria {version}</title>
+      <link>https://github.com/{REPO}/releases/tag/{tag}</link>
+      <pubDate>{date}</pubDate>
+      <sparkle:version>{version}</sparkle:version>
+      <sparkle:shortVersionString>{version}</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+      <enclosure url="{base}/Talaria-{version}.zip" {attrs} type="application/octet-stream"/>
+    </item>
+  </channel>
+</rss>
+"#
+    );
+    let feed = dir.join("appcast.xml");
+    fs::write(&feed, appcast).map_err(|e| e.to_string())?;
+    eprintln!("Update: {}\nAppcast: {}", zip.display(), feed.display());
+    if publish {
+        run(Command::new("gh")
+            .args(["release", "create", &tag, "-R", REPO, "--title"])
+            .arg(format!("Talaria {version}"))
+            .args(["--generate-notes", "--target", "main"])
+            .arg(&zip)
+            .arg(&feed)
+            .current_dir(root()))?;
+        eprintln!("Published {tag}.");
+    } else if !unsigned {
+        eprintln!("Not published: run again with --publish to create the GitHub release {tag}.");
+    }
+    Ok(())
+}
+
+/// Sparkle 2, pinned by version and SHA-256 of its release tarball (ADR 0008).
+const SPARKLE_VERSION: &str = "2.10.1";
+const SPARKLE_SHA256: &str = "1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27";
+
+/// The unpacked Sparkle release under target/sparkle/<version>, downloaded and checked once.
+fn sparkle_dist() -> Result<PathBuf, String> {
+    use std::process::Command;
+    let dir = root().join(format!("target/sparkle/{SPARKLE_VERSION}"));
+    if dir.join("Sparkle.framework").is_dir() && dir.join("bin/sign_update").is_file() {
+        return Ok(dir);
+    }
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let tarball = dir.with_extension("tar.xz");
+    eprintln!("Downloading Sparkle {SPARKLE_VERSION}…");
+    run(Command::new("curl")
+        .args(["-sSLf", "--proto", "=https", "--proto-redir", "=https", "-o"])
+        .arg(&tarball)
+        .arg(format!(
+            "https://github.com/sparkle-project/Sparkle/releases/download/{SPARKLE_VERSION}/Sparkle-{SPARKLE_VERSION}.tar.xz"
+        )))?;
+    let out = Command::new("shasum")
+        .args(["-a", "256"])
+        .arg(&tarball)
+        .output()
+        .map_err(|e| e.to_string())?;
+    let sum = String::from_utf8_lossy(&out.stdout);
+    if sum.split_whitespace().next() != Some(SPARKLE_SHA256) {
+        let _ = fs::remove_file(&tarball);
+        return Err("the Sparkle download does not match its pinned SHA-256".into());
+    }
+    run(Command::new("tar")
+        .arg("-xf")
+        .arg(&tarball)
+        .arg("-C")
+        .arg(&dir))?;
+    let _ = fs::remove_file(&tarball);
+    Ok(dir)
+}
+
+/// Copies Sparkle.framework into the app's Contents/Frameworks and returns its path. `ditto` keeps
+/// the framework's symlinks (a plain copy breaks its signature). The XPC services are left out:
+/// Talaria is not sandboxed, and Sparkle uses them only for sandboxed apps.
+fn embed_sparkle(app: &std::path::Path) -> Result<PathBuf, String> {
+    use std::process::Command;
+    let dist = sparkle_dist()?;
+    let frameworks = app.join("Contents/Frameworks");
+    fs::create_dir_all(&frameworks).map_err(|e| e.to_string())?;
+    let dest = frameworks.join("Sparkle.framework");
+    run(Command::new("ditto")
+        .arg(dist.join("Sparkle.framework"))
+        .arg(&dest))?;
+    fs::remove_dir_all(dest.join("Versions/B/XPCServices")).map_err(|e| e.to_string())?;
+    fs::remove_file(dest.join("XPCServices")).map_err(|e| e.to_string())?;
+    for dev in ["Headers", "PrivateHeaders", "Modules"] {
+        let _ = fs::remove_dir_all(dest.join("Versions/B").join(dev));
+        let _ = fs::remove_file(dest.join(dev));
+    }
+    Ok(dest)
+}
+
 /// Runs a command, failing with its name when it fails.
 fn run(cmd: &mut std::process::Command) -> Result<(), String> {
     let name = cmd.get_program().to_string_lossy().into_owned();
@@ -502,6 +713,13 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some("release") => match release(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("release failed: {e}");
+                ExitCode::FAILURE
+            }
+        },
         Some("codegen") => {
             let check = args.iter().any(|a| a == "--check");
             let path = root().join("contracts/hermes-v0.23.5/gateway-contract.openrpc.json");
@@ -543,7 +761,7 @@ fn main() -> ExitCode {
             }
         }
         _ => {
-            eprintln!("usage: cargo xtask codegen [--check]");
+            eprintln!("usage: cargo xtask codegen [--check] | bundle [--debug] [--sign] [--notarize] | release [--publish]");
             ExitCode::FAILURE
         }
     }

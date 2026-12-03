@@ -15,6 +15,7 @@ actions!(
         CommandPalette,
         InstallCli,
         About,
+        CheckForUpdates,
         SwitchProfile,
         ToggleSidebar,
         SwapSidebar,
@@ -158,6 +159,8 @@ pub fn init(cx: &mut App) {
             name: "Talaria".into(),
             items: vec![
                 MenuItem::action("About Talaria", About),
+                // Handled by the app when Sparkle is in the bundle; greyed out otherwise.
+                MenuItem::action("Check for Updates…", CheckForUpdates),
                 MenuItem::separator(),
                 MenuItem::action("Install Command Line Tool…", InstallCli),
                 MenuItem::separator(),

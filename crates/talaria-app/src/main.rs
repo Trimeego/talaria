@@ -6,6 +6,8 @@ mod demo;
 mod install;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+mod updater;
 
 use gpui::{App, AppContext, Application};
 use talaria_ui::{open_main_window, Model};
@@ -92,6 +94,9 @@ fn main() {
             {
                 let (mac_tx, mut mac_rx) = unbounded_channel();
                 macos::init(mac_tx);
+                if std::env::var_os("TALARIA_DEMO").is_none() && updater::start() {
+                    cx.on_action(|_: &talaria_ui::CheckForUpdates, _| updater::check());
+                }
                 let model = model.clone();
                 let model2 = model.clone();
                 cx.spawn(async move |cx| {

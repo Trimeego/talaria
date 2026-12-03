@@ -1,6 +1,6 @@
 # 0008: Releases and in-app updates
 
-Status: accepted (M2), partly built. Choices the TRD leaves open for "signed, notarized releases with in-app updates".
+Status: accepted (M2), built. Choices the TRD leaves open for "signed, notarized releases with in-app updates".
 
 - **Updater:** Sparkle 2 (2.10.1 at the time of writing), the standard macOS updater, with EdDSA-signed updates.
 - **Where releases live:** the public repository https://github.com/Trimeego/talaria. Each release attaches the
@@ -18,5 +18,19 @@ Status: accepted (M2), partly built. Choices the TRD leaves open for "signed, no
   (Apple Events and the microphone, which programs in Talaria's terminals are attributed to Talaria for, with
   usage strings for those and the protected folders in the Info.plist), notarytool keychain profile
   `talaria-notary`, stapling, an `spctl` check and a zip. Without `--sign`/`--notarize` the bundle stays ad-hoc
-  signed, so CI needs no certificate. Sparkle is not linked into the app yet, so no release is published.
+  signed, so CI needs no certificate.
 - **Bundle id:** `dev.trimeego.talaria`, fixed: changing it would break updates and notification permissions.
+- **Embedding Sparkle:** `xtask bundle` downloads Sparkle's release tarball once into `target/sparkle/<version>`,
+  pinned by SHA-256 (`SPARKLE_VERSION`, `SPARKLE_SHA256`), copies `Sparkle.framework` into `Contents/Frameworks`
+  with `ditto` (keeping its symlinks), and signs inside out without `--deep`: `Autoupdate`, `Updater.app`, the
+  framework, then the app (only the app takes Talaria's entitlements). The XPC services are left out, since
+  Sparkle uses them only for sandboxed apps, and so are the headers.
+- **Loading Sparkle:** the app loads the framework at run time (`talaria-app/src/updater.rs`, `NSBundle load`, then
+  `SPUStandardUpdaterController`), never links it, so `cargo run` and test binaries without a bundle still start.
+  It starts only in a bundle with an id and outside demo modes. "Check for Updates…" sits under About in the app
+  menu (greyed out when Sparkle did not start). Whether to check automatically is Sparkle's own question on the
+  second launch.
+- **Publishing:** `cargo xtask release` builds the notarized zip, signs it with `sign_update --account
+  dev.trimeego.talaria` and writes a one-item `appcast.xml` whose enclosure is the versioned release URL;
+  `--publish` (clean tree, new version only) runs `gh release create v<version>` with both attached. The appcast
+  holds only the newest version, which is all the latest-release feed needs.
