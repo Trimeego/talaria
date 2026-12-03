@@ -74,7 +74,8 @@ The TRD says nothing about panes.
 End moved from the terminal's header to its sidebar row's ⋯ menu ("End terminal", or "End terminal (N
 panes)"; a second click within four seconds confirms). Ending it, or its program exiting, closes its place
 in the window: in the main pane the session open before the terminal comes back; in a split or stacked
-layout the dock closes and the conversation takes the window, rather than showing an empty or dead
+layout the dock closes and the conversation takes the window (switching layouts, or showing a terminal,
+brings the dock back, empty until a terminal is picked), rather than showing an empty or dead
 terminal until the user picks something else. A terminal just opened is not closed for being missing from
 the host's list; only one that was listed and then disappears. Rex's terminals have no End: they belong to
 Rex.

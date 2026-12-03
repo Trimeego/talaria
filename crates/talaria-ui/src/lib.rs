@@ -400,6 +400,9 @@ pub struct Model {
     pub terminal: Option<String>,
     /// The session open before a terminal took the main pane: it comes back when the terminal ends.
     return_to: Option<String>,
+    /// A docked layout's terminal ended, so its empty place is closed until the layout changes or
+    /// a terminal is shown. (Switching to a docked layout shows the empty place.)
+    pub dock_closed: bool,
     /// How each of Talaria's terminals lays out its panes, by block id (ADR 0012).
     pub panes: std::collections::BTreeMap<String, talaria_core::panes::PaneTree>,
     /// A split asked for and not yet listed by the host: terminal, pane beside, direction.
@@ -424,6 +427,7 @@ impl Model {
             rex: Default::default(),
             terminal: None,
             return_to: None,
+            dock_closed: false,
             panes: Default::default(),
             pending_split: None,
             actions,
@@ -532,6 +536,7 @@ impl Model {
     pub fn show_terminal(&mut self, block_id: &str, cx: &mut Context<Self>) {
         self.rex.mark_seen(block_id);
         self.terminal = Some(block_id.to_owned());
+        self.dock_closed = false;
         if !self.view.panes.docks() {
             if let Some(s) = self.state.selected.clone() {
                 self.return_to = Some(s);
@@ -560,6 +565,7 @@ impl Model {
             return;
         }
         self.terminal = None;
+        self.dock_closed = self.view.panes.docks();
         let back = self.return_to.take();
         if !self.view.panes.docks()
             && self.state.selected.is_none()
@@ -646,7 +652,11 @@ impl Model {
         cx: &mut Context<Self>,
         f: impl FnOnce(&mut talaria_core::projects::ViewPrefs),
     ) {
+        let layout = self.view.panes;
         f(&mut self.view);
+        if self.view.panes != layout {
+            self.dock_closed = false;
+        }
         cx.notify();
         let (view, profile) = (self.view, self.state.profile.clone());
         self.dispatch_to(&profile, Action::SetView(view));
@@ -897,5 +907,23 @@ mod pane_tests {
         assert_eq!(m.terminal, None);
         assert!(std::iter::from_fn(|| rx.try_recv().ok())
             .any(|d| matches!(d.action, Action::Select(ref id) if id == "s1")));
+    }
+
+    #[test]
+    fn a_docked_terminal_that_ends_closes_the_dock_until_the_layout_changes() {
+        use talaria_core::projects::PaneLayout;
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut m = Model::new(tx);
+        m.view.panes = PaneLayout::Split;
+        assert!(
+            !m.dock_closed,
+            "a docked layout starts with its empty place"
+        );
+        m.terminal = Some("talaria:a".into());
+        m.sync_panes();
+        listed(&mut m, &["a"]);
+        m.rex.set_embedded(Default::default());
+        m.sync_panes();
+        assert!(m.dock_closed);
     }
 }

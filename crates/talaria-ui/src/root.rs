@@ -2134,16 +2134,25 @@ impl Root {
         if !panes.docks() {
             return conversation.into_any_element();
         }
-        // No terminal (none opened yet, or the last one ended): no dock, the conversation takes
-        // the window.
-        let Some(dock) = self
-            .model
-            .read(cx)
-            .terminal
-            .clone()
-            .and_then(|b| self.terminal_pane(&b, cx))
-        else {
-            return conversation.into_any_element();
+        // The last terminal here ended: no dock, the conversation takes the window. Otherwise the
+        // terminal, or (none yet, as just after switching layouts) its empty place.
+        let block = self.model.read(cx).terminal.clone();
+        let dock = match block.and_then(|b| self.terminal_pane(&b, cx)) {
+            Some(d) => d,
+            None if self.model.read(cx).dock_closed => return conversation.into_any_element(),
+            None => div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_1()
+                .px_6()
+                .text_sm()
+                .text_color(THEME.muted)
+                .child("No terminal here yet.")
+                .child("Open one from a project (New terminal), or pick one of Talaria's terminals in the sidebar.")
+                .into_any_element(),
         };
         let place = div()
             .flex_none()
