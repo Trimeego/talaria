@@ -479,8 +479,30 @@ impl Root {
             .filter(|i| crate::icons::is_icon(i))
             .map(str::to_owned);
         let selected = self.model.read(cx).state.selected.as_deref() == Some(id);
-        let actions =
-            (row.is_some() || card.is_some()).then(|| self.row_actions(id, title, row, card, cx));
+        // The ⋯ menu (sessions only: a terminal row has no row and no card).
+        let has_menu = row.is_some() || card.is_some();
+        let menu_key = format!("{indent}-{id}");
+        let menu_open = self.session_menu_open.as_deref() == Some(menu_key.as_str());
+        let menu =
+            (has_menu && menu_open).then(|| self.session_menu(id, title, indent, row, card, cx));
+        let more = has_menu.then(|| {
+            let key = menu_key.clone();
+            icon_button(format!("sess-more-{menu_key}"), "ellipsis", menu_open)
+                .size(px(20.))
+                // Floats over the row's right edge: it takes no layout space.
+                .absolute()
+                .top(px(5.))
+                .right_2()
+                .bg(THEME.panel)
+                .when(!menu_open, |d| {
+                    d.invisible().group_hover("session-row", |s| s.visible())
+                })
+                .tooltip(tip("Session actions"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_session_menu(&key, cx)
+                }))
+        });
         let model = self.model.clone();
         let sid = id.to_owned();
         let title = if title.is_empty() {
@@ -499,7 +521,7 @@ impl Root {
                 .unwrap_or_default()
                 .to_owned(),
         };
-        div()
+        let line = div()
             .id(SharedString::from(format!("s-{indent}-{id}")))
             .group("session-row")
             .relative()
@@ -544,9 +566,17 @@ impl Root {
                         )
                     }),
             )
-            .children(actions)
-            .on_click(move |_, _, cx| model.read(cx).dispatch(Action::Select(sid.clone())))
-            .into_any_element()
+            .children(more)
+            .on_click(move |_, _, cx| model.read(cx).dispatch(Action::Select(sid.clone())));
+        match menu {
+            None => line.into_any_element(),
+            Some(menu) => div()
+                .flex()
+                .flex_col()
+                .child(line)
+                .child(menu)
+                .into_any_element(),
+        }
     }
 
     /// A project session's line, joined to the state the Recents rows use so both agree.

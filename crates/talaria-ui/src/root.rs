@@ -5,7 +5,6 @@ use gpui::{
     ScrollHandle, SharedString, Styled, Subscription, Window, WindowBounds, WindowOptions,
 };
 use talaria_core::{
-    app::SessionRow,
     markdown::{self, Block},
     session::{Activity, SessionView},
     transcript::{Delivery, Row, ToolState},
@@ -49,6 +48,7 @@ mod install_view;
 mod manage_view;
 mod palette_view;
 mod panes_view;
+mod row_menu;
 mod select_text;
 mod sidebar_view;
 mod splash_view;
@@ -101,6 +101,8 @@ pub struct Root {
     draft_for: Option<String>,
     /// Session whose delete awaits a second click.
     confirm_delete: Option<String>,
+    /// The session row whose ⋯ menu is open (`<indent>-<session id>`: a session can be listed twice).
+    session_menu_open: Option<String>,
     /// Transcript text selection (`select_text`): the selection, the pieces being drawn this frame,
     /// those painted last frame (what the mouse maps to) and their order, the session it belongs
     /// to, and the focus the transcript takes so ⌘C copies it.
@@ -503,6 +505,7 @@ impl Root {
             last_selected: None,
             draft_for: None,
             confirm_delete: None,
+            session_menu_open: None,
             text_sel: None,
             sel_pieces: Default::default(),
             sel_shown: Vec::new(),
@@ -1229,155 +1232,6 @@ impl Root {
             }
         })
         .detach();
-    }
-
-    /// A sidebar row's hover actions: its card action in a project (Dismiss, or Keep on card), and
-    /// for a listed session Pin, Archive and Delete. Delete asks twice.
-    fn row_actions(
-        &self,
-        id: &str,
-        title: &str,
-        row: Option<&SessionRow>,
-        card: Option<sidebar_view::CardMark>,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let btn = |id: String, label: &str, color: gpui::Rgba| {
-            div()
-                .id(SharedString::from(id))
-                .cursor_pointer()
-                .px_1()
-                .text_xs()
-                .text_color(color)
-                .child(label.to_owned())
-        };
-        let id = id.to_owned();
-        let confirming = self.confirm_delete.as_deref() == Some(id.as_str());
-        let pinned = row.is_some_and(|r| r.pinned);
-        let (m1, i1) = (self.model.clone(), id.clone());
-        let (m2, i2) = (self.model.clone(), id.clone());
-        let archived_title = if title.is_empty() {
-            "Untitled".to_owned()
-        } else {
-            title.to_owned()
-        };
-        let i3 = id.clone();
-        let card_title = archived_title.clone();
-        let ic = id.clone();
-        div()
-            .id(SharedString::from(format!("acts-{id}")))
-            // Floats over the row's right edge: hidden actions take no layout space.
-            .absolute()
-            .top_1()
-            .right_2()
-            .px_2()
-            .py_1()
-            .rounded_md()
-            .bg(THEME.panel)
-            .border_1()
-            .border_color(THEME.border)
-            .flex()
-            .gap_2()
-            .when(!confirming, |d| {
-                d.invisible().group_hover("session-row", |s| s.visible())
-            })
-            .when_some(card, |d, card| {
-                let dismissed = card == sidebar_view::CardMark::Dismissed;
-                d.child(
-                    btn(
-                        format!("card-{id}"),
-                        if dismissed { "Keep on card" } else { "Dismiss" },
-                        THEME.muted,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        let ids = vec![ic.clone()];
-                        if dismissed {
-                            this.model
-                                .read(cx)
-                                .dispatch(Action::KeepOnCard { session_ids: ids });
-                        } else {
-                            this.model.read(cx).dispatch(Action::DismissFromCard {
-                                session_id: ic.clone(),
-                            });
-                            this.show_toast(
-                                format!("Took “{card_title}” off the card"),
-                                Some(Action::KeepOnCard { session_ids: ids }),
-                                cx,
-                            );
-                        }
-                    })),
-                )
-            })
-            .when(row.is_some(), |d| {
-                d.child(
-                    btn(
-                        format!("pin-{id}"),
-                        if pinned { "Unpin" } else { "Pin" },
-                        THEME.muted,
-                    )
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        m1.read(cx).dispatch(Action::Pin {
-                            session_id: i1.clone(),
-                            pinned: !pinned,
-                        })
-                    }),
-                )
-                .child(
-                    btn(format!("arch-{id}"), "Archive", THEME.muted).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            m2.read(cx).dispatch(Action::Archive {
-                                session_id: i2.clone(),
-                            });
-                            this.show_toast(
-                                format!("Archived “{archived_title}”"),
-                                Some(Action::Unarchive {
-                                    session_id: i2.clone(),
-                                }),
-                                cx,
-                            );
-                        },
-                    )),
-                )
-                .child(
-                    btn(
-                        format!("del-{id}"),
-                        if confirming {
-                            "Delete for good?"
-                        } else {
-                            "Delete"
-                        },
-                        THEME.error,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        if this.confirm_delete.as_deref() == Some(i3.as_str()) {
-                            this.confirm_delete = None;
-                            this.model.read(cx).dispatch(Action::Delete {
-                                session_id: i3.clone(),
-                            });
-                        } else {
-                            this.confirm_delete = Some(i3.clone());
-                            // The second click is only good for a few seconds.
-                            let expiring = i3.clone();
-                            cx.spawn(async move |this, cx| {
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_secs(4))
-                                    .await;
-                                let _ = this.update(cx, |t, cx| {
-                                    if t.confirm_delete.as_deref() == Some(expiring.as_str()) {
-                                        t.confirm_delete = None;
-                                        cx.notify();
-                                    }
-                                });
-                            })
-                            .detach();
-                        }
-                        cx.notify();
-                    })),
-                )
-            })
     }
 
     /// Markdown blocks, every text selectable (`sel_text`). `lead` is copied before the first
@@ -2787,6 +2641,16 @@ impl gpui::Render for Root {
         }
         self.demo_lane(cx);
         self.demo_cron_sheet(window, cx);
+        // `TALARIA_DEMO_MENU=session`: the first recent session's ⋯ menu open, for screenshots.
+        if self.session_menu_open.is_none()
+            && !self.demo_sheet_done
+            && std::env::var("TALARIA_DEMO_MENU").as_deref() == Ok("session")
+        {
+            if let Some(r) = self.model.read(cx).state.sessions.get(1) {
+                self.session_menu_open = Some(format!("0-{}", r.session_id));
+                self.demo_sheet_done = true;
+            }
+        }
         self.apply_appearance(window, cx);
         // A terminal just put on screen takes the keyboard (never in a demo window, which must not
         // take the user's keys).

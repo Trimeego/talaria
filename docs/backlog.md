@@ -75,6 +75,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Session ⋯ menu (requested 2026-12-03): sidebar sessions open a sectioned menu under the row (Dismiss from card / Keep on card; Pin, Archive; Delete…, asking twice) instead of hover buttons; built on a shared `root/row_menu.rs` panel so more actions are one item or section away. `TALARIA_DEMO_MENU=session` shows it.
 - Scheduled tasks screen redone (requested 2026-12-03, ADR 0013): a plain list with + at the top right; a panel slides in to add or change a task, with a multi-line prompt, a catalog of presets, the model it runs on and its folder; Run now and Edit on each row. Model, folder, edits and Run now use `hermes cron edit|run` (this Mac's profiles).
 - Bug fixed (reported 2026-12-03): the Inbox, Skills, MCP servers and the other management screens did not scroll, so anything below the first view could not be reached (the screen grew to its content instead of scrolling: it lacked `min_h_0`, and its column was measured at the unclamped width). `TALARIA_DEMO_END=1` shows a screen scrolled to its end.
 - Transcript text can be selected and copied (requested 2026-12-03; a UI principle): drag across any reply, reasoning, message, notice or tool output, through as many pieces as wanted; double-click takes a word; ⌘C copies (list markers kept), ⌘A selects the whole transcript; a plain click clears. Returning to a session goes back to where it was scrolled, unless it was followed at the end.
