@@ -775,16 +775,23 @@ impl Root {
             .px_3()
             .py(px(6.))
             .hover(|d| d.bg(THEME.panel))
+            // A row holding a shrinking column, as a session's line is: a column on its own
+            // measured no width, and every line truncated to "…".
             .flex()
-            .flex_col()
-            .min_w_0()
-            .child(div().truncate().text_sm().child(title))
             .child(
                 div()
-                    .truncate()
-                    .text_xs()
-                    .text_color(THEME.muted)
-                    .child(gpui::StyledText::new(text).with_highlights(runs)),
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(div().truncate().text_sm().child(title))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .text_color(THEME.muted)
+                            .child(gpui::StyledText::new(text).with_highlights(runs)),
+                    ),
             )
             .on_click(move |_, _, cx| model.read(cx).dispatch(Action::Select(id.clone())))
             .into_any_element()

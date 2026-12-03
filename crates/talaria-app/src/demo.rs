@@ -169,7 +169,25 @@ fn demo_tools(ui: &UnboundedSender<UiUpdate>) {
           ] } ] }"#,
     );
     let pinned = mode != "unpinned";
-    let stale = mode == "stale";
+    use talaria_core::project_tools::Run;
+    // `stale`: a start that worked but warned the program is older than its source; `running` and
+    // `failed`: a start under way, and one that failed with its last line.
+    let run = match mode.as_str() {
+        "stale" => Some(Run::Done {
+            label: "Start".into(),
+            warnings: vec!["warning: devenv is older than its source; rebuild it".into()],
+        }),
+        "running" => Some(Run::Running {
+            label: "Start".into(),
+        }),
+        "failed" => Some(Run::Failed {
+            label: "Start".into(),
+            last_line: "error: port 5432 is already in use".into(),
+            terminal_label: "Start · Kraft".into(),
+            command: "'/bin/echo' 'up'".into(),
+        }),
+        _ => None,
+    };
     let _ = ui.send(UiUpdate::Tools(Box::new(move |t| {
         t.config = Some(config);
         // Any executable stands in for the program: the demo never runs it.
@@ -188,15 +206,8 @@ fn demo_tools(ui: &UnboundedSender<UiUpdate>) {
             "/w/kraft".into(),
             Some(("devenv".into(), "/w/kraft".into())),
         );
-        // `stale`: a start that worked but warned the program is older than its source.
-        if stale {
-            t.runs.insert(
-                "/w/kraft".into(),
-                talaria_core::project_tools::Run::Done {
-                    label: "Start".into(),
-                    warnings: vec!["warning: devenv is older than its source; rebuild it".into()],
-                },
-            );
+        if let Some(run) = run {
+            t.runs.insert("/w/kraft".into(), run);
         }
     })));
 }
@@ -667,6 +678,35 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             },
         );
         // A screen opened for a demo goes on after the selection, which closes screens.
+        // `TALARIA_DEMO_SEARCH=<text>`: a search with matches inside conversations (made up).
+        if let Ok(q) = std::env::var("TALARIA_DEMO_SEARCH") {
+            use talaria_core::app::{snippet_parts, Hit, Search};
+            let hit = |id: &str, title: &str, snippet: &str| Hit {
+                session_id: id.into(),
+                title: title.into(),
+                snippet: snippet_parts(snippet),
+            };
+            s.search = Some(Search {
+                query: q.clone(),
+                results: None,
+                hits: Some((
+                    q.clone(),
+                    vec![
+                        hit(
+                            "h1",
+                            "Uploader timeouts",
+                            "…wrap the call in a >>>retry<<< with backoff, five attempts at most…",
+                        ),
+                        hit(
+                            "h2",
+                            "Nightly sync",
+                            "…the job failed twice; a >>>retry<<< after the lock clears fixed it…",
+                        ),
+                    ],
+                )),
+                hits_error: None,
+            });
+        }
         match std::env::var("TALARIA_DEMO").as_deref() {
             Ok("manage") => s.show_panel(Some(talaria_core::manage::Panel::Scheduled)),
             Ok("machines") => s.show_panel(Some(talaria_core::manage::Panel::Machines)),
@@ -750,6 +790,32 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
                     }
                     _ => {}
                 }
+            }
+            // `TALARIA_DEMO=mcp`: no servers yet, and Hermes's catalog (made-up entries).
+            Ok("mcp") => {
+                use talaria_core::manage;
+                s.manage.mcp = manage::Load::Ready(Vec::new());
+                s.manage.mcp_catalog = manage::Load::Ready(
+                    talaria_core::mcp_catalog::catalog_from(&json!({
+                        "entries": [
+                            { "name": "notes", "description": "Read and write notes in a local notes folder.",
+                              "transport": "stdio", "auth_type": "env",
+                              "required_env": [{ "name": "NOTES_TOKEN", "prompt": "Access token", "required": true },
+                                               { "name": "NOTES_REGION", "prompt": "Region (optional)", "required": false }],
+                              "command": "npx", "args": ["-y", "notes-mcp"], "installed": false },
+                            { "name": "tracker", "description": "Issues and boards from a hosted tracker.",
+                              "transport": "http", "auth_type": "oauth", "url": "https://mcp.tracker.example/v1",
+                              "installed": false },
+                            { "name": "weather", "description": "Forecasts by place name.", "transport": "stdio",
+                              "auth_type": "none", "command": "uvx", "args": ["weather-mcp"], "installed": true },
+                            { "name": "browser", "description": "Drive a headless browser.", "transport": "stdio",
+                              "auth_type": "none", "command": "node", "args": ["dist/index.js"],
+                              "install_url": "https://git.example/browser-mcp", "post_install": "npm run build",
+                              "installed": false }
+                        ]
+                    })),
+                );
+                s.show_panel(Some(manage::Panel::Mcp));
             }
             // `TALARIA_DEMO=usage`: a month of made-up usage.
             Ok("usage") => {

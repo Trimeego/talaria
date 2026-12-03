@@ -239,6 +239,10 @@ impl Root {
         let provider_key_box = cx.new(|cx| Composer::new(cx, "Paste the API key").secret());
         let provider_filter_box = cx.new(|cx| Composer::new(cx, "Name, e.g. openai"));
         let search_box = cx.new(|cx| Composer::new(cx, "Search sessions"));
+        // `TALARIA_DEMO_SEARCH`: the box shows the demo's query.
+        if let Ok(q) = std::env::var("TALARIA_DEMO_SEARCH") {
+            search_box.update(cx, |c, cx| c.set_text(&q, cx));
+        }
         let palette_box = cx.new(|cx| Composer::new(cx, "Type a command, a session or a screen"));
         let cron_name = cx.new(|cx| Composer::new(cx, "Morning summary"));
         let machine_name = cx.new(|cx| Composer::new(cx, "Lab box"));
@@ -254,8 +258,8 @@ impl Root {
             .multiline()
         });
         let cron_folder = cx.new(|cx| Composer::new(cx, "/Users/you/code/project (optional)"));
-        let ep_name = cx.new(|cx| Composer::new(cx, "Lab server"));
-        let ep_url = cx.new(|cx| Composer::new(cx, "http://lab.example:8000/v1"));
+        let ep_name = cx.new(|cx| Composer::new(cx, "A name, e.g. Lab server"));
+        let ep_url = cx.new(|cx| Composer::new(cx, "e.g. http://lab.example:8000/v1"));
         let ep_key = cx.new(|cx| Composer::new(cx, "Paste the API key").secret());
         let ep_model = cx.new(|cx| Composer::new(cx, "The model's id, e.g. qwen3-32b"));
         let mut subs = vec![cx.observe(&model, |this, model, cx| {
@@ -1000,6 +1004,32 @@ impl Root {
             return;
         };
         if self.demo_sheet_done || std::env::var_os("TALARIA_DEMO").is_none() {
+            return;
+        }
+        // `mcp-add` (with `TALARIA_DEMO=mcp`): the add form of the first catalog entry with settings.
+        if mode == "mcp-add" {
+            let entry = match &self.model.read(cx).state.manage.mcp_catalog {
+                talaria_core::manage::Load::Ready(l) => l
+                    .iter()
+                    .find(|e| !e.installed && !e.env.is_empty())
+                    .cloned(),
+                _ => return,
+            };
+            self.demo_sheet_done = true;
+            if let Some(e) = entry {
+                let fields = e
+                    .env
+                    .iter()
+                    .map(|spec| {
+                        let hint = spec.prompt.clone();
+                        (
+                            spec.name.clone(),
+                            cx.new(|cx| Composer::new(cx, &hint).secret()),
+                        )
+                    })
+                    .collect();
+                self.mcp_adding = Some((e.name.clone(), fields));
+            }
             return;
         }
         // `endpoint` / `endpoint-new` (with `TALARIA_DEMO=providers`): the custom endpoint form.
