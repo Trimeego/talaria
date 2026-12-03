@@ -118,6 +118,9 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("tab", Tab, c),
         KeyBinding::new("shift-enter", Newline, c),
         KeyBinding::new("escape", Interrupt, c),
+        // transcript text (select_text)
+        KeyBinding::new("cmd-c", Copy, Some("Transcript")),
+        KeyBinding::new("cmd-a", SelectAll, Some("Transcript")),
         // window and app
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-n", NewSession, None),

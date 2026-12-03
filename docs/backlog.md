@@ -58,7 +58,8 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 ## Later
 
 - Universal binary (Apple Silicon and Intel) for releases.
-- Signing and notarizing in CI (GitHub Actions secrets), and a first green CI run on GitHub.
+- Signing and notarizing in CI (GitHub Actions secrets). CI today only runs fmt, codegen drift, clippy and tests
+  (green since 2026-12-02); releases are still built locally with `cargo xtask release`.
 - Usage and cost views (`session.stats`, `session.account_usage`), file browser, voice input (M4).
 - Talaria terminals: shell integration (OSC 133 and OSC 7 injected, as Ghostty does), so the folder follows
   `cd` and a finished program clears its status; keep the main screen's history when reattaching during a
@@ -71,6 +72,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Transcript text can be selected and copied (requested 2026-12-03; a UI principle): drag across any reply, reasoning, message, notice or tool output, through as many pieces as wanted; double-click takes a word; ⌘C copies (list markers kept), ⌘A selects the whole transcript; a plain click clears. Returning to a session goes back to where it was scrolled, unless it was followed at the end.
 - Drag and drop (requested 2026-12-03, ADR 0011 "Drops"): files from Finder onto a terminal pane type their escaped paths into the program, as Terminal.app does (Option single-quotes them), through the bracketed paste, so Claude Code receives them; the pane takes the keyboard; names with control characters are left out with a count. Onto the message box: images attach, other files are named in the message.
 - Project cards keep sessions until dismissed (requested 2026-12-03, ADR 0010 amendment): a card lists every session the user has not dismissed (no longer only the three newest); Dismiss with Undo, Keep on card inside the project, Dismiss all from card; new activity brings a session back; Recents is unchanged. New sessions from ⌘N, +, the palette and Quick Entry start in the project you are in, so they no longer land in Home.
 - In-app updates (ADR 0008): Sparkle 2 is embedded and signed inside out by `xtask bundle` and loaded at run time; "Check for Updates…" in the app menu; `cargo xtask release [--publish]` signs the notarized zip for Sparkle, writes the appcast and creates the GitHub release. Tried end to end with a local feed.

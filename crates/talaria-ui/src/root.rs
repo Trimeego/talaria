@@ -48,6 +48,7 @@ mod install_view;
 mod manage_view;
 mod palette_view;
 mod panes_view;
+mod select_text;
 mod sidebar_view;
 mod splash_view;
 
@@ -85,11 +86,26 @@ pub struct Root {
     scroll: ScrollHandle,
     /// Follow new output only while the reader is at the bottom.
     stick: bool,
+    /// Where each session's transcript was scrolled when the user left it (pixels from the top),
+    /// when that was not the end: coming back returns there instead of jumping to the end.
+    scroll_marks: std::collections::HashMap<String, f32>,
+    /// A position to return to, held until the transcript is tall enough to reach it (a session
+    /// coming back may still be loading its rows), with when it was asked for.
+    pending_mark: Option<(f32, std::time::Instant)>,
     last_selected: Option<String>,
     /// The session whose draft the composer currently shows.
     draft_for: Option<String>,
     /// Session whose delete awaits a second click.
     confirm_delete: Option<String>,
+    /// Transcript text selection (`select_text`): the selection, the pieces being drawn this frame,
+    /// those painted last frame (what the mouse maps to) and their order, the session it belongs
+    /// to, and the focus the transcript takes so ⌘C copies it.
+    text_sel: Option<select_text::TextSel>,
+    sel_pieces: std::cell::RefCell<Vec<select_text::Piece>>,
+    sel_shown: Vec<select_text::Piece>,
+    sel_order: std::collections::HashMap<String, usize>,
+    sel_session: Option<String>,
+    transcript_focus: gpui::FocusHandle,
     /// Message whose rewind awaits a second click.
     confirm_rewind: Option<i64>,
     /// Session whose model/reasoning picker is open.
@@ -465,9 +481,17 @@ impl Root {
             toast: None,
             scroll: ScrollHandle::new(),
             stick: true,
+            scroll_marks: Default::default(),
+            pending_mark: None,
             last_selected: None,
             draft_for: None,
             confirm_delete: None,
+            text_sel: None,
+            sel_pieces: Default::default(),
+            sel_shown: Vec::new(),
+            sel_order: Default::default(),
+            sel_session: None,
+            transcript_focus: cx.focus_handle(),
             confirm_rewind: None,
             slash_seq: 0,
             slash_sel: 0,
@@ -1310,15 +1334,22 @@ impl Root {
             })
     }
 
-    fn blocks(blocks: &[Block], prefix: &str) -> gpui::Div {
+    /// Markdown blocks, every text selectable (`sel_text`). `lead` is copied before the first
+    /// block's text (a list item's marker).
+    fn blocks(&self, blocks: &[Block], prefix: &str, lead: &str) -> gpui::Div {
         div()
             .flex()
             .flex_col()
             .gap_2()
             .children(blocks.iter().enumerate().map(|(n, b)| {
                 let id = format!("{prefix}-{n}");
+                let lead = if n == 0 { lead } else { "" };
+                let spans_piece = |spans: &[markdown::Span]| {
+                    let (text, runs) = spans_runs(spans);
+                    self.sel_text(format!("t{id}"), lead, text, runs)
+                };
                 match b {
-                    Block::Paragraph(spans) => div().flex().flex_col().child(spans_text(spans)),
+                    Block::Paragraph(spans) => div().flex().flex_col().child(spans_piece(spans)),
                     Block::Heading { level, spans } => div()
                         .flex()
                         .flex_col()
@@ -1328,10 +1359,15 @@ impl Root {
                             2 => 19.,
                             _ => 16.,
                         }))
-                        .child(spans_text(spans)),
+                        .child(spans_piece(spans)),
                     Block::Code { text, lang } => {
                         let copy = text.clone();
-                        let body = code_text(text, lang.as_deref());
+                        let body = self.sel_text(
+                            format!("t{id}"),
+                            lead,
+                            text.clone(),
+                            code_runs(text, lang.as_deref()),
+                        );
                         div().child(
                             div()
                                 .id(SharedString::from(format!("code-{id}")))
@@ -1365,7 +1401,7 @@ impl Root {
                         .border_l_2()
                         .border_color(THEME.border)
                         .text_color(THEME.muted)
-                        .child(Self::blocks(inner, &id)),
+                        .child(self.blocks(inner, &id, "> ")),
                     Block::List { start, items } => {
                         div().flex().flex_col().gap_1().pl_4().children(
                             items.iter().enumerate().map(|(i, item)| {
@@ -1385,9 +1421,9 @@ impl Root {
                                             .left_0()
                                             .top_0()
                                             .text_color(THEME.muted)
-                                            .child(marker),
+                                            .child(marker.clone()),
                                     )
-                                    .child(Self::blocks(item, &id))
+                                    .child(self.blocks(item, &id, &format!("{marker} ")))
                             }),
                         )
                     }
@@ -1399,6 +1435,7 @@ impl Root {
     fn row(&self, row: &Row, view: &SessionView, cx: &mut Context<Self>) -> gpui::AnyElement {
         match row {
             Row::User {
+                key: user_key,
                 text,
                 delivery,
                 input_id,
@@ -1438,7 +1475,12 @@ impl Root {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(div().child(text.clone()))
+                            .child(self.sel_text(
+                                format!("u{}", user_key.0),
+                                "",
+                                text.clone(),
+                                Vec::new(),
+                            ))
                             .when_some(status, |d, (s, c)| {
                                 d.child(div().text_xs().text_color(c).child(s))
                             })
@@ -1582,7 +1624,7 @@ impl Root {
                 .flex()
                 .flex_col()
                 .text_color(THEME.text)
-                .child(Self::blocks(&markdown::parse(text), &format!("a{}", key.0)))
+                .child(self.blocks(&markdown::parse(text), &format!("a{}", key.0), ""))
                 // A reply still streaming has nothing final to copy yet.
                 .when(!*open, |d| {
                     d.child(
@@ -1616,7 +1658,12 @@ impl Root {
                         .when(*open, |d| d.text_color(THEME.working)),
                     )
                     .when(shown, |d| {
-                        d.child(div().flex().flex_col().child(text.clone()))
+                        d.child(div().flex().flex_col().child(self.sel_text(
+                            format!("r{}", key.0),
+                            "",
+                            text.clone(),
+                            Vec::new(),
+                        )))
                     })
                     .into_any_element()
             }
@@ -1712,23 +1759,23 @@ impl Root {
                     })
                     .when(open, |d| {
                         d.when_some(args.clone(), |d, a| {
-                            d.child(detail_block(format!("args-{}", key.0), "Arguments", a))
+                            d.child(self.detail_block(format!("args-{}", key.0), "Arguments", a))
                         })
                         .when_some(output.clone(), |d, o| {
-                            d.child(detail_block(format!("out-{}", key.0), "Output", o))
+                            d.child(self.detail_block(format!("out-{}", key.0), "Output", o))
                         })
                         .when_some(diff.clone(), |d, o| {
-                            d.child(detail_block(format!("diff-{}", key.0), "Changes", o))
+                            d.child(self.detail_block(format!("diff-{}", key.0), "Changes", o))
                         })
                     })
                     .into_any_element()
             }
-            Row::Notice { text, .. } => div()
+            Row::Notice { key, text, .. } => div()
                 .flex()
                 .flex_col()
                 .text_sm()
                 .text_color(THEME.muted)
-                .child(text.clone())
+                .child(self.sel_text(format!("n{}", key.0), "", text.clone(), Vec::new()))
                 .into_any_element(),
             // A plugin's own words, set apart from Hermes's replies and labelled with the plugin.
             Row::Card {
@@ -1752,9 +1799,9 @@ impl Root {
                         .text_color(THEME.muted)
                         .child(format!("From the {plugin_id} plugin")),
                 )
-                .child(Self::blocks(&markdown::parse(text), &format!("c{}", key.0)))
+                .child(self.blocks(&markdown::parse(text), &format!("c{}", key.0), ""))
                 .into_any_element(),
-            Row::Error { message, .. } => div()
+            Row::Error { key, message, .. } => div()
                 .px_3()
                 .py_2()
                 .rounded_md()
@@ -1763,7 +1810,7 @@ impl Root {
                 .text_color(THEME.error)
                 .flex()
                 .flex_col()
-                .child(message.clone())
+                .child(self.sel_text(format!("e{}", key.0), "", message.clone(), Vec::new()))
                 .into_any_element(),
         }
     }
@@ -2516,6 +2563,33 @@ impl Root {
             .child(
                 div()
                     .id("transcript")
+                    .key_context("Transcript")
+                    .track_focus(&self.transcript_focus)
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, ev: &gpui::MouseDownEvent, window, cx| {
+                            this.sel_mouse_down(ev, window, cx)
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, _, cx| {
+                        this.sel_mouse_move(ev, cx)
+                    }))
+                    .on_mouse_up(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.sel_mouse_up(cx)),
+                    )
+                    .on_mouse_up_out(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, _, cx| this.sel_mouse_up(cx)),
+                    )
+                    .on_action(cx.listener(|this, _: &crate::actions::Copy, _, cx| {
+                        if let Some(t) = this.sel_copy_text() {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(t));
+                        }
+                    }))
+                    .on_action(
+                        cx.listener(|this, _: &crate::actions::SelectAll, _, cx| this.sel_all(cx)),
+                    )
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -2584,7 +2658,10 @@ fn follows_end(max: f32, offset_y: f32) -> bool {
 }
 
 /// Code with syntax colours when the fence names a language we have a grammar for, else plain.
-fn code_text(text: &str, lang: Option<&str>) -> gpui::StyledText {
+fn code_runs(
+    text: &str,
+    lang: Option<&str>,
+) -> Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> {
     use talaria_core::highlight::{highlight_cached, Class};
     let runs = lang
         .and_then(|l| highlight_cached(l, text))
@@ -2610,11 +2687,14 @@ fn code_text(text: &str, lang: Option<&str>) -> gpui::StyledText {
             (s.range.clone(), h)
         })
         .collect::<Vec<_>>();
-    gpui::StyledText::new(text.to_owned()).with_highlights(runs)
+    runs
 }
 
-fn spans_text(spans: &[markdown::Span]) -> gpui::StyledText {
-    use gpui::{HighlightStyle, StyledText, UnderlineStyle};
+/// A paragraph's text and its styled runs.
+fn spans_runs(
+    spans: &[markdown::Span],
+) -> (String, Vec<(std::ops::Range<usize>, gpui::HighlightStyle)>) {
+    use gpui::{HighlightStyle, UnderlineStyle};
     let mut text = String::new();
     let mut runs = Vec::new();
     for s in spans {
@@ -2647,11 +2727,18 @@ fn spans_text(spans: &[markdown::Span]) -> gpui::StyledText {
             runs.push((start..text.len(), h));
         }
     }
-    StyledText::new(text).with_highlights(runs)
+    (text, runs)
 }
 
 impl gpui::Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sel_begin_frame();
+        // A selection belongs to the session it was made in (row keys repeat between sessions).
+        let selected_now = self.model.read(cx).state.selected.clone();
+        if selected_now != self.sel_session {
+            self.sel_clear();
+            self.sel_session = selected_now;
+        }
         self.demo_lane(cx);
         self.apply_appearance(window, cx);
         // A terminal just put on screen takes the keyboard (never in a demo window, which must not
@@ -2697,8 +2784,36 @@ impl gpui::Render for Root {
             if docks && selected.is_some() && std::env::var_os("TALARIA_DEMO").is_none() {
                 self.composer.read(cx).focus(window);
             }
+            // Remember where the session being left was read (the handle still holds its offset), and
+            // go back to where the one picked was left; the end when it was followed or is new.
+            if let Some(old) = self.last_selected.take() {
+                let (max, y) = (self.scroll.max_offset().height, self.scroll.offset().y);
+                if follows_end(f32::from(max), f32::from(y)) {
+                    self.scroll_marks.remove(&old);
+                } else {
+                    self.scroll_marks.insert(old, f32::from(-y));
+                }
+            }
+            match selected.as_ref().and_then(|s| self.scroll_marks.get(s)) {
+                Some(top) => {
+                    self.stick = false;
+                    self.scroll.set_offset(gpui::point(px(0.), px(-top)));
+                    self.pending_mark = Some((*top, std::time::Instant::now()));
+                }
+                None => {
+                    self.stick = true;
+                    self.pending_mark = None;
+                }
+            }
             self.last_selected = selected;
-            self.stick = true;
+        } else if let Some((top, since)) = self.pending_mark {
+            // Layout clamps the offset to the content: until the rows are in, keep asking (briefly).
+            let max = f32::from(self.scroll.max_offset().height);
+            self.stick = false;
+            self.scroll.set_offset(gpui::point(px(0.), px(-top)));
+            if max >= top || since.elapsed() > std::time::Duration::from_secs(3) {
+                self.pending_mark = None;
+            }
         } else {
             let max = self.scroll.max_offset().height;
             self.stick = follows_end(f32::from(max), f32::from(self.scroll.offset().y));
@@ -2983,42 +3098,45 @@ fn format_duration(secs: f64) -> String {
 }
 
 /// A labelled monospace block that scrolls both ways and can be copied. Nothing is clipped.
-fn detail_block(id: String, label: &str, text: String) -> gpui::Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(
-            div()
-                .text_xs()
-                .text_color(THEME.muted)
-                .child(label.to_owned()),
-        )
-        .child(
-            div()
-                .id(SharedString::from(format!("blk-{id}")))
-                .group("detail")
-                .relative()
-                .rounded_md()
-                .bg(THEME.code_bg)
-                .child(
-                    div()
-                        .id(SharedString::from(format!("blkscroll-{id}")))
-                        .max_h(px(260.))
-                        .overflow_scroll()
-                        .px_3()
-                        .py_2()
-                        .font_family(MONO)
-                        .text_xs()
-                        .child(text.clone()),
-                )
-                .child(
-                    copy_button(format!("copy-{id}"), "Copy", text, "detail")
-                        .absolute()
-                        .top_1()
-                        .right_1(),
-                ),
-        )
+impl Root {
+    /// A tool's arguments, output or changes: selectable text in a scrolling box, with Copy.
+    fn detail_block(&self, id: String, label: &str, text: String) -> gpui::Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(THEME.muted)
+                    .child(label.to_owned()),
+            )
+            .child(
+                div()
+                    .id(SharedString::from(format!("blk-{id}")))
+                    .group("detail")
+                    .relative()
+                    .rounded_md()
+                    .bg(THEME.code_bg)
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("blkscroll-{id}")))
+                            .max_h(px(260.))
+                            .overflow_scroll()
+                            .px_3()
+                            .py_2()
+                            .font_family(MONO)
+                            .text_xs()
+                            .child(self.sel_text(format!("d{id}"), "", text.clone(), Vec::new())),
+                    )
+                    .child(
+                        copy_button(format!("copy-{id}"), "Copy", text, "detail")
+                            .absolute()
+                            .top_1()
+                            .right_1(),
+                    ),
+            )
+    }
 }
 
 impl Root {
