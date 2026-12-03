@@ -1207,13 +1207,46 @@ impl Root {
     /// A project tool's background run, under the project: running, done (dismissable), or failed
     /// with its last line and a way to run it in a terminal instead.
     fn tool_run_line(&self, p: &ProjectSummary, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use talaria_core::project_tools::Run;
+        use talaria_core::project_tools::{self as pt, Run};
         let tools = &self.model.read(cx).tools;
         let folders: Vec<String> = p.path.iter().chain(p.folders.iter()).cloned().collect();
-        let (_, root) = tools.for_folders(&folders)?;
+        let (tool, root) = tools.for_folders(&folders)?;
         let run = tools.runs.get(root)?.clone();
+        // The program said it is out of date: offer its build, in a terminal so its output shows.
+        let stale = match &run {
+            Run::Done { warnings, .. } => warnings.iter().any(|w| pt::says_out_of_date(w)),
+            Run::Failed { last_line, .. } => pt::says_out_of_date(last_line),
+            Run::Running { .. } => false,
+        };
+        let rebuild = stale
+            .then(|| {
+                let home = std::path::PathBuf::from(std::env::var_os("HOME")?);
+                let command = pt::rebuild_line(tool, tools.pinned(&tool.id), root, &home)?;
+                let label = pt::terminal_label(&format!("Build {}", tool.program.name), &p.name);
+                Some((format!("Rebuild {}", tool.program.name), label, command))
+            })
+            .flatten();
         let root = root.to_string_lossy().into_owned();
         let model = self.model.clone();
+        let rebuild_link = |id: String, root: String, model: gpui::Entity<crate::Model>| {
+            rebuild.clone().map(|(text, label, command)| {
+                div()
+                    .id(SharedString::from(id))
+                    .cursor_pointer()
+                    .flex_none()
+                    .text_color(THEME.link)
+                    .child(text)
+                    .on_click(move |_, _, cx| {
+                        let m = model.read(cx);
+                        m.dispatch(Action::DismissToolRun(root.clone()));
+                        m.dispatch(Action::RunInTerminal {
+                            cwd: root.clone(),
+                            label: label.clone(),
+                            command: command.clone(),
+                        });
+                    })
+            })
+        };
         let dismiss = |id: String, root: String, model: gpui::Entity<crate::Model>| {
             div()
                 .id(SharedString::from(id))
@@ -1245,6 +1278,7 @@ impl Root {
                         .child(
                             div()
                                 .flex_1()
+                                .min_w_0()
                                 .text_color(THEME.working)
                                 .child(format!("{label}: working…")),
                         )
@@ -1264,18 +1298,30 @@ impl Root {
                                 }),
                         ),
                 ),
-                Run::Done { label } => line.child(
-                    div()
-                        .flex()
-                        .gap_2()
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_color(THEME.ok)
-                                .child(format!("{label}: done")),
-                        )
-                        .child(dismiss(format!("ptr-ok-{}", p.id), root, model)),
-                ),
+                Run::Done { label, warnings } => line
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(div().flex_1().min_w_0().text_color(THEME.ok).child(
+                                match warnings.len() {
+                                    0 => format!("{label}: done"),
+                                    1 => format!("{label}: done, with a warning"),
+                                    n => format!("{label}: done, with {n} warnings"),
+                                },
+                            ))
+                            .children(rebuild_link(
+                                format!("ptr-rb-{}", p.id),
+                                root.clone(),
+                                model.clone(),
+                            ))
+                            .child(dismiss(format!("ptr-ok-{}", p.id), root, model)),
+                    )
+                    .children(
+                        warnings
+                            .iter()
+                            .map(|w| div().text_color(THEME.muted).child(w.clone())),
+                    ),
                 Run::Failed {
                     label,
                     last_line,
@@ -1290,6 +1336,7 @@ impl Root {
                             .child(
                                 div()
                                     .flex_1()
+                                    .min_w_0()
                                     .text_color(THEME.error)
                                     .child(format!("{label}: failed")),
                             )
@@ -1309,6 +1356,11 @@ impl Root {
                                         });
                                     }),
                             )
+                            .children(rebuild_link(
+                                format!("ptr-rbf-{}", p.id),
+                                root.clone(),
+                                model.clone(),
+                            ))
                             .child(dismiss(format!("ptr-x-{}", p.id), root, model)),
                     )
                     .when(!last_line.is_empty(), |d| {

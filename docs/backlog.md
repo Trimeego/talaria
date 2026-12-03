@@ -65,6 +65,8 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Background runs keep their warnings, and offer to rebuild an out-of-date program (requested 2026-12-03, ADR 0015 amendment).
+
 - Usage and cost (2026-12-03, ADR 0014 amendment): a Usage screen (7/30/90 days: cost, tokens, sessions, model calls, a bar per day, models, Hermes's own work, tools) and tokens, cost and context in the session header.
 - Terminal flows onto the dashboard API (chosen 2026-12-03, ADR 0014 amendment): device-code provider sign-ins inside Talaria on any profile; a custom endpoint form (check, pick a model, make default, remove); MCP servers added from Hermes's catalog; full-text session search with snippets. Project tools can run an action in the background (`"background": true`), its state under the project.
 - Project tools in the project menu (requested 2026-12-03, ADR 0015): dev-environment runners configured in the user's own `project-tools.json`, found by a marker, called by a pinned program, each action in a titled terminal; the project menu regrouped in sections with icons and colours behind Appearance….

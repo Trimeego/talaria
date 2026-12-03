@@ -169,6 +169,7 @@ fn demo_tools(ui: &UnboundedSender<UiUpdate>) {
           ] } ] }"#,
     );
     let pinned = mode != "unpinned";
+    let stale = mode == "stale";
     let _ = ui.send(UiUpdate::Tools(Box::new(move |t| {
         t.config = Some(config);
         // Any executable stands in for the program: the demo never runs it.
@@ -187,6 +188,16 @@ fn demo_tools(ui: &UnboundedSender<UiUpdate>) {
             "/w/kraft".into(),
             Some(("devenv".into(), "/w/kraft".into())),
         );
+        // `stale`: a start that worked but warned the program is older than its source.
+        if stale {
+            t.runs.insert(
+                "/w/kraft".into(),
+                talaria_core::project_tools::Run::Done {
+                    label: "Start".into(),
+                    warnings: vec!["warning: devenv is older than its source; rebuild it".into()],
+                },
+            );
+        }
     })));
 }
 

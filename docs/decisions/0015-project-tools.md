@@ -59,3 +59,15 @@ runs in the user's login shell (`$SHELL -lc`, for their PATH) at the tool's root
 have). Its state shows under the project (working, done, failed with its last line); it cannot answer
 questions, so a failure offers "Run in a terminal". Output stays in memory and is never logged. This
 replaces "every action runs in a titled terminal" for those actions; the others are unchanged.
+
+## Amendment: warnings and rebuilds (2026-12-03)
+
+A background run that succeeds now keeps up to three lines that read as warnings (first word "warning",
+"warn" or "deprecated", or a warning sign; `project_tools::is_warning`), shown under "done, with a
+warning", so a runner's notices are not lost without a terminal. Nothing else it prints is kept, and nothing
+is logged. When such a line, or a failure's last line, says the program is out of date ("older than",
+"stale", "out of date", "rebuild"; `says_out_of_date`) and the tool has a `build`, the line offers
+"Rebuild <program>": the build runs in a titled terminal (its output matters) and installs where the
+pinned copy is when that copy has the program's name, so the copy Talaria calls is the one replaced;
+otherwise into the install folder. Matching words, not a runner's exact message, keeps runner specifics out
+of the repo.

@@ -2307,7 +2307,8 @@ impl Root {
             Some(
                 div()
                     .id("usage-chip")
-                    .flex_none()
+                    .min_w_0()
+                    .truncate()
                     .text_xs()
                     .text_color(THEME.muted)
                     .child(format!("·  {line}"))

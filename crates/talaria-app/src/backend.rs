@@ -1131,22 +1131,35 @@ fn stop_tool_run(root: &str) {
 }
 
 /// The last non-empty line a stream printed, reading it to its end without keeping the rest.
-async fn last_line_of(stream: Option<impl tokio::io::AsyncRead + Unpin>) -> Option<String> {
+/// A stream's last non-empty line and the lines that read as warnings (at most a few, no
+/// repeats), each cut to 200 characters. Nothing else is kept.
+async fn last_line_of(
+    stream: Option<impl tokio::io::AsyncRead + Unpin>,
+) -> (Option<String>, Vec<String>) {
+    use talaria_core::project_tools::{is_warning, MAX_WARNINGS};
     use tokio::io::AsyncBufReadExt;
-    let mut lines = tokio::io::BufReader::new(stream?).lines();
-    let mut last = None;
+    let Some(stream) = stream else {
+        return (None, Vec::new());
+    };
+    let mut lines = tokio::io::BufReader::new(stream).lines();
+    let (mut last, mut warnings) = (None, Vec::<String>::new());
     while let Ok(Some(l)) = lines.next_line().await {
         let t = l.trim();
         if !t.is_empty() {
-            last = Some(t.chars().take(200).collect::<String>());
+            let cut = t.chars().take(200).collect::<String>();
+            if is_warning(t) && warnings.len() < MAX_WARNINGS && !warnings.contains(&cut) {
+                warnings.push(cut.clone());
+            }
+            last = Some(cut);
         }
     }
-    last
+    (last, warnings)
 }
 
 /// Runs a project tool's action in a login shell with no terminal, its state under the project.
-/// One run per root at a time; Stop ends its process group. Only the last line of its output is
-/// kept (shown on failure), never logged.
+/// One run per root at a time; Stop ends its process group. Only the last line of its output
+/// (shown on failure) and a few lines that read as warnings (shown on success) are kept, never
+/// logged.
 async fn run_in_background(
     ui: UnboundedSender<UiUpdate>,
     root: String,
@@ -1196,8 +1209,14 @@ async fn run_in_background(
         label: label.clone(),
     });
     let (out, err) = (child.stdout.take(), child.stderr.take());
-    let (out_last, err_last, status) =
+    let ((out_last, out_warn), (err_last, err_warn), status) =
         tokio::join!(last_line_of(out), last_line_of(err), child.wait());
+    let mut warnings = err_warn;
+    for w in out_warn {
+        if warnings.len() < talaria_core::project_tools::MAX_WARNINGS && !warnings.contains(&w) {
+            warnings.push(w);
+        }
+    }
     // Stopped by the user: Stop already took it off the list.
     let stopped = TOOL_RUNS
         .lock()
@@ -1211,6 +1230,7 @@ async fn run_in_background(
         }
         Ok(s) if s.success() => set(Run::Done {
             label: label.clone(),
+            warnings,
         }),
         _ => set(failed(err_last.or(out_last).unwrap_or_default())),
     }

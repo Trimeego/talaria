@@ -272,8 +272,11 @@ pub enum Run {
     Running {
         label: String,
     },
+    /// Finished well; lines it printed that look like warnings (at most `MAX_WARNINGS`), shown
+    /// under it and never logged.
     Done {
         label: String,
+        warnings: Vec<String>,
     },
     /// The last line it printed (shown, never logged), and the line to run in a terminal instead.
     Failed {
@@ -282,6 +285,62 @@ pub enum Run {
         terminal_label: String,
         command: String,
     },
+}
+
+/// How many warning lines a finished run keeps.
+pub const MAX_WARNINGS: usize = 3;
+
+/// Whether a line a background run printed reads as a warning: its first word (after any leading
+/// symbols or brackets) is "warning", "warn" or "deprecated", or it starts with a warning sign.
+pub fn is_warning(line: &str) -> bool {
+    let t = line.trim_start();
+    if t.starts_with('⚠') {
+        return true;
+    }
+    let word = t
+        .trim_start_matches(|c: char| !c.is_alphanumeric())
+        .chars()
+        .take_while(|c| c.is_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    matches!(
+        word.as_str(),
+        "warning" | "warnings" | "warn" | "deprecated"
+    )
+}
+
+/// Whether a line says the program itself is out of date (older than its source, stale, needs a
+/// rebuild), so Talaria can offer to rebuild it.
+pub fn says_out_of_date(line: &str) -> bool {
+    let t = line.to_ascii_lowercase();
+    [
+        "out of date",
+        "out-of-date",
+        "outdated",
+        "older than",
+        "stale",
+        "rebuild",
+    ]
+    .iter()
+    .any(|w| t.contains(w))
+}
+
+/// The line that rebuilds `tool`'s program, or None when it has no build. It installs where the
+/// pinned copy is (when that copy has the program's name), so the copy Talaria calls is replaced;
+/// otherwise into the install folder.
+pub fn rebuild_line(
+    tool: &Tool,
+    pinned: Option<&Path>,
+    root: &Path,
+    home: &Path,
+) -> Option<String> {
+    let build = tool.program.build.as_ref()?;
+    let dir = pinned
+        .filter(|p| p.file_name().and_then(|n| n.to_str()) == Some(tool.program.name.as_str()))
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| install_dir(&tool.program, home));
+    build_line(build, root, &dir, home)
 }
 
 /// A terminal's label for an action: "<label> · <project>".
@@ -384,6 +443,35 @@ pub fn ordered(actions: &[ToolAction]) -> Vec<&ToolAction> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn out_of_date_lines_are_recognised() {
+        assert!(super::says_out_of_date(
+            "warning: this copy is older than its source; rebuild it"
+        ));
+        assert!(super::says_out_of_date("WARN binary is stale"));
+        assert!(!super::says_out_of_date("warning: disk is 90% full"));
+    }
+
+    #[test]
+    fn warning_lines_are_recognised() {
+        for l in [
+            "warning: your copy is older than its source",
+            "  [WARN] old",
+            "⚠ stale",
+            "Deprecated: x",
+            "WARN: y",
+        ] {
+            assert!(super::is_warning(l), "{l}");
+        }
+        for l in [
+            "no warnings found",
+            "started 3 containers",
+            "warmed the cache",
+        ] {
+            assert!(!super::is_warning(l), "{l}");
+        }
+    }
+
     use super::*;
 
     const SAMPLE: &str = r#"{ "tools": [ {
@@ -455,6 +543,19 @@ mod tests {
         );
         assert_eq!(command_line(Path::new("devenv"), &[]), None, "never PATH");
         assert_eq!(command_line(p, &["a\nb".into()]), None);
+    }
+
+    #[test]
+    fn a_rebuild_replaces_the_pinned_copy() {
+        let c = Config::parse(SAMPLE).unwrap();
+        let t = &c.tools[0];
+        let (root, home) = (Path::new("/Users/demo/code/app"), Path::new("/Users/demo"));
+        let pinned = Path::new("/Users/demo/go/bin/devenv");
+        let line = rebuild_line(t, Some(pinned), root, home).unwrap();
+        assert!(line.contains("GOBIN='/Users/demo/go/bin'"), "{line}");
+        // A pin with another name, or none: the install folder.
+        let other = rebuild_line(t, Some(Path::new("/Users/demo/bin/de")), root, home).unwrap();
+        assert!(other.contains("GOBIN='/Users/demo/.local/bin'"), "{other}");
     }
 
     #[test]
