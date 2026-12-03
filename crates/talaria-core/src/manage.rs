@@ -179,6 +179,9 @@ pub enum Setup {
     Guided,
 }
 
+/// Hermes's id for models it runs on this Mac (`providers.LLAMACPP_PROVIDER_ID`).
+pub const LOCAL_SLUG: &str = "llamacpp";
+
 impl Provider {
     /// Stands for an endpoint not yet defined: its setup is Hermes's own (`hermes model`, then
     /// Custom endpoint), since the gateway has no call that writes one.
@@ -195,6 +198,22 @@ impl Provider {
         }
     }
 
+    /// Stands for a model run on this Mac by Hermes's own engine (llama.cpp): `hermes model`, then
+    /// Local, picks a model that fits, installs the engine, downloads it and starts it.
+    pub fn new_local() -> Provider {
+        Provider {
+            slug: LOCAL_SLUG.into(),
+            name: "a local model".into(),
+            user_defined: false,
+            ..Provider::new_custom()
+        }
+    }
+
+    /// Hermes's own local engine.
+    pub fn is_local(&self) -> bool {
+        self.slug == LOCAL_SLUG
+    }
+
     pub fn setup(&self) -> Setup {
         match self.auth.as_str() {
             "api_key" => Setup::Key,
@@ -207,6 +226,9 @@ impl Provider {
     pub fn kind(&self) -> &'static str {
         if self.user_defined {
             return "Custom endpoint";
+        }
+        if self.is_local() {
+            return "On this Mac";
         }
         match self.setup() {
             Setup::Key => "API key",

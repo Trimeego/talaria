@@ -1407,7 +1407,9 @@ impl Root {
                         || p.slug.contains(&wanted)
                 })
                 .partition(|p| p.user_defined);
+            let (local_rows, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|p| p.is_local());
             let (on, off): (Vec<_>, Vec<_>) = rest.into_iter().partition(|p| p.connected);
+            let m_local = model.clone();
             let m_add = model.clone();
             let m_ok = model.clone();
             let changed = manage
@@ -1427,7 +1429,7 @@ impl Root {
                 .flex_col()
                 .gap_2()
                 .child(muted(
-                    "The model providers this profile can use. Keys are kept by Hermes in the profile's .env. Account sign-ins run Hermes's own steps in a terminal; so do AWS, Google Cloud and custom endpoints, whose setup also makes what you pick the profile's default model.",
+                    "The model providers this profile can use. Keys are kept by Hermes in the profile's .env. Account sign-ins run Hermes's own steps in a terminal; so do AWS, Google Cloud, custom endpoints and local models, whose setup also makes what you pick the profile's default model.",
                 ))
                 .when_some(changed, |d, note| {
                     d.child(
@@ -1487,6 +1489,30 @@ impl Root {
                 .when(local, |d| {
                     d.child(muted(
                         "Adding or changing one runs Hermes's own setup in a terminal: choose Custom endpoint when it asks for the provider. Its last step makes the endpoint this profile's default model, for new chats and scheduled jobs that use the default. Reload here when it is done.",
+                    ))
+                })
+                .when(local, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().flex_1().child(heading("Local models")))
+                            .child(
+                                div().pt_2().child(
+                                    link("prov-add-local", "Set up a local model…", THEME.link).on_click(
+                                        move |_, _, cx| {
+                                            m_local.read(cx).dispatch(Action::ProviderSetup(
+                                                manage::Provider::new_local(),
+                                            ))
+                                        },
+                                    ),
+                                ),
+                            ),
+                    )
+                    .children(local_rows.into_iter().map(&row))
+                    .child(muted(
+                        "A model that runs on this Mac, on Hermes's own engine (llama.cpp). Hermes's setup lists models that fit this Mac's memory, installs the engine, downloads the model (each one's size is shown before you pick) and starts it: choose Local when it asks for the provider. Like the other setups, it makes the model this profile's default.",
                     ))
                 })
                 .child(heading("Not connected"))

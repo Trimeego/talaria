@@ -10,10 +10,10 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 - **Providers: Switch back** after a setup changed the profile's default: remember the provider and model
   in use, then send `config.set model "<model> --provider <slug> --global"` from a live session (Hermes
   refuses a global model change without one).
-- **Providers, part 3:** *local models* (Desktop's one-click local engine and model download; find which
-  calls it uses first). A form for custom endpoints in Talaria itself would need Hermes's web dashboard API
-  (`/api/providers/custom-endpoints`), which the gateway does not offer; part 2 runs Hermes's own setup
-  instead. Bedrock's sign-in kind (API key, key pair, AWS profile) shown without values.
+- **Providers:** a form for custom endpoints in Talaria itself would need Hermes's web dashboard API
+  (`/api/providers/custom-endpoints`), and live download progress for local models its `/api/local-models/*`;
+  the gateway offers neither, so Talaria runs Hermes's own setup in a terminal. Bedrock's sign-in kind (API
+  key, key pair, AWS profile) shown without values.
 - **Palette choices for the chrome** (requested 2026-12-02; not a priority): a few alternatives in each of
   light and dark. Keep today's vibrant blue, and add charcoal and midnight black. Builds on
   `talaria-ui/src/theme.rs` (`DARK`/`LIGHT` become a set of named palettes; `Appearance` picks light or dark,
@@ -42,6 +42,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Providers, part 3: a Local models section (Set up a local model… runs `hermes model`, then Local: Hermes's llama.cpp engine, a model sized for this Mac, downloaded and started), listing Hermes's local provider when it is set up.
 - Install Hermes Agent when it is missing (requested 2026-12-02): this Mac's "not installed" (a local-only `AttachError::NotInstalled`) shows an offer, then the plan to confirm, then Hermes's official installer run step by step through its stage protocol with progress, Cancel, and a terminal fallback; connects when done.
 - Bug fixed: a nested list item drawn one letter per line (a flex row inside a flex row measured its text at the narrowest width; list items are now a padded block with the marker in the padding).
 - Providers, part 2: a Custom endpoints section listing the profile's endpoints (in use marked), with Add a custom endpoint… and Change… running Hermes's own setup in a Talaria terminal (requested 2026-12-02).
