@@ -111,6 +111,8 @@ pub struct Supervisor {
     rpc: watch::Receiver<Option<Rpc>>,
     /// The capabilities the connected gateway's `runtime.describe` lists (empty while disconnected).
     caps: watch::Receiver<Vec<String>>,
+    /// The connected gateway's WebSocket URL (None while disconnected), for REST (ADR 0014).
+    url: watch::Receiver<Option<String>>,
 }
 
 impl Supervisor {
@@ -122,8 +124,24 @@ impl Supervisor {
         let (msg_tx, msg_rx) = mpsc::unbounded_channel();
         let (rpc_tx, rpc) = watch::channel(None);
         let (caps_tx, caps) = watch::channel(Vec::new());
-        tokio::spawn(run(connector, config, cmd_rx, msg_tx, rpc_tx, caps_tx));
-        (Supervisor { cmd, rpc, caps }, msg_rx)
+        let (url_tx, url) = watch::channel(None);
+        tokio::spawn(run(
+            connector, config, cmd_rx, msg_tx, rpc_tx, caps_tx, url_tx,
+        ));
+        (
+            Supervisor {
+                cmd,
+                rpc,
+                caps,
+                url,
+            },
+            msg_rx,
+        )
+    }
+
+    /// The connected gateway's WebSocket URL, while connected.
+    pub fn gateway_url(&self) -> Option<String> {
+        self.url.borrow().clone()
     }
 
     /// Whether the connected gateway advertises `cap` in `runtime.describe`.
@@ -218,6 +236,7 @@ async fn run<C: Connector>(
     msg_tx: mpsc::UnboundedSender<Msg>,
     rpc_tx: watch::Sender<Option<Rpc>>,
     caps_tx: watch::Sender<Vec<String>>,
+    url_tx: watch::Sender<Option<String>>,
 ) {
     let mut st = State {
         tracked: Vec::new(),
@@ -230,8 +249,12 @@ async fn run<C: Connector>(
     loop {
         attempt += 1;
         let _ = msg_tx.send(Msg::State(ConnState::Connecting { attempt }));
+        let mut dialed = None;
         let connected = match connector.connect(mode).await {
-            Ok(t) => establish_for(t, cfg.step_timeout, cfg.profile.clone()).await,
+            Ok(t) => {
+                dialed = t.url.clone();
+                establish_for(t, cfg.step_timeout, cfg.profile.clone()).await
+            }
             Err(e) => Err(e),
         };
         match connected {
@@ -240,12 +263,14 @@ async fn run<C: Connector>(
                 mode = AttachMode::Recover;
                 caps_tx.send_replace(conn.runtime.capabilities.clone());
                 rpc_tx.send_replace(Some(conn.rpc.clone()));
+                url_tx.send_replace(dialed);
                 let _ = msg_tx.send(Msg::State(ConnState::Connected {
                     runtime: Box::new(conn.runtime.clone()),
                 }));
                 let ended = serve(conn, &mut st, &mut cmd_rx, &msg_tx).await;
                 rpc_tx.send_replace(None);
                 caps_tx.send_replace(Vec::new());
+                url_tx.send_replace(None);
                 if matches!(ended, Served::Shutdown) {
                     return;
                 }

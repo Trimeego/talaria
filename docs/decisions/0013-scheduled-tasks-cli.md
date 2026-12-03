@@ -1,6 +1,6 @@
 # 0013: Scheduled tasks through Hermes's command line
 
-Status: accepted (2026-12-03)
+Status: superseded by ADR 0014 (2026-12-03)
 
 ## Context
 

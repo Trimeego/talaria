@@ -719,15 +719,20 @@ fn demo_manage(s: &mut talaria_core::app::AppState) {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or(Value::Null)
     };
-    let mut jobs = manage::cron_from(&fixture("cron_list.json")).unwrap_or_default();
-    if let Ok(mut failed) = manage::cron_from(&json!({ "jobs": [{
-        "job_id": "nightly", "name": "Nightly dependency audit", "schedule": "0 2 * * *",
-        "prompt_preview": "Check the repos for outdated or vulnerable dependencies", "skills": [],
+    // Shaped like `GET /api/cron/jobs` (ADR 0014).
+    let jobs = talaria_core::cron_tasks::tasks_from(&json!([{
+        "id": "856a734bc800", "name": "Morning standup", "schedule_display": "weekdays at 9am",
+        "prompt": "Summarize what changed in the repos under this folder since yesterday morning.",
+        "enabled": true, "state": "scheduled", "next_run_at": "2026-12-03T09:00:00-05:00",
+        "workdir": "/Users/demo/code/kraft"
+    }, {
+        "id": "nightly", "name": "Nightly dependency audit", "schedule_display": "0 2 * * *",
+        "prompt": "Check the repos for outdated or vulnerable dependencies",
+        "model": "claude-sonnet-5-5", "provider": "anthropic",
         "enabled": true, "last_run_at": "2026-12-02T02:00:04-05:00", "last_status": "error",
         "last_error": "provider timeout after 120 s", "next_run_at": "2026-12-03T02:00:00-05:00"
-    }]})) {
-        jobs.append(&mut failed);
-    }
+    }]))
+    .unwrap_or_default();
     s.manage.cron = Load::Ready(jobs);
     s.manage.skills = Load::Ready(manage::skills_from(&fixture("skills_list.json")));
     s.manage.commands = Load::Ready(manage::commands_from(&fixture("commands_catalog.json")));

@@ -223,7 +223,6 @@ impl Root {
 
     fn scheduled_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let manage = self.model.read(cx).state.manage.clone();
-        let local = self.profile_is_local(cx);
         let confirm = self.confirm_remove.clone();
         let add_note = manage.notes.get("cron:new").cloned();
         let add_info = manage.info.get("cron:new").cloned();
@@ -239,13 +238,13 @@ impl Root {
                 .flex_col()
                 .gap_2()
                 .children(jobs.iter().map(|j| {
-                    let key = format!("cron:{}", j.job_id);
+                    let key = format!("cron:{}", j.id);
                     let busy = manage.busy.contains(&key);
-                    let running = manage.busy.contains(&format!("{key}:run"));
+                    let running = j.running;
                     let note = manage.notes.get(&key).cloned();
                     let info = manage.info.get(&key).cloned();
-                    let state = manage::job_state(j);
-                    let state_color = match state.as_str() {
+                    let state = j.state();
+                    let state_color = match state {
                         "Last run failed" => THEME.error,
                         "Running" => THEME.working,
                         _ => THEME.muted,
@@ -261,10 +260,9 @@ impl Root {
                     let error = j
                         .last_error
                         .clone()
-                        .or_else(|| j.last_fire_error.clone())
                         .or_else(|| j.last_delivery_error.clone());
                     let (m1, m2, m3) = (self.model.clone(), cx.entity(), self.model.clone());
-                    let (id1, id2, id3) = (j.job_id.clone(), j.job_id.clone(), j.job_id.clone());
+                    let (id1, id2, id3) = (j.id.clone(), j.id.clone(), j.id.clone());
                     let editing = j.clone();
                     let root = cx.entity();
                     let enabled = j.enabled;
@@ -285,38 +283,36 @@ impl Root {
                                 .child(div().text_xs().text_color(state_color).child(state))
                                 .when(busy, |d| d.child(muted("Working…")))
                                 .when(!busy, |d| {
-                                    d.when(local, |d| {
+                                    d.map(|d| {
                                         d.child(
                                             link(
                                                 format!("cron-run-{id3}"),
-                                                if running { "Running…" } else { "Run now" },
-                                                if running { THEME.muted } else { THEME.link },
+                                                if running { "Stop" } else { "Run now" },
+                                                THEME.link,
                                             )
-                                            .when(
-                                                !running,
-                                                |l| {
-                                                    l.on_click(move |_, _, cx| {
-                                                        m3.read(cx).dispatch(Action::CronRun {
+                                            .on_click(
+                                                move |_, _, cx| {
+                                                    m3.read(cx).dispatch(if running {
+                                                        Action::CronJob {
+                                                            action: "cancel".into(),
                                                             job_id: id3.clone(),
-                                                        })
+                                                        }
+                                                    } else {
+                                                        Action::CronRun {
+                                                            job_id: id3.clone(),
+                                                        }
                                                     })
                                                 },
                                             ),
                                         )
                                         .child(
-                                            link(
-                                                format!("cron-edit-{}", j.job_id),
-                                                "Edit",
-                                                THEME.link,
-                                            )
-                                            .on_click(
-                                                move |_, window, cx| {
+                                            link(format!("cron-edit-{}", j.id), "Edit", THEME.link)
+                                                .on_click(move |_, window, cx| {
                                                     let job = editing.clone();
                                                     root.update(cx, |this, cx| {
                                                         this.open_cron_sheet(Some(&job), window, cx)
                                                     });
-                                                },
-                                            ),
+                                                }),
                                         )
                                     })
                                     .child(
@@ -370,8 +366,8 @@ impl Root {
                         )
                         .child(muted(when))
                         .when_some(model, |d, m| d.child(muted(format!("Model: {m}"))))
-                        .when(!j.prompt_preview.is_empty(), |d| {
-                            d.child(muted(j.prompt_preview.replace('\n', " ")))
+                        .when(!j.prompt.is_empty(), |d| {
+                            d.child(muted(prompt_line(&j.prompt)))
                         })
                         .when_some(error, |d, e| {
                             d.child(div().text_sm().text_color(THEME.error).child(e))
@@ -1709,4 +1705,14 @@ fn set_icon(this: &mut Root, key: &str, icon: Option<&str>, cx: &mut Context<Roo
         })
     });
     cx.notify();
+}
+
+/// A prompt on one line, cut at about two lines' worth.
+fn prompt_line(prompt: &str) -> String {
+    let flat = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() > 160 {
+        format!("{}…", flat.chars().take(160).collect::<String>())
+    } else {
+        flat
+    }
 }

@@ -1,15 +1,14 @@
-//! The panel that slides in over the scheduled tasks to add or change one (ADR 0013): a name, when
+//! The panel that slides in over the scheduled tasks to add or change one (ADR 0014): a name, when
 //! it runs, a multi-line prompt (or a preset from `talaria_core::cron_tasks::PRESETS`), the model
-//! and the folder it runs in. Model and folder use Hermes's command line, so they are offered for
-//! this Mac's profiles only. Views only dispatch actions.
+//! and the folder it runs in. Views only dispatch actions.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::{
     div, prelude::*, px, Animation, AnimationExt, Context, FontWeight, SharedString, Window,
 };
+use talaria_core::cron_tasks::Task;
 use talaria_core::cron_tasks::{self, JobEdit, PRESETS};
-use talaria_core::manage::CronJobRow;
 
 use super::Root;
 use crate::{theme::THEME, Action};
@@ -33,9 +32,8 @@ struct Original {
     name: String,
     schedule: String,
     model: Option<(String, String)>,
-    /// The prompt when Hermes showed all of it (it shows only the first 100 characters).
-    prompt: Option<String>,
-    preview: String,
+    prompt: String,
+    workdir: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -45,44 +43,38 @@ enum Picker {
 }
 
 impl Root {
-    pub(super) fn profile_is_local(&self, cx: &Context<Self>) -> bool {
-        talaria_core::machines::split(&self.model.read(cx).state.profile)
-            .1
-            .is_none()
-    }
-
     /// Opens the panel for a new task (`None`) or to change `job`.
     pub(super) fn open_cron_sheet(
         &mut self,
-        job: Option<&CronJobRow>,
+        job: Option<&Task>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         static SERIAL: AtomicU64 = AtomicU64::new(0);
         let original = job.map(|j| Original {
-            id: j.job_id.clone(),
+            id: j.id.clone(),
             name: j.name.clone(),
             schedule: j.schedule.clone(),
             model: match (&j.provider, &j.model) {
                 (Some(p), Some(m)) if !m.is_empty() => Some((p.clone(), m.clone())),
                 _ => None,
             },
-            prompt: cron_tasks::preview_is_whole(&j.prompt_preview)
-                .then(|| j.prompt_preview.clone()),
-            preview: j.prompt_preview.clone(),
+            prompt: j.prompt.clone(),
+            workdir: j.workdir.clone().unwrap_or_default(),
         });
-        let folder = if original.is_none() {
-            self.model.read(cx).new_session_cwd().unwrap_or_default()
-        } else {
-            String::new()
-        };
-        let (name, schedule, prompt) = match &original {
+        let (name, schedule, prompt, folder) = match &original {
             Some(o) => (
                 o.name.clone(),
                 o.schedule.clone(),
-                o.prompt.clone().unwrap_or_default(),
+                o.prompt.clone(),
+                o.workdir.clone(),
             ),
-            None => Default::default(),
+            None => (
+                String::new(),
+                String::new(),
+                String::new(),
+                self.model.read(cx).new_session_cwd().unwrap_or_default(),
+            ),
         };
         self.cron_name.update(cx, |c, cx| c.set_text(&name, cx));
         self.cron_schedule
@@ -101,9 +93,7 @@ impl Root {
                 s.manage.info.remove("cron:new");
             })
         });
-        if self.profile_is_local(cx) {
-            self.model.read(cx).dispatch(Action::LoadCronModels);
-        }
+        self.model.read(cx).dispatch(Action::LoadCronModels);
         if std::env::var_os("TALARIA_DEMO").is_none() {
             self.cron_name.read(cx).focus(window);
         }
@@ -120,7 +110,6 @@ impl Root {
         let Some(sheet) = self.cron_sheet.as_ref() else {
             return;
         };
-        let local = self.profile_is_local(cx);
         let name = self.cron_name.read(cx).text().trim().to_owned();
         let schedule = self.cron_schedule.read(cx).text().trim().to_owned();
         let prompt = self.cron_prompt.read(cx).text().trim().to_owned();
@@ -145,23 +134,21 @@ impl Root {
                     name,
                     schedule,
                     prompt,
-                    model: sheet.model.clone().filter(|_| local),
-                    workdir: (local && !folder.is_empty()).then_some(folder),
+                    model: sheet.model.clone(),
+                    workdir: (!folder.is_empty()).then_some(folder),
                 }
             }
             Some(o) => {
-                if name.is_empty() || schedule.is_empty() {
-                    return refuse(self, "A task needs a name and when it runs.", cx);
+                if name.is_empty() || schedule.is_empty() || prompt.is_empty() {
+                    return refuse(self, "A task needs a name, when it runs, and a prompt.", cx);
                 }
                 let edit = JobEdit {
                     name: (name != o.name).then_some(name),
                     schedule: (schedule != o.schedule).then_some(schedule),
-                    // Empty keeps the prompt: Hermes shows only the start of a long one.
-                    prompt: (!prompt.is_empty() && Some(&prompt) != o.prompt.as_ref())
-                        .then_some(prompt),
+                    prompt: (prompt != o.prompt).then_some(prompt),
                     model: (sheet.model != o.model)
                         .then(|| sheet.model.clone().unwrap_or_default()),
-                    workdir: (!folder.is_empty()).then_some(folder),
+                    workdir: (folder != o.workdir).then_some(folder),
                 };
                 if edit.is_empty() {
                     return self.close_cron_sheet(cx);
@@ -226,7 +213,6 @@ impl Root {
     /// The panel, over the right side of the screen, sliding in when it opens.
     pub(super) fn cron_sheet_view(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let sheet = self.cron_sheet.as_ref()?;
-        let local = self.profile_is_local(cx);
         let manage = &self.model.read(cx).state.manage;
         let note = manage.notes.get("cron:new").cloned();
         let models = manage.cron_models.clone();
@@ -247,13 +233,6 @@ impl Root {
                 format!("{m} · {name}")
             }
             None => "The profile's default model".to_owned(),
-        };
-        let prompt_hint = match editing {
-            Some(o) if o.prompt.is_none() => Some(format!(
-                "Leave empty to keep the current prompt. Hermes shows only its start: “{}”",
-                o.preview
-            )),
-            _ => None,
         };
 
         let presets = div()
@@ -383,26 +362,14 @@ impl Root {
                             .text_sm()
                             .child(self.cron_prompt.clone()),
                     )
-                    .child(muted_text(
-                        prompt_hint.unwrap_or_else(|| "Return adds a line.".to_owned()),
-                    )),
+                    .child(muted_text("Return adds a line.")),
             )
-            .when(local, |d| {
-                d.child(model_picker).child(field_col(
-                    "Folder",
-                    self.cron_folder.clone(),
-                    Some(if editing.is_some() {
-                        "Leave empty to keep its folder. A task in a project's folder shows on that project's card.".into()
-                    } else {
-                        "Where it runs. A task in a project's folder shows on that project's card.".into()
-                    }),
-                ))
-            })
-            .when(!local, |d| {
-                d.child(muted_text(
-                    "Choosing a model or folder, and Run now, are for profiles on this Mac: they use Hermes's command line.",
-                ))
-            });
+            .child(model_picker)
+            .child(field_col(
+                "Folder",
+                self.cron_folder.clone(),
+                Some("Where it runs. A task in a project's folder shows on that project's card.".into()),
+            ));
 
         let save_label = if editing.is_some() {
             "Save"

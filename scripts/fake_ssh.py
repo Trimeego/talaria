@@ -58,7 +58,8 @@ def main() -> int:
         a = args[i]
         if a == "-o":
             k, _, v = args[i + 1].partition("=")
-            opts[k] = v
+            # ssh drops the quotes around a quoted value (Talaria quotes ControlPath).
+            opts[k] = v[1:-1] if len(v) >= 2 and v[0] == v[-1] == '"' else v
             i += 2
         elif a == "-O":
             op = args[i + 1]
@@ -107,7 +108,8 @@ def main() -> int:
     if len(rest) < 2:
         sys.stderr.write("fake_ssh: no command\n")
         return 255
-    return subprocess.call(["/bin/sh", "-c", " ".join(rest[1:])], stdin=subprocess.DEVNULL)
+    # stdin passes through, as with ssh (the REST ticket process reads its requests from it).
+    return subprocess.call(["/bin/sh", "-c", " ".join(rest[1:])])
 
 
 if __name__ == "__main__":

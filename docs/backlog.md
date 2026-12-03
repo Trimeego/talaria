@@ -26,10 +26,8 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 - **Providers: Switch back** after a setup changed the profile's default: remember the provider and model
   in use, then send `config.set model "<model> --provider <slug> --global"` from a live session (Hermes
   refuses a global model change without one).
-- **Providers:** a form for custom endpoints in Talaria itself would need Hermes's web dashboard API
-  (`/api/providers/custom-endpoints`), and live download progress for local models its `/api/local-models/*`;
-  the gateway offers neither, so Talaria runs Hermes's own setup in a terminal. Bedrock's sign-in kind (API
-  key, key pair, AWS profile) shown without values.
+- **Providers:** live download progress for local models through `/api/local-models/*` (ADR 0014). Bedrock's
+  sign-in kind (API key, key pair, AWS profile) shown without values.
 - **Move a session into a project** (requested 2026-12-03): blocked on Hermes. The shared gateway refuses
   `session.workspace.move` and `session.cwd.set` in v0.23.5; offer it once a gateway serves one of them.
 - **Dev-environment runners from the project menu** (requested 2026-12-03; generic, tuned for a devbox-style
@@ -48,8 +46,19 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
     the runner has one, show only what Talaria started.
 - **Project menu: less clutter** (requested 2026-12-03): the icon and colour pickers (rarely used) go behind
   one button; the rest is regrouped with room for more project actions (code review, dev-environment runners).
-- **Scheduled tasks over SSH:** model, folder, edit and Run now for remote profiles, by running `hermes cron`
-  over the remote's ssh connection (ADR 0013).
+- **Terminal flows onto the dashboard API** (chosen 2026-12-03, all four; ADR 0014): provider sign-in in
+  Talaria (`/api/providers/oauth/{id}/start|poll|submit`) instead of `hermes auth add` in a terminal; a custom
+  endpoint form (`/api/providers/custom-endpoints`) instead of `hermes model`, which also stops the silent
+  default-model change; adding MCP servers from Hermes's catalog (`/api/mcp/catalog`, `POST /api/mcp/servers`)
+  instead of telling the user to type `hermes mcp add`; full-text session search (`/api/sessions/search`)
+  instead of titles only. Add each route to `rest::ROUTES` first. A route a Hermes lacks gets a plain message
+  ("This Hermes doesn't offer …; update"), no command-line fallback (decided 2026-12-03).
+- **Artifacts** (requested 2026-12-03; research and pitch in the session notes): sessions on any model, and
+  Claude Code, make Markdown, PDF and interactive HTML artifacts; pin one in Talaria so it is always there;
+  scheduled tasks refresh them (dashboards); reach goal, a bridge giving an artifact controlled access to
+  Talaria and Hermes data. Leading design: a Hermes plugin keeps versioned artifacts Hermes-side (model tools,
+  a CLI, REST routes), dashboards as template plus data, a locked-down WKWebView speaking the MCP Apps bridge
+  dialect. Write an ADR when it starts.
 ## Next up
 
 - **Performance pass (requested 2026-12-03), continued:** switching views lagged and got worse over time. Fixed
@@ -75,6 +84,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Hermes's dashboard REST API (ADR 0014, requested 2026-12-03): `talaria_gateway::rest` with a ticket process per connection (local or over ssh), profile-scoped requests and a route check against the saved route list and a running Hermes. Scheduled tasks moved onto it entirely: whole prompts, model and folder at creation, edits, Run now and Stop, for remote profiles too; the `hermes cron` command-line path (ADR 0013) is gone. `scripts/fake_ssh.py` now strips ssh's quotes and passes stdin through.
 - Session ⋯ menu (requested 2026-12-03): sidebar sessions open a sectioned menu under the row (Dismiss from card / Keep on card; Pin, Archive; Delete…, asking twice) instead of hover buttons; built on a shared `root/row_menu.rs` panel so more actions are one item or section away. `TALARIA_DEMO_MENU=session` shows it.
 - Scheduled tasks screen redone (requested 2026-12-03, ADR 0013): a plain list with + at the top right; a panel slides in to add or change a task, with a multi-line prompt, a catalog of presets, the model it runs on and its folder; Run now and Edit on each row. Model, folder, edits and Run now use `hermes cron edit|run` (this Mac's profiles).
 - Bug fixed (reported 2026-12-03): the Inbox, Skills, MCP servers and the other management screens did not scroll, so anything below the first view could not be reached (the screen grew to its content instead of scrolling: it lacked `min_h_0`, and its column was measured at the unclamped width). `TALARIA_DEMO_END=1` shows a screen scrolled to its end.

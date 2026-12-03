@@ -143,6 +143,14 @@ impl SshAttacher {
             AttachMode::Start => "--start",
             AttachMode::Recover => "--recover",
         };
+        self.remote_line(&format!(
+            "gateway attach --json {flag} --timeout {}",
+            self.timeout.as_secs()
+        ))
+    }
+
+    /// `hermes [-p profile] <args>` in the remote login shell, with the host's HERMES_HOME.
+    fn remote_line(&self, args: &str) -> String {
         let home = self
             .host
             .hermes_home
@@ -155,10 +163,19 @@ impl SshAttacher {
             .as_deref()
             .map(|p| format!(" -p {p}"))
             .unwrap_or_default();
-        format!(
-            "exec \"${{SHELL:-/bin/sh}}\" -lc '{home}{hermes}{profile} gateway attach --json {flag} --timeout {}'",
-            self.timeout.as_secs()
-        )
+        format!("exec \"${{SHELL:-/bin/sh}}\" -lc '{home}{hermes}{profile} {args}'")
+    }
+
+    /// The program and arguments that run `hermes gateway tickets --serve` on the remote over this
+    /// attacher's control connection (ADR 0014): REST then goes through the forwarded port.
+    pub fn tickets_command(&self) -> (PathBuf, Vec<String>) {
+        let mut a = self.base_args();
+        a.extend([
+            "--".into(),
+            self.host.alias.clone(),
+            self.remote_line("gateway tickets --serve"),
+        ]);
+        (self.ssh.clone(), a)
     }
 
     async fn ssh(

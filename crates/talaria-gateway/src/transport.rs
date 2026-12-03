@@ -13,6 +13,8 @@ use crate::{attach::AttachInfo, error::GatewayError};
 pub struct Transport {
     pub tx: mpsc::UnboundedSender<String>,
     pub rx: mpsc::UnboundedReceiver<String>,
+    /// The WebSocket URL dialed (no ticket in it), for the REST API on the same listener.
+    pub url: Option<String>,
 }
 
 /// An in-memory connected pair.
@@ -20,8 +22,16 @@ pub fn duplex() -> (Transport, Transport) {
     let (a_tx, b_rx) = mpsc::unbounded_channel();
     let (b_tx, a_rx) = mpsc::unbounded_channel();
     (
-        Transport { tx: a_tx, rx: a_rx },
-        Transport { tx: b_tx, rx: b_rx },
+        Transport {
+            tx: a_tx,
+            rx: a_rx,
+            url: None,
+        },
+        Transport {
+            tx: b_tx,
+            rx: b_rx,
+            url: None,
+        },
     )
 }
 
@@ -73,5 +83,6 @@ pub async fn dial_ws(info: &AttachInfo) -> Result<Transport, GatewayError> {
     Ok(Transport {
         tx: app_tx,
         rx: app_rx,
+        url: Some(info.url().to_owned()),
     })
 }

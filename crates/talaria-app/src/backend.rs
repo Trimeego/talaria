@@ -149,6 +149,26 @@ fn persist(ui: &Ui) {
     }));
 }
 
+/// Each connection's ticket source for the REST API, by profile key, with Hermes's profile name.
+type TicketMap = std::collections::HashMap<String, (String, Arc<talaria_gateway::rest::Tickets>)>;
+static TICKETS: std::sync::LazyLock<std::sync::Mutex<TicketMap>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// A REST client for this connection, built from the URL it is connected on now (an SSH forward's
+/// port changes with each reconnect).
+fn rest(ui: &Ui, sup: &Supervisor) -> Result<talaria_gateway::rest::Rest, String> {
+    let (name, tickets) = TICKETS
+        .lock()
+        .unwrap()
+        .get(&ui.profile)
+        .cloned()
+        .ok_or_else(|| "Not available for this profile.".to_owned())?;
+    let url = sup
+        .gateway_url()
+        .ok_or_else(|| "Not connected to Hermes.".to_owned())?;
+    talaria_gateway::rest::Rest::new(&url, &name, tickets).map_err(|e| e.to_string())
+}
+
 const SUBMIT_PATIENCE: Duration = Duration::from_secs(120);
 
 /// One gateway connection per profile, created the first time the profile is used.
@@ -175,6 +195,11 @@ impl Hub {
                 .filter(|k| talaria_core::machines::split(k).1 == Some(alias))
                 .cloned()
                 .collect();
+            let mut tickets = TICKETS.lock().unwrap();
+            for k in &keys {
+                // Dropping the ticket source ends its ssh process.
+                tickets.remove(k);
+            }
             keys.into_iter().filter_map(|k| sups.remove(&k)).collect()
         };
         for s in gone {
@@ -198,6 +223,11 @@ impl Hub {
             profile: named.clone(),
             ..SupervisorConfig::default()
         };
+        let tickets = match machine {
+            None => talaria_gateway::rest::Tickets::local(named.clone()),
+            Some(_) => None,
+        };
+        let mut tickets = tickets.map(Arc::new);
         let (sup, msgs) = match machine {
             None => Supervisor::spawn(
                 WsConnector {
@@ -229,6 +259,12 @@ impl Hub {
                 if let Some(ssh) = std::env::var_os("TALARIA_SSH") {
                     attacher.ssh = ssh.into();
                 }
+                // Tickets for the REST API come from the same remote profile, over the same
+                // control connection; requests go through the forwarded port (ADR 0014).
+                let (program, args) = attacher.tickets_command();
+                tickets = Some(Arc::new(talaria_gateway::rest::Tickets::command(
+                    program, args,
+                )));
                 self.tunnels
                     .lock()
                     .unwrap()
@@ -244,6 +280,12 @@ impl Hub {
         };
         let sup = Arc::new(sup);
         sups.insert(profile.to_owned(), sup.clone());
+        if let Some(t) = tickets {
+            TICKETS
+                .lock()
+                .unwrap()
+                .insert(profile.to_owned(), (name.to_owned(), t));
+        }
         // Before any gateway message, so the first save of this profile already includes them.
         if let Some(ps) = self.saved.lock().unwrap().remove(profile) {
             let _ = Ui::new(self.ui.clone(), profile).send(UiUpdate::new(move |s| {
@@ -1465,41 +1507,17 @@ fn note(ui: &Ui, key: &str, line: Option<String>) {
     }));
 }
 
-/// A `hermes cron` command (ADR 0013).
-enum CronCli {
-    Edit(String, talaria_core::cron_tasks::JobEdit),
-    Run(String),
-}
-
-/// Runs a `hermes cron` command for the profile on screen, which must be on this Mac. Its output is
-/// never logged.
-async fn cron_cli(ui: &Ui, op: CronCli) -> Result<(), String> {
-    use talaria_core::cron_tasks;
-    use talaria_gateway::hermes_cli;
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let _ = ui.send(UiUpdate::new(move |s| {
-        let _ = tx.send(s.profile.clone());
-    }));
-    let key = rx.await.map_err(|_| "Talaria is closing.".to_owned())?;
-    let (profile, machine) = talaria_core::machines::split(&key);
-    if machine.is_some() {
-        return Err("Only for profiles on this Mac.".into());
-    }
-    let (args, timeout) = match &op {
-        CronCli::Edit(id, e) => (
-            cron_tasks::edit_args(profile, id, e),
-            Some(Duration::from_secs(60)),
-        ),
-        // A run takes as long as the agent's turn, and must not be cut off.
-        CronCli::Run(id) => (cron_tasks::run_args(profile, id), None),
-    };
-    let args = args.map_err(|e| e.to_string())?;
-    let hermes = hermes_cli::locate()
+/// One REST call for this connection (ADR 0014); errors in Hermes's words.
+async fn rest_call(
+    ui: &Ui,
+    sup: &Supervisor,
+    method: &str,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    rest(ui, sup)?
+        .send(method, path, body.as_ref())
         .await
-        .ok_or_else(|| hermes_cli::CliError::NotFound.to_string())?;
-    hermes_cli::run(&hermes, &args, timeout)
-        .await
-        .map(|_| ())
         .map_err(|e| e.to_string())
 }
 
@@ -1554,13 +1572,9 @@ async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
             }));
         }
         Panel::Scheduled => {
-            let r = manage_call(
-                sup,
-                "cron.manage",
-                serde_json::json!({ "action": "list", "include_disabled": true }),
-            )
-            .await
-            .and_then(|v| manage::cron_from(&v));
+            let r = rest_call(ui, sup, "GET", "/api/cron/jobs", None)
+                .await
+                .and_then(|v| talaria_core::cron_tasks::tasks_from(&v));
             let _ = ui.send(UiUpdate::new(move |s| {
                 s.manage.cron = r.map_or_else(manage::Load::Failed, manage::Load::Ready)
             }));
@@ -2057,17 +2071,20 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             }
         }
         Action::CronJob { action, job_id } => {
-            if !matches!(action.as_str(), "pause" | "resume" | "remove") {
-                return;
-            }
+            use talaria_core::cron_tasks::job_path;
+            let (method, suffix) = match action.as_str() {
+                "pause" => ("POST", "/pause"),
+                "resume" => ("POST", "/resume"),
+                "cancel" => ("POST", "/cancel"),
+                "remove" => ("DELETE", ""),
+                _ => return,
+            };
             let key = format!("cron:{job_id}");
             busy(&ui, &key, true);
-            let r = manage_call(
-                sup,
-                "cron.manage",
-                serde_json::json!({ "action": action, "name": job_id }),
-            )
-            .await;
+            let r = match job_path(&job_id, suffix) {
+                Ok(path) => rest_call(&ui, sup, method, &path, None).await.map(|_| ()),
+                Err(e) => Err(e.to_string()),
+            };
             note(&ui, &key, r.err());
             busy(&ui, &key, false);
             load_panel(sup, &ui, Panel::Scheduled).await;
@@ -2080,90 +2097,65 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             workdir,
         } => {
             busy(&ui, "cron:new", true);
-            // The prompt goes to the gateway as JSON; only plain tokens go to the command line.
-            let r = manage_call(
-                sup,
-                "cron.manage",
-                serde_json::json!({
-                    "action": "add", "name": name, "schedule": schedule, "prompt": prompt,
-                    "deliver": "local"
-                }),
-            )
-            .await;
+            // Everything in one request: model and folder included.
+            let edit = talaria_core::cron_tasks::JobEdit {
+                name: Some(name),
+                schedule: Some(schedule),
+                prompt: Some(prompt),
+                model,
+                workdir,
+            };
+            let r = match talaria_core::cron_tasks::create_body(&edit) {
+                Ok(body) => rest_call(&ui, sup, "POST", "/api/cron/jobs", Some(body))
+                    .await
+                    .map(|_| ()),
+                Err(e) => Err(e.to_string()),
+            };
             match r {
                 Err(e) => note(&ui, "cron:new", Some(e)),
-                Ok(v) => {
-                    let edit = talaria_core::cron_tasks::JobEdit {
-                        model,
-                        workdir,
-                        ..Default::default()
-                    };
+                Ok(()) => {
                     let _ = ui.send(UiUpdate::new(|s| {
                         s.manage.info.insert("cron:new".into(), "Added.".into());
                     }));
-                    if !edit.is_empty() {
-                        let id = talaria_core::cron_tasks::added_job_id(&v);
-                        let r = match id {
-                            Some(id) => cron_cli(&ui, CronCli::Edit(id.clone(), edit))
-                                .await
-                                .map_err(|e| (format!("cron:{id}"), e)),
-                            None => Err((
-                                "cron:new".into(),
-                                "Hermes did not say which task it made.".into(),
-                            )),
-                        };
-                        // The task exists on the default model: say so on its row, do not undo it.
-                        if let Err((key, e)) = r {
-                            note(
-                                &ui,
-                                &key,
-                                Some(format!("Added, but its model or folder was not set: {e}")),
-                            );
-                        }
-                    }
                 }
             }
             busy(&ui, "cron:new", false);
             load_panel(sup, &ui, Panel::Scheduled).await;
         }
         Action::CronEdit { job_id, edit } => {
+            use talaria_core::cron_tasks::{job_path, update_body};
             let key = format!("cron:{job_id}");
             busy(&ui, &key, true);
-            let r = cron_cli(&ui, CronCli::Edit(job_id.clone(), edit)).await;
+            let r = match (job_path(&job_id, ""), update_body(&edit)) {
+                (Ok(path), Ok(body)) => rest_call(&ui, sup, "PUT", &path, Some(body))
+                    .await
+                    .map(|_| ()),
+                (Err(e), _) | (_, Err(e)) => Err(e.to_string()),
+            };
             note(&ui, &key, r.err());
             busy(&ui, &key, false);
             load_panel(sup, &ui, Panel::Scheduled).await;
         }
         Action::CronRun { job_id } => {
+            // Hermes starts the run and answers at once; the list shows it running.
             let key = format!("cron:{job_id}");
-            let info = |line: &'static str| {
-                let key = key.clone();
-                let _ = ui.send(UiUpdate::new(move |s| {
-                    s.manage.info.insert(key, line.into());
-                }));
+            busy(&ui, &key, true);
+            let r = match talaria_core::cron_tasks::job_path(&job_id, "/trigger") {
+                Ok(path) => rest_call(&ui, sup, "POST", &path, None).await.map(|_| ()),
+                Err(e) => Err(e.to_string()),
             };
-            let _ = ui.send(UiUpdate::new({
-                let key = key.clone();
-                move |s| {
-                    s.manage.notes.remove(&key);
-                    s.manage.busy.insert(format!("{key}:run"));
-                }
-            }));
-            info("Running now… its result arrives in the Inbox.");
-            let r = cron_cli(&ui, CronCli::Run(job_id.clone())).await;
-            let _ = ui.send(UiUpdate::new({
-                let key = key.clone();
-                move |s| {
-                    s.manage.busy.remove(&format!("{key}:run"));
-                    s.manage.info.remove(&key);
-                }
-            }));
+            busy(&ui, &key, false);
             match r {
-                Ok(()) => info("Ran just now; the result is in the Inbox."),
+                Ok(()) => {
+                    let _ = ui.send(UiUpdate::new(move |s| {
+                        s.manage
+                            .info
+                            .insert(key, "Started; its result arrives in the Inbox.".into());
+                    }));
+                }
                 Err(e) => note(&ui, &key, Some(e)),
             }
             load_panel(sup, &ui, Panel::Scheduled).await;
-            refresh_list(sup, &ui).await;
         }
         Action::LoadCronModels => {
             let params = talaria_protocol::types::ModelOptionsParams::default();

@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use crate::cron_tasks::Task;
 use serde_json::Value;
-pub use talaria_protocol::types::CronJobRow;
 use talaria_protocol::types::{
     McpRuntimeStatus, McpServerRuntimeRow, McpServerSummary, ToolsetRow,
 };
@@ -134,7 +134,7 @@ impl McpServer {
 #[derive(Debug, Clone, Default)]
 pub struct Manage {
     pub panel: Option<Panel>,
-    pub cron: Load<Vec<CronJobRow>>,
+    pub cron: Load<Vec<Task>>,
     pub skills: Load<Vec<(String, Vec<String>)>>,
     pub toolsets: Load<Vec<ToolsetRow>>,
     pub mcp: Load<Vec<McpServer>>,
@@ -409,24 +409,6 @@ pub fn skills_from(v: &Value) -> Vec<(String, Vec<String>)> {
     out
 }
 
-/// `cron.manage list`: jobs, or the tool's error.
-pub fn cron_from(v: &Value) -> Result<Vec<CronJobRow>, String> {
-    if let Some(e) = v.get("error").and_then(Value::as_str) {
-        return Err(e.to_owned());
-    }
-    let mut jobs: Vec<CronJobRow> = v
-        .get("jobs")
-        .cloned()
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(|e| format!("unexpected job list: {e}"))?
-        .unwrap_or_default();
-    jobs.sort_by(|a, b| {
-        (!a.enabled, a.name.to_lowercase()).cmp(&(!b.enabled, b.name.to_lowercase()))
-    });
-    Ok(jobs)
-}
-
 /// `tools.list` (or `toolsets.list`): toolsets, enabled first, then by name.
 pub fn toolsets_from(v: &Value) -> Result<Vec<ToolsetRow>, String> {
     let mut rows: Vec<ToolsetRow> =
@@ -454,25 +436,6 @@ pub fn mcp_from(list: &Value, status: Option<&Value>) -> Result<Vec<McpServer>, 
         .collect();
     out.sort_by(|a, b| a.summary.name.cmp(&b.summary.name));
     Ok(out)
-}
-
-/// A job's state in plain words.
-pub fn job_state(j: &CronJobRow) -> String {
-    if !j.enabled {
-        return "Paused".into();
-    }
-    let failed = j.last_error.is_some()
-        || j.last_fire_error.is_some()
-        || j.last_status
-            .as_deref()
-            .is_some_and(|s| s != "ok" && s != "success");
-    if failed {
-        return "Last run failed".into();
-    }
-    match j.state.as_deref() {
-        Some("running") => "Running".into(),
-        _ => "Scheduled".into(),
-    }
 }
 
 /// "2026-12-02 09:26" from an RFC 3339 time, or the input when it is not one.
@@ -527,14 +490,6 @@ mod tests {
             .iter()
             .any(|(_, n)| n.contains(&"apple-notes".to_owned())));
 
-        let jobs = cron_from(&fixture("cron_list.json")).unwrap();
-        assert_eq!(jobs.len(), 1);
-        assert_eq!(jobs[0].name, "talaria probe");
-        assert_eq!(job_state(&jobs[0]), "Scheduled");
-        let paused: CronJobRow =
-            serde_json::from_value(fixture("cron_pause.json")["job"].clone()).unwrap();
-        assert_eq!(job_state(&paused), "Paused");
-        assert!(jobs[0].next_run_at.is_some());
         assert_eq!(
             short_time("2026-12-02T09:26:43.552046-05:00"),
             "2026-12-02 09:26"
@@ -552,10 +507,6 @@ mod tests {
         )
         .unwrap();
         assert!(mcp.is_empty());
-        assert_eq!(
-            cron_from(&serde_json::json!({ "error": "no store" })).unwrap_err(),
-            "no store"
-        );
     }
 
     #[test]

@@ -1,9 +1,9 @@
-//! Scheduled tasks beyond what the gateway's `cron.manage` offers (ADR 0013). The gateway can list,
-//! add, pause, resume and remove a job, but not pin its model, change it, set its folder or run it
-//! now; Hermes's own command line can (`hermes cron edit|run`). This module holds the curated
-//! presets and builds those command lines as argument lists: they are run without a shell, so a
-//! prompt or name never meets shell parsing, and every flag value is passed as `--flag=value` so
-//! text starting with `-` is never read as a flag. Prompts are the user's text: never logged.
+//! Scheduled tasks over Hermes's dashboard REST API (ADR 0014, superseding ADR 0013's command
+//! line): the jobs with their whole prompts, and the bodies that create or change one. Talaria's
+//! curated presets live here too. Hermes's answers are parsed leniently (the API is unversioned).
+//! Prompts are the user's text: never logged, never in a `Debug`.
+
+use serde_json::{json, Map, Value};
 
 /// A ready-made task: what it is called, when it runs, and a prompt that stands on its own (a
 /// scheduled run starts a fresh session with no chat history and cannot ask questions).
@@ -98,33 +98,127 @@ pub fn preset(id: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|p| p.id == id)
 }
 
-/// A value safe as a command-line token: letters, digits and `extra`, not empty, not starting with
-/// `-`, and short.
-fn plain(x: &str, extra: &[u8]) -> bool {
-    !x.is_empty()
-        && x.len() <= 200
-        && !x.starts_with('-')
-        && x.bytes()
-            .all(|c| c.is_ascii_alphanumeric() || extra.contains(&c))
-}
-
-/// A profile name (`default` is Hermes's own and takes no flag).
-pub fn plain_profile(p: &str) -> bool {
-    plain(p, b"-_.") && p.len() <= 64
-}
-
-/// A job id as Hermes makes them (hex), or a plain name.
-pub fn plain_job_id(id: &str) -> bool {
-    plain(id, b"-_") && id.len() <= 64
-}
-
 /// A model or provider id: model ids carry `/`, `:`, `.`, `@` and `+` (`openrouter/anthropic/x`,
 /// `qwen3:8b`).
 pub fn plain_model(m: &str) -> bool {
-    plain(m, b"-_./:@+")
+    !m.is_empty()
+        && m.len() <= 200
+        && !m.starts_with('-')
+        && m.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_./:@+".contains(&c))
 }
 
-/// What to change on a job with `hermes cron edit`. `None` leaves a field as it is.
+/// A job id as Hermes makes them (hex), or a plain name: it goes into a URL path.
+pub fn plain_job_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+}
+
+/// One scheduled task, as `GET /api/cron/jobs` lists it.
+#[derive(Clone, PartialEq, Default)]
+pub struct Task {
+    pub id: String,
+    pub name: String,
+    /// The whole prompt.
+    pub prompt: String,
+    /// When it runs, in Hermes's words (`every 2h`, `0 9 * * *`), which Hermes takes back as is.
+    pub schedule: String,
+    pub model: Option<String>,
+    pub provider: Option<String>,
+    pub workdir: Option<String>,
+    pub enabled: bool,
+    pub next_run_at: Option<String>,
+    pub last_run_at: Option<String>,
+    pub last_status: Option<String>,
+    pub last_error: Option<String>,
+    pub last_delivery_error: Option<String>,
+    /// A run is going on now.
+    pub running: bool,
+}
+
+impl std::fmt::Debug for Task {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Task")
+            .field("id", &self.id)
+            .field("schedule", &self.schedule)
+            .field("enabled", &self.enabled)
+            .field("running", &self.running)
+            .finish_non_exhaustive()
+    }
+}
+
+fn text(v: &Value, key: &str) -> Option<String> {
+    v.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+impl Task {
+    /// One job object; `None` without an id.
+    pub fn from_json(v: &Value) -> Option<Task> {
+        let id = text(v, "id").or_else(|| text(v, "job_id"))?;
+        let schedule = text(v, "schedule_display")
+            .or_else(|| v.get("schedule").and_then(|s| text(s, "display")))
+            .or_else(|| text(v, "schedule"))
+            .or_else(|| v.get("schedule").and_then(|s| text(s, "expr")))
+            .unwrap_or_default();
+        let running = v.get("live_execution").is_some_and(|l| !l.is_null())
+            || v.get("state").and_then(Value::as_str) == Some("running");
+        Some(Task {
+            name: text(v, "name").unwrap_or_else(|| id.clone()),
+            id,
+            prompt: text(v, "prompt").unwrap_or_default(),
+            schedule,
+            model: text(v, "model"),
+            provider: text(v, "provider"),
+            workdir: text(v, "workdir"),
+            enabled: v.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+            next_run_at: text(v, "next_run_at"),
+            last_run_at: text(v, "last_run_at"),
+            last_status: text(v, "last_status"),
+            last_error: text(v, "last_error"),
+            last_delivery_error: text(v, "last_delivery_error"),
+            running,
+        })
+    }
+
+    /// The task's state in plain words.
+    pub fn state(&self) -> &'static str {
+        if self.running {
+            "Running"
+        } else if !self.enabled {
+            "Paused"
+        } else if self.last_error.is_some()
+            || self
+                .last_status
+                .as_deref()
+                .is_some_and(|s| s != "ok" && s != "success")
+        {
+            "Last run failed"
+        } else {
+            "Scheduled"
+        }
+    }
+}
+
+/// `GET /api/cron/jobs`: the tasks, enabled first, then by name.
+pub fn tasks_from(v: &Value) -> Result<Vec<Task>, String> {
+    let list = v
+        .as_array()
+        .or_else(|| v.get("jobs").and_then(Value::as_array))
+        .ok_or_else(|| "Hermes's task list was not understood.".to_owned())?;
+    let mut tasks: Vec<Task> = list.iter().filter_map(Task::from_json).collect();
+    tasks.sort_by(|a, b| {
+        (!a.enabled, a.name.to_lowercase()).cmp(&(!b.enabled, b.name.to_lowercase()))
+    });
+    Ok(tasks)
+}
+
+/// What to change on a task. `None` leaves a field as it is.
 #[derive(Clone, Default, PartialEq)]
 pub struct JobEdit {
     pub name: Option<String>,
@@ -154,120 +248,103 @@ impl JobEdit {
     }
 }
 
-/// Why a command line was not built.
+/// Why a request was not built.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ArgsError {
-    Profile,
+pub enum EditError {
     JobId,
     Model,
     /// Text with a NUL or another control character other than a newline or tab.
     Text,
     Folder,
+    /// A new task needs a name, a schedule and a prompt.
+    Missing,
     Nothing,
 }
 
-impl std::fmt::Display for ArgsError {
+impl std::fmt::Display for EditError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            ArgsError::Profile => "This profile's name cannot be passed to Hermes.",
-            ArgsError::JobId => "This task's id cannot be passed to Hermes.",
-            ArgsError::Model => "That model's name cannot be passed to Hermes.",
-            ArgsError::Text => "The name, schedule or prompt holds a character Hermes cannot take.",
-            ArgsError::Folder => "The folder must be a full path.",
-            ArgsError::Nothing => "Nothing to change.",
+            EditError::JobId => "This task's id cannot be passed to Hermes.",
+            EditError::Model => "That model's name cannot be passed to Hermes.",
+            EditError::Text => "The name, schedule or prompt holds a character Hermes cannot take.",
+            EditError::Folder => "The folder must be a full path.",
+            EditError::Missing => "A task needs a name, when it runs, and a prompt.",
+            EditError::Nothing => "Nothing to change.",
         })
     }
 }
 
-fn profile_args(profile: &str) -> Result<Vec<String>, ArgsError> {
-    if !plain_profile(profile) {
-        return Err(ArgsError::Profile);
-    }
-    Ok(if profile == "default" {
-        Vec::new()
-    } else {
-        vec!["--profile".into(), profile.into()]
-    })
-}
-
-fn clean_text(t: &str) -> Result<(), ArgsError> {
+fn clean_text(t: &str) -> Result<(), EditError> {
     if t.chars().any(|c| c.is_control() && c != '\n' && c != '\t') {
-        Err(ArgsError::Text)
+        Err(EditError::Text)
     } else {
         Ok(())
     }
 }
 
-/// `hermes [--profile p] cron edit <job> --name=… --schedule=… --prompt=… --model=… --provider=…
-/// --workdir=…`, as arguments after the program.
-pub fn edit_args(profile: &str, job_id: &str, e: &JobEdit) -> Result<Vec<String>, ArgsError> {
-    let mut a = profile_args(profile)?;
-    if !plain_job_id(job_id) {
-        return Err(ArgsError::JobId);
-    }
-    if e.is_empty() {
-        return Err(ArgsError::Nothing);
-    }
-    a.extend(["cron".into(), "edit".into(), job_id.into()]);
-    for (flag, v) in [
+/// The checked fields of an edit, as Hermes names them.
+fn fields(e: &JobEdit) -> Result<Map<String, Value>, EditError> {
+    let mut m = Map::new();
+    for (key, v) in [
         ("name", &e.name),
         ("schedule", &e.schedule),
         ("prompt", &e.prompt),
     ] {
         if let Some(v) = v {
             clean_text(v)?;
-            a.push(format!("--{flag}={v}"));
+            m.insert(key.into(), json!(v));
         }
     }
     if let Some((provider, model)) = &e.model {
-        // Both empty: the profile's default. Otherwise both must be plain.
         if provider.is_empty() && model.is_empty() {
-            a.push("--model=".into());
-            a.push("--provider=".into());
+            // Back to the profile's default model (Hermes stores empty as none).
+            m.insert("model".into(), json!(""));
+            m.insert("provider".into(), json!(""));
         } else if plain_model(provider) && plain_model(model) {
-            a.push(format!("--model={model}"));
-            a.push(format!("--provider={provider}"));
+            m.insert("model".into(), json!(model));
+            m.insert("provider".into(), json!(provider));
         } else {
-            return Err(ArgsError::Model);
+            return Err(EditError::Model);
         }
     }
     if let Some(w) = &e.workdir {
-        if !(w.is_empty() || w.starts_with('/')) {
-            return Err(ArgsError::Folder);
+        if !(w.is_empty() || w.starts_with('/')) || w.contains('\n') {
+            return Err(EditError::Folder);
         }
         clean_text(w)?;
-        if w.contains('\n') {
-            return Err(ArgsError::Text);
-        }
-        a.push(format!("--workdir={w}"));
+        m.insert("workdir".into(), json!(w));
     }
-    Ok(a)
+    Ok(m)
 }
 
-/// `hermes [--profile p] cron run <job>`: runs the job now, to its end, in that process.
-pub fn run_args(profile: &str, job_id: &str) -> Result<Vec<String>, ArgsError> {
-    let mut a = profile_args(profile)?;
-    if !plain_job_id(job_id) {
-        return Err(ArgsError::JobId);
+/// The body of `POST /api/cron/jobs`: a new task with everything in one request. Delivery stays
+/// local (ADR 0007: results land in the Inbox).
+pub fn create_body(e: &JobEdit) -> Result<Value, EditError> {
+    let filled = |v: &Option<String>| v.as_deref().is_some_and(|s| !s.trim().is_empty());
+    if !(filled(&e.name) && filled(&e.schedule) && filled(&e.prompt)) {
+        return Err(EditError::Missing);
     }
-    a.extend(["cron".into(), "run".into(), job_id.into()]);
-    Ok(a)
+    let mut m = fields(e)?;
+    // A new task with no model or folder simply leaves them out.
+    m.retain(|_, v| v.as_str() != Some(""));
+    m.insert("deliver".into(), json!("local"));
+    Ok(Value::Object(m))
 }
 
-/// Whether a prompt preview from `cron.manage list` is the whole prompt (Hermes cuts previews at
-/// 100 characters and adds `...`). Only a whole prompt may be put back into an editor: saving a cut
-/// one would lose the rest.
-pub fn preview_is_whole(preview: &str) -> bool {
-    !(preview.ends_with("...") && preview.chars().count() >= 103)
+/// The body of `PUT /api/cron/jobs/{id}`: only what changed.
+pub fn update_body(e: &JobEdit) -> Result<Value, EditError> {
+    if e.is_empty() {
+        return Err(EditError::Nothing);
+    }
+    Ok(json!({ "updates": Value::Object(fields(e)?) }))
 }
 
-/// The id of the job a `cron.manage add` result created.
-pub fn added_job_id(v: &serde_json::Value) -> Option<String> {
-    v.get("job_id")
-        .or_else(|| v.get("job").and_then(|j| j.get("job_id")))
-        .or_else(|| v.get("job").and_then(|j| j.get("id")))
-        .and_then(|x| x.as_str())
-        .map(str::to_owned)
+/// `/api/cron/jobs/{id}` plus `suffix` (`""`, `/pause`, `/trigger`, …), for a plain id only.
+pub fn job_path(id: &str, suffix: &str) -> Result<String, EditError> {
+    if !plain_job_id(id) {
+        return Err(EditError::JobId);
+    }
+    Ok(format!("/api/cron/jobs/{id}{suffix}"))
 }
 
 #[cfg(test)]
@@ -294,114 +371,109 @@ mod tests {
     }
 
     #[test]
-    fn an_edit_is_one_argument_per_flag_and_never_a_flag_from_text() {
+    fn a_real_rest_job_parses_with_its_whole_prompt() {
+        let v = json!([{
+            "id": "21a2066f411d", "name": "probe", "prompt": "-v first\nsecond line",
+            "model": "claude-sonnet-5-5", "provider": "anthropic",
+            "schedule": {"kind": "interval", "minutes": 120, "display": "every 120m"},
+            "schedule_display": "every 120m", "enabled": true, "state": "scheduled",
+            "next_run_at": "2026-12-03T12:46:43-05:00", "last_status": "ok", "last_error": null,
+            "workdir": "/private/tmp", "live_execution": null
+        }, {"id": "b", "name": "Another", "enabled": false, "prompt": "x", "schedule": "0 9 * * *"},
+           {"name": "no id"}]);
+        let t = tasks_from(&v).unwrap();
+        assert_eq!(t.len(), 2);
+        assert_eq!(t[0].prompt, "-v first\nsecond line");
+        assert_eq!(t[0].schedule, "every 120m");
+        assert_eq!(t[0].workdir.as_deref(), Some("/private/tmp"));
+        assert_eq!(t[0].state(), "Scheduled");
+        assert_eq!(t[1].schedule, "0 9 * * *");
+        assert_eq!(t[1].state(), "Paused");
+        let running = Task::from_json(&json!({"id": "c", "live_execution": {"status": "running"}}));
+        assert_eq!(running.unwrap().state(), "Running");
+        assert!(tasks_from(&json!({"detail": "x"})).is_err());
+    }
+
+    #[test]
+    fn a_new_task_is_one_body_with_model_and_folder() {
         let e = JobEdit {
-            name: Some("Nightly; rm -rf /".into()),
+            name: Some("Nightly".into()),
+            schedule: Some("every 2h".into()),
             prompt: Some("-v first line\nsecond \"line\" $(id)".into()),
             model: Some(("openrouter".into(), "anthropic/claude-sonnet-5.5".into())),
             workdir: Some("/Users/demo/code/kraft".into()),
-            ..Default::default()
         };
-        let a = edit_args("work", "856a734bc800", &e).unwrap();
+        let b = create_body(&e).unwrap();
+        assert_eq!(b["prompt"], "-v first line\nsecond \"line\" $(id)");
+        assert_eq!(b["model"], "anthropic/claude-sonnet-5.5");
+        assert_eq!(b["provider"], "openrouter");
+        assert_eq!(b["workdir"], "/Users/demo/code/kraft");
+        assert_eq!(b["deliver"], "local");
+        let bare = JobEdit {
+            model: None,
+            workdir: Some(String::new()),
+            ..e.clone()
+        };
+        let b = create_body(&bare).unwrap();
+        assert!(b.get("model").is_none() && b.get("workdir").is_none());
         assert_eq!(
-            a,
-            vec![
-                "--profile",
-                "work",
-                "cron",
-                "edit",
-                "856a734bc800",
-                "--name=Nightly; rm -rf /",
-                "--prompt=-v first line\nsecond \"line\" $(id)",
-                "--model=anthropic/claude-sonnet-5.5",
-                "--provider=openrouter",
-                "--workdir=/Users/demo/code/kraft",
-            ]
+            create_body(&JobEdit { prompt: None, ..e }),
+            Err(EditError::Missing)
         );
-        // The default profile takes no flag.
-        let a = edit_args(
-            "default",
-            "abc",
-            &JobEdit {
-                schedule: Some("every 2h".into()),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        assert_eq!(a, vec!["cron", "edit", "abc", "--schedule=every 2h"]);
     }
 
     #[test]
-    fn unsafe_names_are_refused() {
-        let e = JobEdit {
-            schedule: Some("every 2h".into()),
-            ..Default::default()
-        };
-        assert_eq!(edit_args("a b", "abc", &e), Err(ArgsError::Profile));
-        assert_eq!(edit_args("-p", "abc", &e), Err(ArgsError::Profile));
-        assert_eq!(edit_args("work", "--all", &e), Err(ArgsError::JobId));
-        assert_eq!(
-            edit_args("work", "abc", &JobEdit::default()),
-            Err(ArgsError::Nothing)
-        );
-        let bad_model = JobEdit {
-            model: Some(("x".into(), "m; id".into())),
-            ..Default::default()
-        };
-        assert_eq!(edit_args("work", "abc", &bad_model), Err(ArgsError::Model));
-        let half = JobEdit {
-            model: Some(("".into(), "gpt".into())),
-            ..Default::default()
-        };
-        assert_eq!(edit_args("work", "abc", &half), Err(ArgsError::Model));
-        let nul = JobEdit {
-            prompt: Some("a\0b".into()),
-            ..Default::default()
-        };
-        assert_eq!(edit_args("work", "abc", &nul), Err(ArgsError::Text));
-        let rel = JobEdit {
-            workdir: Some("code/kraft".into()),
-            ..Default::default()
-        };
-        assert_eq!(edit_args("work", "abc", &rel), Err(ArgsError::Folder));
-        // Back to the profile's default model.
-        let reset = JobEdit {
+    fn an_update_sends_only_what_changed() {
+        let b = update_body(&JobEdit {
+            schedule: Some("every 3h".into()),
             model: Some((String::new(), String::new())),
             ..Default::default()
-        };
-        assert!(edit_args("work", "abc", &reset)
-            .unwrap()
-            .contains(&"--model=".to_owned()));
+        })
+        .unwrap();
+        assert_eq!(
+            b,
+            json!({"updates": {"schedule": "every 3h", "model": "", "provider": ""}})
+        );
+        assert_eq!(update_body(&JobEdit::default()), Err(EditError::Nothing));
     }
 
     #[test]
-    fn run_now_names_one_job() {
+    fn unsafe_values_are_refused() {
+        let with = |e: JobEdit| update_body(&e);
         assert_eq!(
-            run_args("default", "abc").unwrap(),
-            vec!["cron", "run", "abc"]
+            with(JobEdit {
+                model: Some(("x".into(), "m; id".into())),
+                ..Default::default()
+            }),
+            Err(EditError::Model)
         );
         assert_eq!(
-            run_args("w", "abc").unwrap(),
-            vec!["--profile", "w", "cron", "run", "abc"]
+            with(JobEdit {
+                model: Some(("".into(), "gpt".into())),
+                ..Default::default()
+            }),
+            Err(EditError::Model)
         );
-        assert_eq!(run_args("w", "a b"), Err(ArgsError::JobId));
-    }
-
-    #[test]
-    fn only_a_whole_preview_goes_back_into_an_editor() {
-        assert!(preview_is_whole("say hi"));
-        let cut = format!("{}...", "x".repeat(100));
-        assert!(!preview_is_whole(&cut));
-        assert!(preview_is_whole("Wait..."));
-    }
-
-    #[test]
-    fn the_new_job_id_is_found_in_an_add_result() {
-        let v = serde_json::json!({ "success": true, "job_id": "856a734bc800", "job": {} });
-        assert_eq!(added_job_id(&v).as_deref(), Some("856a734bc800"));
-        let v = serde_json::json!({ "job": { "job_id": "abc" } });
-        assert_eq!(added_job_id(&v).as_deref(), Some("abc"));
-        assert_eq!(added_job_id(&serde_json::json!({ "error": "x" })), None);
+        assert_eq!(
+            with(JobEdit {
+                prompt: Some("a\0b".into()),
+                ..Default::default()
+            }),
+            Err(EditError::Text)
+        );
+        assert_eq!(
+            with(JobEdit {
+                workdir: Some("code/kraft".into()),
+                ..Default::default()
+            }),
+            Err(EditError::Folder)
+        );
+        assert_eq!(job_path("../x", ""), Err(EditError::JobId));
+        assert_eq!(job_path("a b", "/run"), Err(EditError::JobId));
+        assert_eq!(
+            job_path("856a734bc800", "/trigger").unwrap(),
+            "/api/cron/jobs/856a734bc800/trigger"
+        );
     }
 
     #[test]
@@ -411,5 +483,11 @@ mod tests {
             ..Default::default()
         };
         assert!(!format!("{e:?}").contains("secret plan"));
+        let t = Task {
+            prompt: "secret plan".into(),
+            name: "secret name".into(),
+            ..Default::default()
+        };
+        assert!(!format!("{t:?}").contains("secret"));
     }
 }

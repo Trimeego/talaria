@@ -9,6 +9,7 @@ pub mod hermes_cli;
 pub mod mutate;
 pub mod plugin;
 pub mod prompt;
+pub mod rest;
 pub mod rpc;
 pub mod slash;
 pub mod ssh;
