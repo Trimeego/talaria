@@ -45,6 +45,8 @@ pub enum UiUpdate {
     View(talaria_core::projects::ViewPrefs),
     /// The saved model icons, at launch.
     ModelIcons(talaria_core::model_icons::ModelIcons),
+    /// The saved pane layouts of Talaria's terminals, at launch.
+    Panes(std::collections::BTreeMap<String, talaria_core::panes::PaneTree>),
     /// The SSH remotes, and the hosts `~/.ssh/config` names (suggestions for adding one).
     Machines(Vec<SshHost>, Vec<String>),
     /// Show this profile (restored from the last run).
@@ -105,6 +107,7 @@ enum PersistMsg {
     View(talaria_core::projects::ViewPrefs),
     RexSession(String, String),
     ModelIcons(talaria_core::model_icons::ModelIcons),
+    Panes(std::collections::BTreeMap<String, talaria_core::panes::PaneTree>),
 }
 
 static PERSIST: std::sync::OnceLock<UnboundedSender<PersistMsg>> = std::sync::OnceLock::new();
@@ -385,6 +388,8 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
     let mut rex_sessions = saved.rex_sessions.clone();
     let mut model_icons = saved.model_icons.clone();
     let _ = ui.send(UiUpdate::ModelIcons(model_icons.clone()));
+    let mut terminal_panes = saved.terminal_panes.clone();
+    let _ = ui.send(UiUpdate::Panes(terminal_panes.clone()));
     start_rex(ui.clone(), saved.rex_sessions.clone());
     start_embedded(ui.clone());
     let _ = ui.send(UiUpdate::View(view));
@@ -408,6 +413,7 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                         rex_sessions.insert(k, s);
                     }
                     PersistMsg::ModelIcons(icons) => model_icons = icons,
+                    PersistMsg::Panes(p) => terminal_panes = p,
                 }
             }
             let mut merged = Persisted {
@@ -415,6 +421,7 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 view,
                 rex_sessions: rex_sessions.clone(),
                 model_icons: model_icons.clone(),
+                terminal_panes: terminal_panes.clone(),
                 ..Persisted::default()
             };
             merged.unsent = unsent_by.values().flatten().cloned().collect();
@@ -596,6 +603,22 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 tokio::task::spawn_blocking(move || new_embedded(&ui, &project, claude, cwd));
                 continue;
             }
+            Action::SetPanes(p) => {
+                if let Some(tx) = PERSIST.get() {
+                    let _ = tx.send(PersistMsg::Panes(p));
+                }
+                continue;
+            }
+            Action::SplitTerminal { pane, size } => {
+                let ui = ui.clone();
+                tokio::task::spawn_blocking(move || {
+                    let path = talaria_terminal::client::default_socket_path();
+                    if let Err(e) = talaria_terminal::client::split(&path, &pane, size) {
+                        let _ = ui.send(UiUpdate::Rex(Box::new(move |v| v.error = Some(e))));
+                    }
+                });
+                continue;
+            }
             Action::CloseTerminal(block) => {
                 if let Some(id) = talaria_terminal::host_id(&block).map(str::to_owned) {
                     let ui = ui.clone();
@@ -753,7 +776,7 @@ pub fn start_embedded(ui: UnboundedSender<UiUpdate>) {
                 Ok(mut rx) => {
                     while let Some(list) = rx.blocking_recv() {
                         let ts = talaria_rex::Terminals {
-                            list: list.iter().map(talaria_terminal::to_terminal).collect(),
+                            list: talaria_terminal::fold(&list),
                         };
                         had = true;
                         if ui
@@ -1597,6 +1620,8 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         | Action::InstallHermesInTerminal
         | Action::NewTerminal { .. }
         | Action::CloseTerminal(_)
+        | Action::SplitTerminal { .. }
+        | Action::SetPanes(_)
         | Action::FocusTerminal(_) => {}
         Action::RefreshList => refresh_list(sup, &ui).await,
         Action::LoadProjects => refresh_projects(sup, &ui).await,

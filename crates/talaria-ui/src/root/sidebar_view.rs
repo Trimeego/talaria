@@ -1628,6 +1628,7 @@ impl Root {
         let target = t.clone();
         let embedded = talaria_rex::is_embedded(&t.block_id);
         let shown = self.model.read(cx).shown_terminal() == Some(t.block_id.as_str());
+        let panes = t.panes.len();
         div()
             .id(SharedString::from(format!("t-{indent}-{}", t.block_id)))
             .cursor_pointer()
@@ -1650,11 +1651,32 @@ impl Root {
                     .flex_col()
                     .child(
                         div()
-                            .truncate()
-                            .text_sm()
-                            .text_color(THEME.text)
-                            .when(loud, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .child(name),
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_sm()
+                                    .text_color(THEME.text)
+                                    .when(loud, |d| d.font_weight(FontWeight::SEMIBOLD))
+                                    .child(name),
+                            )
+                            // Split into panes: a small muted mark and the count, on the name's line.
+                            .when(panes > 1, |d| {
+                                d.child(
+                                    div()
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(2.))
+                                        .text_xs()
+                                        .text_color(THEME.muted)
+                                        .child(icon("columns-2", 10., THEME.muted))
+                                        .child(panes.to_string()),
+                                )
+                            }),
                     )
                     .when(!subtitle.is_empty(), |d| {
                         d.child(
@@ -1672,6 +1694,7 @@ impl Root {
                     }),
             )
             .when(!embedded, |d| d.tooltip(tip("Open in Rex")))
+            .when(panes > 1, |d| d.tooltip(tip(format!("{panes} panes"))))
             .on_click(move |_, _, cx| {
                 model.update(cx, |m, cx| {
                     if embedded {

@@ -58,6 +58,9 @@ static LIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 /// The app's text and background colours, when it sent them (a tint other than the original).
 static COLORS: std::sync::Mutex<Option<(u32, u32)>> = std::sync::Mutex::new(None);
 
+/// The most panes one terminal holds.
+pub const MAX_PANES: usize = 16;
+
 /// What an attached app gets after the snapshot.
 pub(crate) enum Out {
     Data(Vec<u8>),
@@ -221,7 +224,7 @@ fn connection(reg: &Arc<Registry>, stream: UnixStream) -> io::Result<()> {
             label,
             command,
             size,
-        } => match open(reg, &cwd, &label, command, size) {
+        } => match open(reg, &cwd, &label, command, size, None) {
             Ok(id) => reply(&mut w, serde_json::json!({ "ok": true, "id": id })),
             Err(e) => refuse(&mut w, e),
         },
@@ -234,13 +237,54 @@ fn connection(reg: &Arc<Registry>, stream: UnixStream) -> io::Result<()> {
             reply(&mut w, serde_json::json!({ "ok": true }))
         }
         Request::Close { id } => {
-            let tx = reg.terms.lock().unwrap().get(&id).map(|h| h.tx.clone());
-            match tx {
-                Some(tx) => {
-                    let _ = tx.send(Cmd::Close);
-                    reply(&mut w, serde_json::json!({ "ok": true }))
-                }
-                None => refuse(&mut w, "no such terminal"),
+            // Every pane of the terminal: the one named, and those whose group it names.
+            let txs: Vec<Sender<Cmd>> = reg
+                .terms
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(k, h)| **k == id || h.info.lock().unwrap().group_id() == id)
+                .map(|(_, h)| h.tx.clone())
+                .collect();
+            if txs.is_empty() {
+                return refuse(&mut w, "no such terminal");
+            }
+            for tx in txs {
+                let _ = tx.send(Cmd::Close);
+            }
+            reply(&mut w, serde_json::json!({ "ok": true }))
+        }
+        Request::Split { id, size } => {
+            let (cwd, group, panes) = {
+                let terms = reg.terms.lock().unwrap();
+                let Some(h) = terms.get(&id) else {
+                    return refuse(&mut w, "no such terminal");
+                };
+                let (cwd, group) = {
+                    let i = h.info.lock().unwrap();
+                    (i.cwd.clone(), i.group_id().to_owned())
+                };
+                let panes = terms
+                    .values()
+                    .filter(|h| h.info.lock().unwrap().group_id() == group)
+                    .count();
+                (cwd, group, panes)
+            };
+            if panes >= MAX_PANES {
+                return refuse(
+                    &mut w,
+                    format!("a terminal holds at most {MAX_PANES} panes"),
+                );
+            }
+            // Where the pane beside it is now; its home if that folder has gone.
+            let cwd = if std::path::Path::new(&cwd).is_dir() {
+                cwd
+            } else {
+                std::env::var("HOME").unwrap_or_else(|_| "/".into())
+            };
+            match open(reg, &cwd, "Terminal", None, size, Some(group)) {
+                Ok(id) => reply(&mut w, serde_json::json!({ "ok": true, "id": id })),
+                Err(e) => refuse(&mut w, e),
             }
         }
         Request::Attach { id, size } => {
@@ -338,6 +382,7 @@ fn open(
     label: &str,
     command: Option<String>,
     size: Size,
+    group: Option<String>,
 ) -> Result<String, String> {
     let pair = native_pty_system()
         .openpty(pty_size(size))
@@ -371,6 +416,7 @@ fn open(
         title: None,
         records: Vec::new(),
         created: now_secs(),
+        group,
     }));
     let (tx, rx) = channel();
     reg.terms.lock().unwrap().insert(

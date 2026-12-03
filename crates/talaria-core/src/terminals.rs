@@ -117,6 +117,11 @@ impl RexView {
         self.terminals = Terminals { list };
     }
 
+    /// Whether Talaria's own terminals have been listed (or found not running) since launch.
+    pub fn embedded_known(&self) -> bool {
+        self.primed_embedded
+    }
+
     pub fn get(&self, block: &str) -> Option<&Terminal> {
         self.terminals.list.iter().find(|t| t.block_id == block)
     }

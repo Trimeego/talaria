@@ -234,8 +234,15 @@ pub enum Action {
     },
     /// Bring Rex forward at a terminal.
     FocusTerminal(talaria_rex::Terminal),
-    /// End one of Talaria's own terminals (its program, and the terminal with it), by block id.
+    /// End one of Talaria's own terminals (every pane's program, and the terminal with it), by block id.
     CloseTerminal(String),
+    /// A new pane beside one of a Talaria terminal's panes (its host id), at about `size`.
+    SplitTerminal {
+        pane: String,
+        size: talaria_terminal::wire::Size,
+    },
+    /// Save the pane layouts of Talaria's terminals.
+    SetPanes(std::collections::BTreeMap<String, talaria_core::panes::PaneTree>),
     Interrupt {
         session_id: String,
         execution_generation: i64,
@@ -298,6 +305,10 @@ pub struct Model {
     pub rex: talaria_core::terminals::RexView,
     /// The block id of the Talaria terminal in the main pane (shown while no session is selected).
     pub terminal: Option<String>,
+    /// How each of Talaria's terminals lays out its panes, by block id (ADR 0012).
+    pub panes: std::collections::BTreeMap<String, talaria_core::panes::PaneTree>,
+    /// A split asked for and not yet listed by the host: terminal, pane beside, direction.
+    pending_split: Option<(String, String, talaria_core::panes::Dir)>,
     actions: UnboundedSender<Dispatch>,
 }
 
@@ -316,8 +327,96 @@ impl Model {
             model_icons: Default::default(),
             rex: Default::default(),
             terminal: None,
+            panes: Default::default(),
+            pending_split: None,
             actions,
         }
+    }
+
+    /// Fits the saved pane layouts to the host's panes, once its list is known, and saves any change.
+    pub fn sync_panes(&mut self) {
+        if !self.rex.embedded_known() {
+            return;
+        }
+        let before = self.panes.clone();
+        let live: Vec<(String, Vec<String>)> = self
+            .rex
+            .terminals
+            .list
+            .iter()
+            .filter(|t| talaria_rex::is_embedded(&t.block_id))
+            .map(|t| (t.block_id.clone(), t.panes.clone()))
+            .collect();
+        self.panes.retain(|b, _| live.iter().any(|(l, _)| l == b));
+        for (block, panes) in live {
+            let tree = self.panes.entry(block.clone()).or_default();
+            let pending = self
+                .pending_split
+                .as_ref()
+                .filter(|(b, _, _)| *b == block)
+                .map(|(_, p, d)| (p.clone(), *d));
+            let n = tree.panes().len();
+            tree.reconcile(&panes, pending.as_ref().map(|(p, d)| (p.as_str(), *d)));
+            if pending.is_some() && tree.panes().len() > n {
+                self.pending_split = None;
+            }
+        }
+        if self.panes != before {
+            self.dispatch(Action::SetPanes(self.panes.clone()));
+        }
+    }
+
+    /// The pane layout of terminal `block`: its saved one, or its panes side by side.
+    pub fn pane_tree(&self, block: &str) -> talaria_core::panes::PaneTree {
+        if let Some(t) = self.panes.get(block).filter(|t| t.root.is_some()) {
+            return t.clone();
+        }
+        let mut t = talaria_core::panes::PaneTree::default();
+        if let Some(term) = self.rex.get(block) {
+            t.reconcile(&term.panes, None);
+        }
+        t
+    }
+
+    /// Changes terminal `block`'s pane layout; saved unless `save` is false (a divider mid-drag).
+    pub fn update_panes(
+        &mut self,
+        block: &str,
+        save: bool,
+        f: impl FnOnce(&mut talaria_core::panes::PaneTree),
+        cx: &mut Context<Self>,
+    ) {
+        let mut tree = self.pane_tree(block);
+        f(&mut tree);
+        self.panes.insert(block.to_owned(), tree);
+        if save {
+            self.save_panes();
+        }
+        cx.notify();
+    }
+
+    /// Saves the pane layouts as they are.
+    pub fn save_panes(&self) {
+        self.dispatch(Action::SetPanes(self.panes.clone()));
+    }
+
+    /// Opens a new pane beside the active one of terminal `block`, in direction `dir`, at about `size`.
+    pub fn split_terminal(
+        &mut self,
+        block: &str,
+        dir: talaria_core::panes::Dir,
+        size: talaria_terminal::wire::Size,
+    ) {
+        let Some(pane) = self
+            .pane_tree(block)
+            .active()
+            .map(str::to_owned)
+            .or_else(|| talaria_terminal::host_id(block).map(str::to_owned))
+        else {
+            return;
+        };
+        self.pending_split = Some((block.to_owned(), pane.clone(), dir));
+        self.dispatch(Action::SplitTerminal { pane, size });
     }
 
     /// Shows one of Talaria's own terminals: in its own place when the layout docks one, otherwise in

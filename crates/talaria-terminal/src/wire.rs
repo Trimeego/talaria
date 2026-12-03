@@ -75,8 +75,15 @@ pub enum Request {
         command: Option<String>,
         size: Size,
     },
+    /// Ends a terminal: every pane of it (its own id or its group's).
     Close {
         id: String,
+    },
+    /// A new pane beside terminal `id`: a login shell in its folder, in the same group. Added without
+    /// a version bump: an older host refuses the op, and the app says splitting needs a newer host.
+    Split {
+        id: String,
+        size: Size,
     },
     Attach {
         id: String,
@@ -110,11 +117,15 @@ impl Request {
         };
         match self {
             Request::List | Request::Watch | Request::Appearance { .. } => Ok(()),
-            Request::Close { id } | Request::Attach { id, .. } if !id_ok(id) => {
+            Request::Close { id } | Request::Attach { id, .. } | Request::Split { id, .. }
+                if !id_ok(id) =>
+            {
                 Err("bad terminal id".into())
             }
-            Request::Attach { size, .. } if !size.valid() => Err("bad size".into()),
-            Request::Close { .. } | Request::Attach { .. } => Ok(()),
+            Request::Attach { size, .. } | Request::Split { size, .. } if !size.valid() => {
+                Err("bad size".into())
+            }
+            Request::Close { .. } | Request::Attach { .. } | Request::Split { .. } => Ok(()),
             Request::Open {
                 cwd,
                 label,
@@ -170,6 +181,17 @@ pub struct Info {
     pub records: Vec<Record>,
     /// Seconds since 1970, when it was opened.
     pub created: u64,
+    /// The terminal this pane belongs to: the id of the pane it all began with, which outlives that
+    /// pane. None for a terminal of one pane (and from a host older than splits).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+}
+
+impl Info {
+    /// The terminal this pane is part of: its group, or itself.
+    pub fn group_id(&self) -> &str {
+        self.group.as_deref().unwrap_or(&self.id)
+    }
 }
 
 // Title and messages are the program's words: Debug (which can end up in a log) leaves them out.
@@ -180,6 +202,7 @@ impl std::fmt::Debug for Info {
             .field("label", &self.label)
             .field("records", &self.records.len())
             .field("created", &self.created)
+            .field("group", &self.group)
             .finish_non_exhaustive()
     }
 }
@@ -293,5 +316,22 @@ mod tests {
         }
         .validate()
         .is_err());
+        assert!(Request::Split {
+            id: "a/b".into(),
+            size
+        }
+        .validate()
+        .is_err());
+    }
+
+    #[test]
+    fn info_from_a_host_older_than_splits_still_reads() {
+        let old =
+            r#"{"id":"a-1","label":"Terminal","cwd":"/tmp","title":null,"records":[],"created":1}"#;
+        let i: Info = serde_json::from_str(old).unwrap();
+        assert_eq!(i.group, None);
+        assert_eq!(i.group_id(), "a-1");
+        // And a one-pane terminal is written as before.
+        assert!(!serde_json::to_string(&i).unwrap().contains("group"));
     }
 }

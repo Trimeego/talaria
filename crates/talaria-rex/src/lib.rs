@@ -125,6 +125,9 @@ pub struct Terminal {
     pub live_title: Option<String>,
     /// The working folder its shell last reported, as a plain path.
     pub cwd: Option<String>,
+    /// The panes of one of Talaria's own terminals, by host id, oldest first (ADR 0012). Empty for
+    /// Rex's terminals; one entry for an unsplit one.
+    pub panes: Vec<String>,
     records: BTreeMap<String, Record>,
 }
 
@@ -138,6 +141,7 @@ impl Terminal {
             title: String::new(),
             live_title: None,
             cwd: None,
+            panes: Vec::new(),
             records: BTreeMap::new(),
         }
     }

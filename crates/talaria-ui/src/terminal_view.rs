@@ -158,6 +158,11 @@ impl TerminalView {
         })
     }
 
+    /// The grid it last fitted, once it has been drawn.
+    pub fn grid(&self) -> Option<Size> {
+        self.grid
+    }
+
     /// Fits the grid to the canvas; on the first fit, attaches.
     fn fit(&mut self, bounds: Bounds<Pixels>, cell: gpui::Size<Pixels>, cx: &mut Context<Self>) {
         self.bounds = bounds;

@@ -97,6 +97,9 @@ pub struct Persisted {
         skip_serializing_if = "crate::model_icons::ModelIcons::is_empty"
     )]
     pub model_icons: crate::model_icons::ModelIcons,
+    /// How each of Talaria's own terminals lays out its panes, by block id (ADR 0012).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub terminal_panes: BTreeMap<String, crate::panes::PaneTree>,
 }
 
 impl Persisted {

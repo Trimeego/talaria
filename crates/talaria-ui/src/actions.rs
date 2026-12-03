@@ -21,6 +21,20 @@ actions!(
         CloseWindow,
         Minimize,
         Zoom,
+        // terminal panes (ADR 0012)
+        SplitRight,
+        SplitDown,
+        ZoomPane,
+        FocusPaneLeft,
+        FocusPaneRight,
+        FocusPaneUp,
+        FocusPaneDown,
+        NextPane,
+        PreviousPane,
+        GrowPaneLeft,
+        GrowPaneRight,
+        GrowPaneUp,
+        GrowPaneDown,
         // text editing
         Backspace,
         Delete,
@@ -62,6 +76,7 @@ actions!(
 /// Registers key bindings and the menu bar. Call once at startup.
 pub fn init(cx: &mut App) {
     let c = Some("Composer");
+    let t = Some("Terminal");
     cx.bind_keys([
         KeyBinding::new("backspace", Backspace, c),
         KeyBinding::new("shift-backspace", Backspace, c),
@@ -113,6 +128,20 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-\\", SwapSidebar, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
         KeyBinding::new("cmd-m", Minimize, None),
+        // Talaria's terminals, as Ghostty binds them; only while a terminal has the keyboard.
+        KeyBinding::new("cmd-d", SplitRight, t),
+        KeyBinding::new("cmd-shift-d", SplitDown, t),
+        KeyBinding::new("cmd-shift-enter", ZoomPane, t),
+        KeyBinding::new("cmd-alt-left", FocusPaneLeft, t),
+        KeyBinding::new("cmd-alt-right", FocusPaneRight, t),
+        KeyBinding::new("cmd-alt-up", FocusPaneUp, t),
+        KeyBinding::new("cmd-alt-down", FocusPaneDown, t),
+        KeyBinding::new("cmd-]", NextPane, t),
+        KeyBinding::new("cmd-[", PreviousPane, t),
+        KeyBinding::new("cmd-ctrl-left", GrowPaneLeft, t),
+        KeyBinding::new("cmd-ctrl-right", GrowPaneRight, t),
+        KeyBinding::new("cmd-ctrl-up", GrowPaneUp, t),
+        KeyBinding::new("cmd-ctrl-down", GrowPaneDown, t),
     ]);
 
     cx.on_action(|_: &Quit, cx| cx.quit());
@@ -169,6 +198,21 @@ pub fn init(cx: &mut App) {
             items: vec![
                 MenuItem::action("Toggle Sidebar", ToggleSidebar),
                 MenuItem::action("Move Sidebar to the Other Side", SwapSidebar),
+            ],
+        },
+        Menu {
+            name: "Terminal".into(),
+            items: vec![
+                MenuItem::action("Split Right", SplitRight),
+                MenuItem::action("Split Down", SplitDown),
+                MenuItem::action("Zoom Pane", ZoomPane),
+                MenuItem::separator(),
+                MenuItem::action("Next Pane", NextPane),
+                MenuItem::action("Previous Pane", PreviousPane),
+                MenuItem::action("Pane to the Left", FocusPaneLeft),
+                MenuItem::action("Pane to the Right", FocusPaneRight),
+                MenuItem::action("Pane Above", FocusPaneUp),
+                MenuItem::action("Pane Below", FocusPaneDown),
             ],
         },
         Menu {

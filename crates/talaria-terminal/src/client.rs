@@ -147,7 +147,28 @@ pub fn set_appearance(path: &Path, light: bool, colors: Option<(u32, u32)>) -> R
     begin(path, Request::Appearance { light, colors }).map(|_| ())
 }
 
-/// Ends a terminal's program (and with it the terminal).
+/// Opens a new pane beside terminal `id`, in its folder and group. Returns the pane's id.
+pub fn split(path: &Path, id: &str, size: Size) -> Result<String, String> {
+    let request = Request::Split {
+        id: id.to_owned(),
+        size,
+    };
+    request.validate()?;
+    let (v, _, _) = begin(path, request).map_err(|e| {
+        if e.starts_with("bad request") {
+            "This terminal host is older than panes: quit every Talaria terminal, then split again."
+                .to_owned()
+        } else {
+            e
+        }
+    })?;
+    v.get("id")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| "no id".into())
+}
+
+/// Ends a terminal's program (and with it the terminal): every pane of it, given its group's id.
 pub fn close(path: &Path, id: &str) -> Result<(), String> {
     begin(path, Request::Close { id: id.to_owned() }).map(|_| ())
 }

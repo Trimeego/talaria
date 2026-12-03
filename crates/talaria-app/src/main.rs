@@ -189,6 +189,11 @@ fn main() {
                                 m.view = v;
                                 cx.notify();
                             }
+                            backend::UiUpdate::Panes(p) => {
+                                m.panes = p;
+                                m.sync_panes();
+                                cx.notify();
+                            }
                             backend::UiUpdate::ModelIcons(icons) => {
                                 m.model_icons = icons;
                                 cx.notify();
@@ -200,6 +205,7 @@ fn main() {
                             backend::UiUpdate::ShowTerminal(block) => m.show_terminal(&block, cx),
                             backend::UiUpdate::Rex(apply) => {
                                 apply(&mut m.rex);
+                                m.sync_panes();
                                 // For screenshots: show the first of Talaria's own terminals on launch.
                                 if m.terminal.is_none()
                                     && std::env::var_os("TALARIA_SHOW_TERMINAL").is_some()

@@ -1,6 +1,7 @@
 //! Opens a terminal through the real host, starting it from a Talaria binary if none runs:
 //! `cargo run -p talaria-terminal --example open_terminal -- <talaria binary> <folder> [command]`.
 //! With `HOME` pointed at a throwaway folder it leaves the user's own terminals alone.
+//! `open_terminal <talaria binary> --split <pane id>` opens a pane beside that one instead.
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (Some(exe), Some(dir)) = (args.first(), args.get(1)) else {
@@ -15,6 +16,12 @@ fn main() {
         cell_w: 8,
         cell_h: 17,
     };
+    if dir == "--split" {
+        let pane = args.get(2).expect("a pane id");
+        let id = talaria_terminal::client::split(&path, pane, size).expect("a pane");
+        println!("{id}");
+        return;
+    }
     let label = if args.get(2).is_some() {
         "Claude Code"
     } else {

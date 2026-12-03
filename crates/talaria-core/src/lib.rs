@@ -14,6 +14,7 @@ pub mod manage;
 pub mod markdown;
 pub mod model_icons;
 pub mod palette;
+pub mod panes;
 pub mod projects;
 pub mod session;
 pub mod store;

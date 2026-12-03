@@ -47,6 +47,7 @@ struct Toast {
 mod install_view;
 mod manage_view;
 mod palette_view;
+mod panes_view;
 mod sidebar_view;
 mod splash_view;
 
@@ -2034,109 +2035,6 @@ impl Root {
         col.into_any_element()
     }
 
-    /// A Talaria terminal in the main pane: its name and folder, End, and the screen.
-    fn terminal_pane(&mut self, block: &str, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let id = block.strip_prefix(talaria_rex::EMBEDDED_PREFIX)?.to_owned();
-        let view = match self.terminal_views.get(block) {
-            Some(v) => v.clone(),
-            None => {
-                // None when libghostty could not make its objects: the pane falls back to the empty state.
-                let tv = crate::terminal_view::TerminalView::new(id, cx)?;
-                let v = cx.new(|_| tv);
-                cx.observe(&v, |_, _, cx| cx.notify()).detach();
-                self.terminal_views.insert(block.to_owned(), v.clone());
-                v
-            }
-        };
-        let m = self.model.read(cx);
-        let known = m.rex.get(block).cloned();
-        let name = known
-            .as_ref()
-            .map(talaria_core::terminals::display_name)
-            .unwrap_or_else(|| "Terminal".into());
-        let folder = known
-            .as_ref()
-            .and_then(|t| t.cwd.clone())
-            .unwrap_or_default();
-        let home = std::env::var("HOME").unwrap_or_default();
-        let folder = match folder.strip_prefix(home.trim_end_matches('/')) {
-            Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => {
-                format!("~{rest}")
-            }
-            _ => folder,
-        };
-        let confirming = self.confirm_end.as_deref() == Some(block);
-        let (b2, model) = (block.to_owned(), self.model.clone());
-        let end = div()
-            .id("term-end")
-            .cursor_pointer()
-            .px_2()
-            .py(px(2.))
-            .rounded_md()
-            .text_xs()
-            .text_color(if confirming { THEME.error } else { THEME.muted })
-            .hover(|d| d.bg(THEME.panel))
-            .child(if confirming {
-                "Click again to end it"
-            } else {
-                "End"
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if this.confirm_end.as_deref() == Some(b2.as_str()) {
-                    this.confirm_end = None;
-                    model.read(cx).dispatch(Action::CloseTerminal(b2.clone()));
-                } else {
-                    this.confirm_end = Some(b2.clone());
-                    // The confirmation expires.
-                    let b3 = b2.clone();
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_secs(4))
-                            .await;
-                        let _ = this.update(cx, |t, cx| {
-                            if t.confirm_end.as_deref() == Some(b3.as_str()) {
-                                t.confirm_end = None;
-                                cx.notify();
-                            }
-                        });
-                    })
-                    .detach();
-                }
-                cx.notify();
-            }));
-        Some(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .h(px(34.))
-                        .px_3()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .border_b_1()
-                        .border_color(THEME.border)
-                        .child(div().text_sm().text_color(THEME.text).child(name))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .text_xs()
-                                .text_color(THEME.muted)
-                                .font_family(MONO)
-                                .child(folder),
-                        )
-                        .child(end),
-                )
-                .child(div().flex_1().min_h_0().child(view))
-                .into_any_element(),
-        )
-    }
-
     /// The main area: the main pane alone, or with the terminal's place beside it or below it.
     fn main_area(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         use talaria_core::projects::PaneLayout;
@@ -2643,11 +2541,13 @@ impl gpui::Render for Root {
         self.apply_appearance(window, cx);
         // A terminal just put on screen takes the keyboard (never in a demo window, which must not
         // take the user's keys).
-        let shown = self.model.read(cx).shown_terminal().map(str::to_owned);
-        if shown != self.terminal_focused && std::env::var_os("TALARIA_DEMO").is_none() {
-            if let Some(v) = shown.as_ref().and_then(|b| self.terminal_views.get(b)) {
+        // The active pane, keyed `terminal/pane`, so moving between panes moves the keyboard too.
+        let shown = self.shown_pane(cx);
+        let key = shown.as_ref().map(|(b, p)| format!("{b}/{p}"));
+        if key != self.terminal_focused && std::env::var_os("TALARIA_DEMO").is_none() {
+            if let Some(v) = shown.as_ref().and_then(|(_, p)| self.terminal_views.get(p)) {
                 window.focus(&v.read(cx).focus.clone());
-                self.terminal_focused = shown;
+                self.terminal_focused = key;
             } else if shown.is_none() {
                 self.terminal_focused = None;
             }
@@ -2740,6 +2640,59 @@ impl gpui::Render for Root {
                 cx.listener(|_, _: &crate::actions::Minimize, window, _| window.minimize_window()),
             )
             .on_action(cx.listener(|_, _: &crate::actions::Zoom, window, _| window.zoom_window()))
+            .on_action(cx.listener(|this, _: &crate::actions::SplitRight, _, cx| {
+                this.split_shown(talaria_core::panes::Dir::Right, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::actions::SplitDown, _, cx| {
+                this.split_shown(talaria_core::panes::Dir::Down, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::actions::ZoomPane, _, cx| {
+                this.with_shown_panes(cx, talaria_core::panes::PaneTree::toggle_zoom)
+            }))
+            .on_action(
+                cx.listener(|this, _: &crate::actions::NextPane, _, cx| this.cycle_pane(true, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::PreviousPane, _, cx| {
+                    this.cycle_pane(false, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::FocusPaneLeft, _, cx| {
+                    this.focus_pane(talaria_core::panes::Nav::Left, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::FocusPaneRight, _, cx| {
+                    this.focus_pane(talaria_core::panes::Nav::Right, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &crate::actions::FocusPaneUp, _, cx| {
+                this.focus_pane(talaria_core::panes::Nav::Up, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &crate::actions::FocusPaneDown, _, cx| {
+                    this.focus_pane(talaria_core::panes::Nav::Down, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::GrowPaneLeft, _, cx| {
+                    this.grow_pane(talaria_core::panes::Nav::Left, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &crate::actions::GrowPaneRight, _, cx| {
+                    this.grow_pane(talaria_core::panes::Nav::Right, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &crate::actions::GrowPaneUp, _, cx| {
+                this.grow_pane(talaria_core::panes::Nav::Up, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &crate::actions::GrowPaneDown, _, cx| {
+                    this.grow_pane(talaria_core::panes::Nav::Down, cx)
+                }),
+            )
             .on_action(
                 cx.listener(|this, _: &crate::actions::CommandPalette, _, cx| {
                     if this.palette.is_some() {

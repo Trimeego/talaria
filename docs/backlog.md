@@ -16,6 +16,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
   key, key pair, AWS profile) shown without values.
 ## Next up
 
+- **Performance pass (requested 2026-12-03):** the app is very slow since the last release; profile and fix.
 - **Layouts, stage 3 (on hold, 2026-12-02, at the user's request):** a divider to drag between the conversation and the docked terminal; Quad and saved
   layouts (what Quad's four places hold is the user's call: Hermes Desktop's are sessions and files, chat,
   terminal and review, and Talaria has no files or review panes).
@@ -33,9 +34,12 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 - Transcript: selection across blocks, copy on user and reasoning rows.
 - Sidebar: paging past 200 sessions, sections for messaging sessions.
 - Project terminal menu "in Rex" choices: check by hand (synthetic clicks cannot reach the window).
+- Terminal panes: check dragging a divider and the sidebar mark by hand; a per-pane close key; the header
+  could show the active pane's folder.
 
 ## Done
 
+- Terminal panes (requested 2026-12-03, ADR 0012): split right or down (⌘D, ⌘⇧D, header buttons, Terminal menu), drag dividers or ⌘⌃-arrows to resize, zoom a pane (⌘⇧↩), move between panes (⌘⌥-arrows, ⌘] ⌘[); the layout survives restarts; a muted pane count in the sidebar; End closes every pane.
 - Palette choices (requested 2026-12-02): Blue (the original), Charcoal and Midnight black, each in light and dark, from the settings menu (`ViewPrefs.tint`); Talaria's terminals take the palette's text and background (`Request::Appearance.colors`, additive).
 - Providers, part 3: a Local models section (Set up a local model… runs `hermes model`, then Local: Hermes's llama.cpp engine, a model sized for this Mac, downloaded and started), listing Hermes's local provider when it is set up.
 - Install Hermes Agent when it is missing (requested 2026-12-02): this Mac's "not installed" (a local-only `AttachError::NotInstalled`) shows an offer, then the plan to confirm, then Hermes's official installer run step by step through its stage protocol with progress, Cancel, and a terminal fallback; connects when done.

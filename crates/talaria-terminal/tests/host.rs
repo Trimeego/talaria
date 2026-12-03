@@ -186,3 +186,62 @@ fn programs_asking_hear_the_apps_light_or_dark_palette() {
     client::close(&sock, &id).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A pane split from a terminal joins its group and opens in its folder; the group outlives the pane it
+/// began with, and closing the group's id ends every pane left.
+#[test]
+fn panes_share_a_terminal_that_outlives_its_first_pane_and_close_together() {
+    let dir = std::env::temp_dir().join(format!("tp-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let sock = dir.join("t.sock");
+    {
+        let sock = sock.clone();
+        std::thread::spawn(move || talaria_terminal::host::run(&sock, None));
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !client::running(&sock) {
+        assert!(Instant::now() < deadline, "host never answered");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let cwd = dir.to_string_lossy().into_owned();
+    let first = client::open(&sock, &cwd, "Terminal", None, SIZE).unwrap();
+    let second = client::split(&sock, &first, SIZE).unwrap();
+    let third = client::split(&sock, &second, SIZE).unwrap();
+    let list = client::list(&sock).unwrap();
+    let ts = talaria_terminal::fold(&list);
+    assert_eq!(ts.len(), 1, "one terminal");
+    assert_eq!(ts[0].block_id, format!("talaria:{first}"));
+    assert_eq!(
+        ts[0].panes,
+        vec![first.clone(), second.clone(), third.clone()]
+    );
+    let pane = list.iter().find(|i| i.id == third).unwrap();
+    assert_eq!(pane.group.as_deref(), Some(first.as_str()));
+    assert_eq!(pane.cwd, cwd);
+
+    // The first pane's shell exits; the other two stay one terminal under the first's id.
+    let mut att = client::attach(&sock, &first, SIZE).unwrap();
+    att.write(b"exit\n");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while client::list(&sock).unwrap().iter().any(|i| i.id == first) {
+        assert!(Instant::now() < deadline, "the first pane never ended");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let ts = talaria_terminal::fold(&client::list(&sock).unwrap());
+    assert_eq!(ts.len(), 1);
+    assert_eq!(ts[0].block_id, format!("talaria:{first}"));
+    assert_eq!(ts[0].panes, vec![second.clone(), third.clone()]);
+
+    // End: the group's id closes every pane, though no pane has that id any more.
+    client::close(&sock, &first).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !client::list(&sock).unwrap().is_empty() {
+        assert!(Instant::now() < deadline, "panes still running after End");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        client::split(&sock, &second, SIZE).is_err(),
+        "nothing to split"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
