@@ -17,11 +17,10 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
   contract Talaria was built against. Find Hermes's supported install path (`hermes-agent-ref` install docs)
   before building. (The rule that Claude never installs or repairs Hermes on the user's Mac stands: this is
   the app doing it at the user's request.)
-- **Providers screen, part 2** (part 1 shipped 2026-12-02): *custom endpoints* (name, provider id, URL,
-  API mode, default model, context, key; use for new chats; discover models; Test): confirm Desktop's calls
-  (`config.get`/`config.set` or `profiles.configure`; `setup.runtime_check` for Test) before building.
-  *Local models*: Desktop's one-click local engine and model download; find which calls it uses first.
-  Also: Bedrock's sign-in kind (API key, key pair, AWS profile) shown without values.
+- **Providers, part 3:** *local models* (Desktop's one-click local engine and model download; find which
+  calls it uses first). A form for custom endpoints in Talaria itself would need Hermes's web dashboard API
+  (`/api/providers/custom-endpoints`), which the gateway does not offer; part 2 runs Hermes's own setup
+  instead. Bedrock's sign-in kind (API key, key pair, AWS profile) shown without values.
 - **Palette choices for the chrome** (requested 2026-12-02; not a priority): a few alternatives in each of
   light and dark. Keep today's vibrant blue, and add charcoal and midnight black. Builds on
   `talaria-ui/src/theme.rs` (`DARK`/`LIGHT` become a set of named palettes; `Appearance` picks light or dark,
@@ -30,7 +29,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Next up
 
-- **Layouts, stage 3:** a divider to drag between the conversation and the docked terminal; Quad and saved
+- **Layouts, stage 3 (on hold, 2026-12-02, at the user's request):** a divider to drag between the conversation and the docked terminal; Quad and saved
   layouts (what Quad's four places hold is the user's call: Hermes Desktop's are sessions and files, chat,
   terminal and review, and Talaria has no files or review panes).
 - **In-app updates:** link Sparkle 2, publish notarized releases with an appcast to GitHub Releases
@@ -50,6 +49,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Providers, part 2: a Custom endpoints section listing the profile's endpoints (in use marked), with Add a custom endpoint… and Change… running Hermes's own setup in a Talaria terminal (requested 2026-12-02).
 - Layouts, stage 2: the Layout menu's One pane, Conversation and terminal side by side, and Conversation over terminal; a docked Talaria terminal keeps the conversation on screen, and a session picked takes the keyboard back (requested with the projects work).
 - Providers screen, part 1: Settings → Providers (and ⌘K): connected providers (in use, Disconnect), the rest with Add key… (a masked field; the key goes to Hermes's `model.save_key` only), Sign in… or Set up… (Hermes's own `hermes auth add` / `hermes model` in a Talaria terminal), and a filter (requested 2026-12-02).
 - Scheduled job cards in the project sidebar: a job whose working folder is in the project shows its latest run (name and when it ran; no result text), marked for attention until dismissed; a newer run replaces it (requested 2026-12-02).

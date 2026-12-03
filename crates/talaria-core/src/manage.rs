@@ -176,6 +176,21 @@ pub enum Setup {
 }
 
 impl Provider {
+    /// Stands for an endpoint not yet defined: its setup is Hermes's own (`hermes model`, then
+    /// Custom endpoint), since the gateway has no call that writes one.
+    pub fn new_custom() -> Provider {
+        Provider {
+            slug: "custom".into(),
+            name: "a custom endpoint".into(),
+            auth: String::new(),
+            connected: false,
+            current: false,
+            user_defined: true,
+            api_url: None,
+            models: 0,
+        }
+    }
+
     pub fn setup(&self) -> Setup {
         match self.auth.as_str() {
             "api_key" => Setup::Key,
@@ -255,7 +270,8 @@ pub fn setup_command(profile: &str, p: &Provider) -> Option<String> {
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
             && !x.starts_with('-')
     };
-    if !plain(&p.slug) || !plain(profile) {
+    // The slug is typed only for a sign-in; `hermes model` asks for the provider itself.
+    if !plain(profile) || (p.setup() == Setup::SignIn && !plain(&p.slug)) {
         return None;
     }
     let flag = if profile == "default" {
@@ -553,6 +569,14 @@ mod tests {
         };
         assert_eq!(setup_command("default", &odd), None);
         assert_eq!(setup_command("-p", by("nous")), None);
+        let named = Provider {
+            slug: "custom:lab box".into(),
+            ..Provider::new_custom()
+        };
+        assert_eq!(
+            setup_command("default", &named).as_deref(),
+            Some("hermes model")
+        );
     }
 
     #[test]

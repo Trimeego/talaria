@@ -1229,7 +1229,19 @@ impl Root {
                     // AWS credentials come from the Mac's AWS setup, which Hermes cannot remove.
                     if p.kind() == "AWS credentials" {
                         actions = actions.child(muted("Through your AWS setup"));
-                    } else if !p.user_defined {
+                    } else if p.user_defined {
+                        // Hermes keeps it in the profile's config; its own setup changes it.
+                        if local {
+                            let (p2, m) = (p.clone(), model.clone());
+                            actions = actions.child(
+                                link(format!("pc-{}", p.slug), "Change…", THEME.link).on_click(
+                                    move |_, _, cx| {
+                                        m.read(cx).dispatch(Action::ProviderSetup(p2.clone()))
+                                    },
+                                ),
+                            );
+                        }
+                    } else {
                         let (slug, root) = (p.slug.clone(), root.clone());
                         let armed = confirm.as_deref() == Some(k.as_str());
                         actions = actions.child(
@@ -1387,14 +1399,16 @@ impl Root {
                     .into_any_element()
             };
             let wanted = filter.to_lowercase();
-            let (on, off): (Vec<_>, Vec<_>) = providers
+            let (custom, rest): (Vec<_>, Vec<_>) = providers
                 .iter()
                 .filter(|p| {
                     wanted.is_empty()
                         || p.name.to_lowercase().contains(&wanted)
                         || p.slug.contains(&wanted)
                 })
-                .partition(|p| p.connected);
+                .partition(|p| p.user_defined);
+            let (on, off): (Vec<_>, Vec<_>) = rest.into_iter().partition(|p| p.connected);
+            let m_add = model.clone();
             let heading = |t: &str| {
                 div()
                     .pt_2()
@@ -1416,6 +1430,37 @@ impl Root {
                     d.child(muted(if wanted.is_empty() { "None yet." } else { "None match." }))
                 })
                 .children(on.into_iter().map(&row))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().child(heading("Custom endpoints")))
+                        .when(local, |d| {
+                            d.child(
+                                div().pt_2().child(
+                                    link("prov-add-custom", "Add a custom endpoint…", THEME.link).on_click(
+                                        move |_, _, cx| {
+                                            m_add.read(cx).dispatch(Action::ProviderSetup(
+                                                manage::Provider::new_custom(),
+                                            ))
+                                        },
+                                    ),
+                                ),
+                            )
+                        }),
+                )
+                .when(custom.is_empty(), |d| {
+                    d.child(muted(
+                        "Any OpenAI-compatible server: a gateway, a company proxy, a model on another machine.",
+                    ))
+                })
+                .children(custom.into_iter().map(&row))
+                .when(local, |d| {
+                    d.child(muted(
+                        "Adding or changing one runs Hermes's own setup in a terminal: choose Custom endpoint when it asks for the provider. Reload here when it is done.",
+                    ))
+                })
                 .child(heading("Not connected"))
                 .when(off.is_empty(), |d| d.child(muted("None match.")))
                 .child(
