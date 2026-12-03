@@ -543,6 +543,17 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
             }
             Action::ProviderSetup(p) => {
                 let ui = ui.clone();
+                // `hermes model` saves what it sets up as the default: remember what was in use.
+                let _ = ui.send(UiUpdate::new(|s| {
+                    if let talaria_core::manage::Load::Ready(ps) = &s.manage.providers {
+                        s.manage.default_before_setup = Some(
+                            ps.iter()
+                                .find(|p| p.current)
+                                .map(|p| p.name.clone())
+                                .unwrap_or_default(),
+                        );
+                    }
+                }));
                 // Hermes's setup runs on the Mac the profile lives on: this one only.
                 let command = (!profile.contains('@'))
                     .then(|| talaria_core::manage::setup_command(&profile, &p))

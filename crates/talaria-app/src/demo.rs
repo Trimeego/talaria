@@ -609,6 +609,8 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
                 }
                 ps.sort_by_key(|p| std::cmp::Reverse(p.connected));
                 s.manage.providers = manage::Load::Ready(ps);
+                // `TALARIA_DEMO_BEFORE=<provider name>`: what was in use before a setup changed it.
+                s.manage.default_before_setup = std::env::var("TALARIA_DEMO_BEFORE").ok();
                 s.manage
                     .notes
                     .insert("prov:deepseek".into(), "Key saved.".into());

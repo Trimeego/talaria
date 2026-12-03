@@ -1409,6 +1409,11 @@ impl Root {
                 .partition(|p| p.user_defined);
             let (on, off): (Vec<_>, Vec<_>) = rest.into_iter().partition(|p| p.connected);
             let m_add = model.clone();
+            let m_ok = model.clone();
+            let changed = manage
+                .default_before_setup
+                .as_deref()
+                .and_then(|before| manage::default_change_note(before, providers));
             let heading = |t: &str| {
                 div()
                     .pt_2()
@@ -1422,8 +1427,31 @@ impl Root {
                 .flex_col()
                 .gap_2()
                 .child(muted(
-                    "The model providers this profile can use. Keys are kept by Hermes in the profile's .env; account sign-ins and AWS or Google Cloud setup run Hermes's own steps in a terminal.",
+                    "The model providers this profile can use. Keys are kept by Hermes in the profile's .env. Account sign-ins run Hermes's own steps in a terminal; so do AWS, Google Cloud and custom endpoints, whose setup also makes what you pick the profile's default model.",
                 ))
+                .when_some(changed, |d, note| {
+                    d.child(
+                        div()
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(THEME.accent)
+                            // A block (not a flex row) so the sentence wraps; OK sits in the padding.
+                            .relative()
+                            .pr(px(48.))
+                            .text_sm()
+                            .child(note)
+                            .child(link("prov-default-ok", "OK", THEME.link).absolute().top(px(8.)).right(px(8.)).on_click(
+                                move |_, _, cx| {
+                                    m_ok.update(cx, |m, cx| {
+                                        m.state.manage.default_before_setup = None;
+                                        cx.notify();
+                                    })
+                                },
+                            )),
+                    )
+                })
                 .child(field("Filter", filter_box.clone()))
                 .child(heading("Connected"))
                 .when(on.is_empty(), |d| {
@@ -1458,7 +1486,7 @@ impl Root {
                 .children(custom.into_iter().map(&row))
                 .when(local, |d| {
                     d.child(muted(
-                        "Adding or changing one runs Hermes's own setup in a terminal: choose Custom endpoint when it asks for the provider. Reload here when it is done.",
+                        "Adding or changing one runs Hermes's own setup in a terminal: choose Custom endpoint when it asks for the provider. Its last step makes the endpoint this profile's default model, for new chats and scheduled jobs that use the default. Reload here when it is done.",
                     ))
                 })
                 .child(heading("Not connected"))

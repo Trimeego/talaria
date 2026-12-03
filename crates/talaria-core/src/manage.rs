@@ -139,6 +139,10 @@ pub struct Manage {
     pub mcp: Load<Vec<McpServer>>,
     pub commands: Load<Commands>,
     pub providers: Load<Vec<Provider>>,
+    /// The provider in use (its name; empty for none) when Hermes's setup was last opened from the
+    /// Providers screen: `hermes model` saves what it sets up as the profile's default, so the screen
+    /// says when that changed.
+    pub default_before_setup: Option<String>,
     /// Rows with a request in flight, by key ("cron:<id>", "toolset:<name>", "mcp:<name>").
     pub busy: BTreeSet<String>,
     /// A line of outcome under a row (an MCP test result, a refused change), by the same key.
@@ -258,6 +262,24 @@ pub fn providers_from(v: &Value) -> Result<Vec<Provider>, String> {
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     Ok(out)
+}
+
+/// When Hermes's setup changed the profile's default provider: a sentence saying from what to what.
+pub fn default_change_note(before: &str, providers: &[Provider]) -> Option<String> {
+    let now = providers
+        .iter()
+        .find(|p| p.current)
+        .map(|p| p.name.as_str())
+        .unwrap_or("");
+    if now == before {
+        return None;
+    }
+    let now = if now.is_empty() { "no provider" } else { now };
+    Some(if before.is_empty() {
+        format!("Hermes's setup made {now} this profile's default.")
+    } else {
+        format!("Hermes's setup changed this profile's default from {before} to {now}. New chats, and scheduled jobs that use the default, now use {now}. To go back, run the setup again and pick {before}.")
+    })
 }
 
 /// The command a terminal runs to connect `p` for `profile`, or None when a name is not plain enough to
@@ -577,6 +599,10 @@ mod tests {
             setup_command("default", &named).as_deref(),
             Some("hermes model")
         );
+        // The default moved: said; it did not: nothing.
+        assert_eq!(default_change_note("Custom endpoint", &ps), None);
+        let note = default_change_note("Anthropic", &ps).unwrap();
+        assert!(note.contains("from Anthropic to Custom endpoint"), "{note}");
     }
 
     #[test]
