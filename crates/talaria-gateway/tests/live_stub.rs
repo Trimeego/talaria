@@ -138,7 +138,7 @@ async fn wait_connected(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
     loop {
         match tokio::time::timeout(Duration::from_secs(120), rx.recv()).await {
             Ok(Some(Msg::State(ConnState::Connected { .. }))) => return,
-            Ok(Some(Msg::State(ConnState::Failed { message }))) => {
+            Ok(Some(Msg::State(ConnState::Failed { message, .. }))) => {
                 panic!("connect failed: {message}")
             }
             Ok(Some(_)) => {}

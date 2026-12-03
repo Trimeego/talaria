@@ -20,7 +20,7 @@ async fn main() {
     let runtime = loop {
         match tokio::time::timeout(Duration::from_secs(40), rx.recv()).await {
             Ok(Some(Msg::State(ConnState::Connected { runtime }))) => break runtime,
-            Ok(Some(Msg::State(ConnState::Failed { message }))) => {
+            Ok(Some(Msg::State(ConnState::Failed { message, .. }))) => {
                 panic!("attach failed: {message}")
             }
             Ok(Some(_)) => {}

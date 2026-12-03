@@ -262,6 +262,8 @@ pub struct AppState {
     pub dismissed_runs: std::collections::BTreeMap<String, String>,
     /// The management screens (scheduled tasks, Inbox, skills, tools, MCP) for this profile.
     pub manage: crate::manage::Manage,
+    /// Installing Hermes on this Mac, when the user asked for it after "not installed".
+    pub install: crate::hermes_install::Install,
     list_generation: u64,
 }
 
@@ -313,6 +315,7 @@ impl AppState {
             inbox_seen: None,
             dismissed_runs: Default::default(),
             manage: Default::default(),
+            install: Default::default(),
             list_generation: 0,
         }
     }
@@ -842,6 +845,7 @@ mod tests {
         );
         a.conn = Some(ConnState::Failed {
             message: "no hermes".into(),
+            hermes_missing: true,
         });
         assert_eq!(a.loading_step(true), None, "the window shows the failure");
         a.conn = Some(ConnState::Reconnecting {

@@ -27,6 +27,10 @@ pub enum AttachError {
         message: String,
         exit_code: Option<i32>,
     },
+    /// This Mac's login shell cannot find `hermes` (only the local attacher says this; an SSH remote
+    /// without Hermes is a `Refused`). The app offers to install it.
+    #[error("Hermes Agent is not installed on this Mac, or is not on your PATH.")]
+    NotInstalled,
     #[error("could not run hermes: {0}")]
     Spawn(String),
     #[error("hermes gateway attach timed out")]
@@ -207,6 +211,37 @@ impl Attacher for LocalAttacher {
                 exit_code: None,
             });
         }
+        match self.run(mode).await {
+            // A fresh install puts `hermes` in ~/.local/bin, which a login shell started before the
+            // installer edited the shell's startup files may not have on its PATH yet.
+            Err(AttachError::NotInstalled) if self.hermes == "hermes" => match installed_launcher()
+            {
+                Some(path) => {
+                    let mut me = self.clone();
+                    me.hermes = path;
+                    me.run(mode).await
+                }
+                None => Err(AttachError::NotInstalled),
+            },
+            other => other,
+        }
+    }
+}
+
+/// `~/.local/bin/hermes`, where Hermes's installer puts its launcher, quoted for the shell, when it is
+/// there and executable.
+fn installed_launcher() -> Option<String> {
+    use std::os::unix::fs::PermissionsExt;
+    let home = std::env::var("HOME").ok()?;
+    let path = std::path::Path::new(&home).join(".local/bin/hermes");
+    let meta = std::fs::metadata(&path).ok()?;
+    let path = path.to_str()?;
+    (meta.is_file() && meta.permissions().mode() & 0o111 != 0 && !path.contains('\''))
+        .then(|| format!("'{path}'"))
+}
+
+impl LocalAttacher {
+    async fn run(&self, mode: AttachMode) -> Result<AttachInfo, AttachError> {
         let child = Command::new(&self.shell)
             .args(["-l", "-c", &self.command_line(mode)])
             .envs(self.env.iter().map(|(k, v)| (k, v)))
@@ -222,10 +257,7 @@ impl Attacher for LocalAttacher {
         let stdout = String::from_utf8_lossy(&out.stdout);
         // The login shell says "command not found" with status 127 and prints nothing on stdout.
         if out.status.code() == Some(127) && stdout.trim().is_empty() {
-            return Err(AttachError::Refused {
-                message: "Hermes is not installed, or is not on your PATH.".into(),
-                exit_code: Some(127),
-            });
+            return Err(AttachError::NotInstalled);
         }
         AttachInfo::parse(&stdout, out.status.code())
     }
@@ -277,6 +309,20 @@ mod tests {
         assert!(matches!(
             AttachInfo::parse(out, Some(0)),
             Err(AttachError::Unreadable(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_mac_without_hermes_says_not_installed_and_not_a_refusal() {
+        let a = LocalAttacher {
+            hermes: "talaria-test-no-such-hermes".into(),
+            shell: "/bin/sh".into(),
+            timeout: Duration::from_secs(5),
+            ..Default::default()
+        };
+        assert!(matches!(
+            a.attach(AttachMode::Start).await,
+            Err(AttachError::NotInstalled)
         ));
     }
 

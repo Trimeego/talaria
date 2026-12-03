@@ -60,6 +60,8 @@ pub enum ConnState {
     /// A refusal that retrying will not fix; `message` is shown verbatim. Waits for [`Supervisor::retry`].
     Failed {
         message: String,
+        /// This Mac has no Hermes (the local attacher could not find it): the app offers to install it.
+        hermes_missing: bool,
     },
 }
 
@@ -178,7 +180,10 @@ fn is_permanent(e: &GatewayError) -> bool {
     matches!(
         e,
         GatewayError::Attach(
-            AttachError::Refused { .. } | AttachError::Unreadable(_) | AttachError::Spawn(_)
+            AttachError::Refused { .. }
+                | AttachError::NotInstalled
+                | AttachError::Unreadable(_)
+                | AttachError::Spawn(_)
         ) | GatewayError::MissingCapabilities { .. }
     )
 }
@@ -248,6 +253,7 @@ async fn run<C: Connector>(
             Err(e) if is_permanent(&e) => {
                 let _ = msg_tx.send(Msg::State(ConnState::Failed {
                     message: user_message(&e),
+                    hermes_missing: matches!(e, GatewayError::Attach(AttachError::NotInstalled)),
                 }));
                 loop {
                     match cmd_rx.recv().await {

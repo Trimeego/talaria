@@ -44,6 +44,7 @@ struct Toast {
     undo: Option<Action>,
 }
 
+mod install_view;
 mod manage_view;
 mod palette_view;
 mod sidebar_view;
@@ -124,6 +125,8 @@ pub struct Root {
     lane_form: Option<LaneForm>,
     /// The provider whose API key field is open on the Providers screen.
     provider_key_for: Option<String>,
+    /// The install plan is open (after "Install Hermes…", before "Install now").
+    install_plan: bool,
     /// A masked field: what is typed goes to Hermes on Save and is cleared at once.
     provider_key_box: Entity<Composer>,
     provider_filter_box: Entity<Composer>,
@@ -440,6 +443,8 @@ impl Root {
             project_renaming: None,
             lane_form: None,
             provider_key_for: None,
+            // `TALARIA_DEMO_INSTALL=plan` opens it, for screenshots.
+            install_plan: std::env::var("TALARIA_DEMO_INSTALL").as_deref() == Ok("plan"),
             provider_key_box,
             provider_filter_box,
             lane_branch_box,
@@ -2197,9 +2202,29 @@ impl Root {
         let model = self.model.clone();
         let state = &model.read(cx).state;
         let failed = match &state.conn {
-            Some(ConnState::Failed { message }) => Some(message.clone()),
+            Some(ConnState::Failed { message, .. }) => Some(message.clone()),
             _ => None,
         };
+        // No Hermes on this Mac (or an install under way): offer to install it.
+        let missing = matches!(
+            state.conn,
+            Some(ConnState::Failed {
+                hermes_missing: true,
+                ..
+            })
+        );
+        let connected = matches!(state.conn, Some(ConnState::Connected { .. }));
+        let installing = state.install.is_running()
+            || (state.install == talaria_core::hermes_install::Install::Done && !connected);
+        if (missing || installing) && state.selected_view().is_none() {
+            return div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(self.install_card(cx))
+                .into_any_element();
+        }
         let Some(view) = state.selected_view().cloned() else {
             return div()
                 .flex_1()
@@ -2285,7 +2310,7 @@ impl Root {
                 THEME.working,
                 false,
             )),
-            Some(ConnState::Failed { message }) => Some((message.as_str(), THEME.error, true)),
+            Some(ConnState::Failed { message, .. }) => Some((message.as_str(), THEME.error, true)),
             _ => None,
         };
         let banner = banner.map(|(t, c, retry)| (t.to_owned(), c, retry));

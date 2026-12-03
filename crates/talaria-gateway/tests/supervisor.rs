@@ -268,7 +268,7 @@ async fn a_refused_attach_waits_for_retry_and_shows_the_message_verbatim() {
     }));
     let (sup, mut rx) = Supervisor::spawn(conn.clone(), cfg());
     let message = until(&mut rx, |m| match m {
-        Msg::State(ConnState::Failed { message }) => Some(message.clone()),
+        Msg::State(ConnState::Failed { message, .. }) => Some(message.clone()),
         _ => None,
     })
     .await;

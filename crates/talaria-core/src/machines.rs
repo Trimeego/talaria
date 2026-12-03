@@ -133,7 +133,7 @@ impl Health {
             Some(ConnState::Connecting { .. }) => Health::Connecting,
             Some(ConnState::Connected { .. }) => Health::Connected,
             Some(ConnState::Reconnecting { reason, .. }) => Health::Retrying(reason.clone()),
-            Some(ConnState::Failed { message }) => Health::Failed(message.clone()),
+            Some(ConnState::Failed { message, .. }) => Health::Failed(message.clone()),
         }
     }
 

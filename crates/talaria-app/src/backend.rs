@@ -541,6 +541,20 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 }
                 continue;
             }
+            Action::InstallHermesInTerminal => {
+                let ui = ui.clone();
+                tokio::task::spawn_blocking(move || {
+                    if let Ok(home) = std::env::var("HOME") {
+                        open_embedded(
+                            &ui,
+                            &home,
+                            "Install Hermes",
+                            Some(talaria_core::hermes_install::ONE_LINER),
+                        );
+                    }
+                });
+                continue;
+            }
             Action::ProviderSetup(p) => {
                 let ui = ui.clone();
                 // `hermes model` saves what it sets up as the default: remember what was in use.
@@ -766,6 +780,19 @@ pub fn start_embedded(ui: UnboundedSender<UiUpdate>) {
             std::thread::sleep(Duration::from_secs(1));
         }
     });
+}
+
+/// Stops the install that is running, if one is.
+static INSTALL_CANCEL: std::sync::Mutex<Option<tokio::sync::watch::Sender<bool>>> =
+    std::sync::Mutex::new(None);
+
+/// An install's progress, onto the profile's state that asked for it.
+struct InstallProgress(Ui);
+
+impl crate::install::Progress for InstallProgress {
+    fn update(&self, f: Box<dyn FnOnce(&mut talaria_core::hermes_install::Install) + Send>) {
+        let _ = self.0.send(UiUpdate::new(move |s| f(&mut s.install)));
+    }
 }
 
 /// Opens one of Talaria's own terminals in a project's folder (starting the host if it is not
@@ -1552,6 +1579,7 @@ async fn run_slash(sup: &Supervisor, ui: &Ui, id: &str, text: &str, queued: bool
 }
 
 async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
+    let sup_arc = sup.clone();
     let sup = &*sup;
     match action {
         // Handled by the router before it reaches a connection.
@@ -1562,6 +1590,7 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         | Action::SetView(_)
         | Action::SetModelIcons(_)
         | Action::ProviderSetup(_)
+        | Action::InstallHermesInTerminal
         | Action::NewTerminal { .. }
         | Action::CloseTerminal(_)
         | Action::FocusTerminal(_) => {}
@@ -1612,6 +1641,47 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             }
         }
         Action::RetryConnection => sup.retry(),
+        Action::InstallHermes => {
+            // One install at a time, on this Mac: the action comes only from a local profile's
+            // "not installed".
+            let (tx, rx) = tokio::sync::watch::channel(false);
+            {
+                let mut slot = INSTALL_CANCEL.lock().unwrap_or_else(|e| e.into_inner());
+                if slot.is_some() {
+                    return;
+                }
+                *slot = Some(tx);
+            }
+            let ui = ui.clone();
+            tokio::spawn(async move {
+                let progress = InstallProgress(ui.clone());
+                let r = crate::install::run(crate::install::Source::Official, &progress, rx).await;
+                INSTALL_CANCEL
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
+                match r {
+                    Ok(()) => {
+                        // Hermes is there now: connect (this may start its gateway).
+                        tracing::info!("Hermes installed from Talaria");
+                        sup_arc.retry();
+                    }
+                    Err(message) => {
+                        tracing::warn!("installing Hermes did not finish");
+                        let _ = ui.send(UiUpdate::new(move |s| s.install.fail(message)));
+                    }
+                }
+            });
+        }
+        Action::CancelHermesInstall => {
+            if let Some(tx) = INSTALL_CANCEL
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+            {
+                let _ = tx.send(true);
+            }
+        }
         Action::Draft { session_id, text } => {
             let _ = ui.send(UiUpdate::new(move |s| s.set_draft(&session_id, &text)));
             persist(&ui);

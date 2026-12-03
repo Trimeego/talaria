@@ -3,6 +3,7 @@
 mod backend;
 mod control;
 mod demo;
+mod install;
 #[cfg(target_os = "macos")]
 mod macos;
 

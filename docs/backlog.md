@@ -5,14 +5,11 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Requested
 
-- **Install Hermes Agent automatically** (requested 2026-12-02): when Talaria finds no Hermes on this Mac,
-  offer to install it (the splash's "Hermes is not installed" state becomes an Install button), run Hermes's
-  official installer, show its progress, then connect. Only on the user's click, never silently; show what
-  will run and where it installs first; check the installer's source (official URL over HTTPS, pinned or
-  checksummed if Hermes publishes one); never with sudo. Also: offer an update when Hermes is older than the
-  contract Talaria was built against. Find Hermes's supported install path (`hermes-agent-ref` install docs)
-  before building. (The rule that Claude never installs or repairs Hermes on the user's Mac stands: this is
-  the app doing it at the user's request.)
+- **Offer a Hermes update** when Hermes is older than the contract Talaria was built against (the second half
+  of the install request): `hermes update`, in a Talaria terminal or through the same stage protocol.
+- **Providers: Switch back** after a setup changed the profile's default: remember the provider and model
+  in use, then send `config.set model "<model> --provider <slug> --global"` from a live session (Hermes
+  refuses a global model change without one).
 - **Providers, part 3:** *local models* (Desktop's one-click local engine and model download; find which
   calls it uses first). A form for custom endpoints in Talaria itself would need Hermes's web dashboard API
   (`/api/providers/custom-endpoints`), which the gateway does not offer; part 2 runs Hermes's own setup
@@ -45,6 +42,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Install Hermes Agent when it is missing (requested 2026-12-02): this Mac's "not installed" (a local-only `AttachError::NotInstalled`) shows an offer, then the plan to confirm, then Hermes's official installer run step by step through its stage protocol with progress, Cancel, and a terminal fallback; connects when done.
 - Bug fixed: a nested list item drawn one letter per line (a flex row inside a flex row measured its text at the narrowest width; list items are now a padded block with the marker in the padding).
 - Providers, part 2: a Custom endpoints section listing the profile's endpoints (in use marked), with Add a custom endpoint… and Change… running Hermes's own setup in a Talaria terminal (requested 2026-12-02).
 - Layouts, stage 2: the Layout menu's One pane, Conversation and terminal side by side, and Conversation over terminal; a docked Talaria terminal keeps the conversation on screen, and a session picked takes the keyboard back (requested with the projects work).

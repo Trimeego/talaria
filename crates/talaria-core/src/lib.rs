@@ -6,6 +6,7 @@ pub mod attention;
 pub mod code_editors;
 pub use talaria_gateway::attach::is_plain_profile_name;
 pub mod editor;
+pub mod hermes_install;
 pub mod highlight;
 pub mod job_cards;
 pub mod machines;

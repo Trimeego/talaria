@@ -593,6 +593,76 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             Ok("manage") => s.show_panel(Some(talaria_core::manage::Panel::Scheduled)),
             Ok("machines") => s.show_panel(Some(talaria_core::manage::Panel::Machines)),
             Ok("model-icons") => s.show_panel(Some(talaria_core::manage::Panel::ModelIcons)),
+            // No Hermes on this Mac: `TALARIA_DEMO_INSTALL=offer|plan|running|failed`.
+            Ok("install") => {
+                use talaria_core::hermes_install::{Install, Stage, StepState};
+                s.selected = None;
+                s.conn = Some(ConnState::Failed {
+                    message: "Hermes Agent is not installed on this Mac, or is not on your PATH."
+                        .into(),
+                    hermes_missing: true,
+                });
+                let stage = |name: &str, title: &str, needs: bool| Stage {
+                    name: name.into(),
+                    title: title.into(),
+                    needs_user_input: needs,
+                };
+                let steps = vec![
+                    (
+                        stage("prerequisites", "System prerequisites", false),
+                        StepState::Done,
+                    ),
+                    (
+                        stage("repository", "Download Hermes Agent", false),
+                        StepState::Done,
+                    ),
+                    (
+                        stage("venv", "Create Python environment", false),
+                        StepState::Done,
+                    ),
+                    (
+                        stage("python-deps", "Install Python dependencies", false),
+                        StepState::Running,
+                    ),
+                    (
+                        stage("config", "Prepare config and skills", false),
+                        StepState::Waiting,
+                    ),
+                    (
+                        stage("products", "Install command and app", false),
+                        StepState::Waiting,
+                    ),
+                    (
+                        stage("setup", "Configure API keys and settings", true),
+                        StepState::Waiting,
+                    ),
+                    (
+                        stage("gateway", "Configure gateway service", true),
+                        StepState::Waiting,
+                    ),
+                    (
+                        stage("complete", "Finish install", false),
+                        StepState::Waiting,
+                    ),
+                ];
+                match std::env::var("TALARIA_DEMO_INSTALL").as_deref() {
+                    Ok("running") => {
+                        s.install = Install::Running {
+                            steps,
+                            line: Some("Installing 212 packages with uv…".into()),
+                        }
+                    }
+                    Ok("failed") => {
+                        let mut steps = steps;
+                        steps[3].1 = StepState::Failed;
+                        s.install = Install::Failed {
+                            steps,
+                            message: "Could not reach the Python package index: check the network and try again.".into(),
+                        }
+                    }
+                    _ => {}
+                }
+            }
             // The real inventory a throwaway gateway listed, with Anthropic connected and a note.
             Ok("providers") => {
                 use talaria_core::manage;

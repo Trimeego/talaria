@@ -200,6 +200,12 @@ pub enum Action {
     DisconnectProvider(String),
     /// Open a Talaria terminal running Hermes's own setup for a provider (a sign-in, AWS, Vertex).
     ProviderSetup(talaria_core::manage::Provider),
+    /// Install Hermes on this Mac with its official installer (the user confirmed the plan).
+    InstallHermes,
+    /// Stop an install that is running.
+    CancelHermesInstall,
+    /// Run Hermes's install one-liner in a Talaria terminal, where it can ask questions.
+    InstallHermesInTerminal,
     /// Hide a scheduled job's run card in its project until the job runs again.
     DismissRun {
         job: String,

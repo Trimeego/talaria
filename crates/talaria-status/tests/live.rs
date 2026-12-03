@@ -100,7 +100,7 @@ async fn a_real_turn_reaches_the_status_socket_within_250_ms_per_change() {
     loop {
         match tokio::time::timeout(Duration::from_secs(120), rx.recv()).await {
             Ok(Some(Msg::State(ConnState::Connected { .. }))) => break,
-            Ok(Some(Msg::State(ConnState::Failed { message }))) => panic!("{message}"),
+            Ok(Some(Msg::State(ConnState::Failed { message, .. }))) => panic!("{message}"),
             Ok(Some(_)) => {}
             _ => panic!("timed out connecting"),
         }
