@@ -25,4 +25,5 @@ pub mod store;
 pub mod terminals;
 pub mod text_select;
 pub mod transcript;
+pub mod usage;
 pub mod worktree;

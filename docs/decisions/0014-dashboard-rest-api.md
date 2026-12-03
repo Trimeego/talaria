@@ -82,3 +82,19 @@ it runs over ssh as well as locally.
   Typed text is percent-encoded (`rest::query_value`), so it can never add a parameter.
 - The live test now checks `ROUTES` against the running Hermes's `/openapi.json` (it did not before) and
   exercises each flow it can without a real account.
+
+## Amendment: usage and cost (2026-12-03)
+
+- **A profile's usage** is a management screen (`Panel::Usage`, any profile): `GET /api/analytics/usage?days=N`
+  for totals, days, Hermes's background tasks and tools, and `GET /api/analytics/models?days=N` for each model
+  with its provider, fetched together and joined in `talaria_core::usage`. Periods are 7, 30 or 90 days, as in
+  Hermes Desktop (30 by default); an answer for a period no longer chosen is dropped. Cost is the actual
+  figure when a provider reported one, else Hermes's estimate, and the screen says which. Missing days are
+  drawn as empty bars. Model rows Hermes splits by provider with nothing on one side are dropped.
+- **A session's usage** shows in its header ("54.6k tokens · $0.31 · context 34%", detail in a tooltip). The
+  contract lists a `session.usage` method, but the shared gateway refuses it ("not available on this Hermes
+  backend"), so the figures come from two places: the stored record (`GET /api/sessions/{id}`: tokens, model
+  calls, estimated and actual cost), read when the session opens and after each reply, and the live `usage`
+  object on `session.usage` and `message.complete` events (context, cache hits, compressions, and counters
+  running ahead mid-turn). Only those numbers are kept from the record; its text fields are never kept or
+  logged.

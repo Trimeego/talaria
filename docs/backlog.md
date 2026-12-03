@@ -54,7 +54,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 - Universal binary (Apple Silicon and Intel) for releases.
 - Signing and notarizing in CI (GitHub Actions secrets). CI today only runs fmt, codegen drift, clippy and tests
   (green since 2026-12-02); releases are still built locally with `cargo xtask release`.
-- Usage and cost views (`session.stats`, `session.account_usage`), file browser, voice input (M4).
+- File browser, voice input (M4).
 - Talaria terminals: shell integration (OSC 133 and OSC 7 injected, as Ghostty does), so the folder follows
   `cd` and a finished program clears its status; keep the main screen's history when reattaching during a
   full-screen program (ADR 0011).
@@ -65,6 +65,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Usage and cost (2026-12-03, ADR 0014 amendment): a Usage screen (7/30/90 days: cost, tokens, sessions, model calls, a bar per day, models, Hermes's own work, tools) and tokens, cost and context in the session header.
 - Terminal flows onto the dashboard API (chosen 2026-12-03, ADR 0014 amendment): device-code provider sign-ins inside Talaria on any profile; a custom endpoint form (check, pick a model, make default, remove); MCP servers added from Hermes's catalog; full-text session search with snippets. Project tools can run an action in the background (`"background": true`), its state under the project.
 - Project tools in the project menu (requested 2026-12-03, ADR 0015): dev-environment runners configured in the user's own `project-tools.json`, found by a marker, called by a pinned program, each action in a titled terminal; the project menu regrouped in sections with icons and colours behind Appearance….
 - Hermes's dashboard REST API (ADR 0014, requested 2026-12-03): `talaria_gateway::rest` with a ticket process per connection (local or over ssh), profile-scoped requests and a route check against the saved route list and a running Hermes. Scheduled tasks moved onto it entirely: whole prompts, model and folder at creation, edits, Run now and Stop, for remote profiles too; the `hermes cron` command-line path (ADR 0013) is gone. `scripts/fake_ssh.py` now strips ssh's quotes and passes stdin through.

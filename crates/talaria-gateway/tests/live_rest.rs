@@ -142,6 +142,27 @@ async fn status_and_tasks_over_rest() {
         .unwrap();
     assert!(found["results"].is_array(), "{found}");
 
+    // Usage over a period, and one session's counters over the gateway.
+    let usage = rest.get("/api/analytics/usage?days=7").await.unwrap();
+    assert!(
+        usage["totals"].is_object() && usage["daily"].is_array(),
+        "{usage}"
+    );
+    let models = rest.get("/api/analytics/models?days=7").await.unwrap();
+    assert!(models["models"].is_array(), "{models}");
+    // A session's stored counters and cost.
+    let found = rest
+        .get("/api/sessions/search?q=hello&limit=1")
+        .await
+        .unwrap();
+    if let Some(id) = found["results"][0]["session_id"].as_str() {
+        let d = rest.get(&format!("/api/sessions/{id}")).await.unwrap();
+        assert!(
+            d.get("input_tokens").is_some() && d.get("estimated_cost_usd").is_some(),
+            "keys"
+        );
+    }
+
     println!(
         "REST ok: Hermes {}, {} tasks",
         status["version"],

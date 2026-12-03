@@ -70,6 +70,7 @@ impl Root {
             Panel::Machines => self.machines_view(cx),
             Panel::ModelIcons => self.model_icons_view(cx),
             Panel::Providers => self.providers_view(cx),
+            Panel::Usage => self.usage_view(cx),
         };
         // The column's width is given exactly, from the scroll area's width last frame: a
         // `w_full().max_w(..)` column in a scroll container is measured at the unclamped width, so
@@ -2158,4 +2159,301 @@ fn endpoint_rows(
                 .when_some(note, |d, n| d.child(muted(n)))
         }))
         .into_any_element()
+}
+
+impl Root {
+    /// Usage over a period: the totals, a bar per day, then models, background tasks and tools.
+    /// Costs are Hermes's estimates unless a provider reported the actual figure.
+    fn usage_view(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use talaria_core::usage::{self, filled_days, money, task_label, tokens, PERIODS};
+        let manage = self.model.read(cx).state.manage.clone();
+        let days_now = manage.usage_days.unwrap_or(30);
+        let model = self.model.clone();
+        let periods = div()
+            .flex()
+            .gap_3()
+            .text_sm()
+            .children(PERIODS.iter().map(|&d| {
+                let m = model.clone();
+                div()
+                    .id(SharedString::from(format!("usage-{d}")))
+                    .cursor_pointer()
+                    .when(d == days_now, |x| {
+                        x.font_weight(FontWeight::SEMIBOLD).text_color(THEME.text)
+                    })
+                    .when(d != days_now, |x| x.text_color(THEME.link))
+                    .child(format!("Last {d} days"))
+                    .on_click(move |_, _, cx| m.read(cx).dispatch(Action::SetUsagePeriod(d)))
+            }));
+        let body = loaded(&manage.usage, "usage", |u| {
+            let t = &u.totals;
+            let actual = t.actual_cost > 0.;
+            let tile = |label: &str, value: String, note: String| {
+                div()
+                    .flex_1()
+                    .min_w(px(120.))
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(THEME.border)
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(THEME.muted)
+                            .child(label.to_owned()),
+                    )
+                    .child(
+                        div()
+                            .text_xl()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(value),
+                    )
+                    .child(div().text_xs().text_color(THEME.muted).child(note))
+            };
+            let tiles = div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(tile(
+                    "Cost",
+                    money(t.cost()),
+                    if actual {
+                        "as providers reported".into()
+                    } else {
+                        "estimated by Hermes".into()
+                    },
+                ))
+                .child(tile(
+                    "Tokens",
+                    tokens(t.input + t.output),
+                    format!("{} in · {} out", tokens(t.input), tokens(t.output)),
+                ))
+                .child(tile("Sessions", t.sessions.to_string(), String::new()))
+                .child(tile("Model calls", t.api_calls.to_string(), String::new()));
+
+            // One bar per day: cost when there is any, else tokens.
+            let days = filled_days(u, &u.today);
+            let by_cost = days.iter().any(|d| d.cost > 0.);
+            let value = |d: &usage::Day| if by_cost { d.cost } else { d.tokens as f64 };
+            let max = days.iter().map(value).fold(0., f64::max);
+            let chart = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().text_xs().text_color(THEME.muted).child(if by_cost {
+                    "Cost per day"
+                } else {
+                    "Tokens per day"
+                }))
+                .child(div().h(px(96.)).flex().items_end().gap(px(2.)).children(
+                    days.iter().enumerate().map(|(i, d)| {
+                        let frac = if max > 0. {
+                            (value(d) / max) as f32
+                        } else {
+                            0.
+                        };
+                        let label = format!(
+                            "{}: {} tokens, {}, {} sessions",
+                            d.day,
+                            tokens(d.tokens),
+                            money(d.cost),
+                            d.sessions
+                        );
+                        div()
+                            .id(SharedString::from(format!("usage-day-{i}")))
+                            .flex_1()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .justify_end()
+                            .tooltip(super::sidebar_view::tip(label))
+                            .child(
+                                div()
+                                    .w_full()
+                                    .h(gpui::relative(frac.max(if value(d) > 0. {
+                                        0.03
+                                    } else {
+                                        0.
+                                    })))
+                                    .min_h(px(1.))
+                                    .rounded_t(px(2.))
+                                    .bg(if value(d) > 0. {
+                                        THEME.muted
+                                    } else {
+                                        THEME.separator
+                                    }),
+                            )
+                    }),
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .text_xs()
+                        .text_color(THEME.muted)
+                        .child(
+                            div()
+                                .flex_1()
+                                .child(days.first().map(|d| d.day.clone()).unwrap_or_default()),
+                        )
+                        .child(days.last().map(|d| d.day.clone()).unwrap_or_default()),
+                );
+
+            let heading = |text: &str| {
+                div()
+                    .pt_2()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(THEME.muted)
+                    .child(text.to_uppercase())
+            };
+            let table_row = |id: String, name: String, sub: String, a: String, b: String| {
+                div()
+                    .id(SharedString::from(id))
+                    .px_3()
+                    .py(px(6.))
+                    .border_b_1()
+                    .border_color(THEME.separator)
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().truncate().child(name))
+                            .when(!sub.is_empty(), |d| {
+                                d.child(div().text_xs().text_color(THEME.muted).child(sub))
+                            }),
+                    )
+                    .child(div().w(px(90.)).text_sm().flex().justify_end().child(a))
+                    .child(
+                        div()
+                            .w(px(90.))
+                            .text_sm()
+                            .text_color(THEME.muted)
+                            .flex()
+                            .justify_end()
+                            .child(b),
+                    )
+            };
+            let table = || {
+                div()
+                    .flex()
+                    .flex_col()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(THEME.border)
+            };
+            let models = if u.models.is_empty() {
+                muted("No model calls in this period.").into_any_element()
+            } else {
+                table()
+                    .children(u.models.iter().enumerate().map(|(i, m)| {
+                        let sub = match (m.provider.is_empty(), m.sessions) {
+                            (true, 1) => "1 session".to_owned(),
+                            (true, s) => format!("{s} sessions"),
+                            (false, 1) => format!("{} · 1 session", m.provider),
+                            (false, s) => format!("{} · {s} sessions", m.provider),
+                        };
+                        table_row(
+                            format!("um-{i}"),
+                            m.model.clone(),
+                            sub,
+                            tokens(m.tokens),
+                            money(m.cost),
+                        )
+                    }))
+                    .into_any_element()
+            };
+            let tasks = (!u.tasks.is_empty()).then(|| {
+                table().children(u.tasks.iter().enumerate().map(|(i, t)| {
+                    table_row(
+                        format!("ut-{i}"),
+                        task_label(&t.task),
+                        format!("{} model calls", t.api_calls),
+                        tokens(t.tokens),
+                        money(t.cost),
+                    )
+                }))
+            });
+            let tool_max = u.tools.first().map_or(1, |t| t.1.max(1));
+            let tools = (!u.tools.is_empty()).then(|| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(u.tools.iter().take(12).map(|(name, count)| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_sm()
+                            .child(div().w(px(160.)).truncate().child(name.clone()))
+                            .child(
+                                div().flex_1().h(px(8.)).child(
+                                    div()
+                                        .h_full()
+                                        .w(gpui::relative(*count as f32 / tool_max as f32))
+                                        .rounded(px(2.))
+                                        .bg(THEME.muted),
+                                ),
+                            )
+                            .child(
+                                div()
+                                    .w(px(48.))
+                                    .flex()
+                                    .justify_end()
+                                    .text_color(THEME.muted)
+                                    .child(count.to_string()),
+                            )
+                    }))
+            });
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(tiles)
+                .child(chart)
+                .child(heading("Models"))
+                .child(
+                    div()
+                        .flex()
+                        .text_xs()
+                        .text_color(THEME.muted)
+                        .px_3()
+                        .child(div().flex_1())
+                        .child(div().w(px(90.)).flex().justify_end().child("Tokens"))
+                        .child(div().w(px(90.)).flex().justify_end().child("Cost"))
+                        .pr_3()
+                        .gap_3(),
+                )
+                .child(models)
+                .when_some(tasks, |d, t| {
+                    d.child(heading("Hermes's own work"))
+                        .child(muted(
+                            "Calls Hermes makes besides your conversations, by what they are for.",
+                        ))
+                        .child(t)
+                })
+                .when_some(tools, |d, t| {
+                    d.child(heading("Tools the agent used")).child(t)
+                })
+                .into_any_element()
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(muted(
+                "What this profile used, from Hermes's own records. Costs are Hermes's estimates from each model's published prices unless the provider reported what it charged.",
+            ))
+            .child(periods)
+            .child(body)
+            .into_any_element()
+    }
 }

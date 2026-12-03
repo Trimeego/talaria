@@ -354,6 +354,28 @@ impl Hub {
                             }
                             _ => None,
                         };
+                        // Usage: the live figures ride `session.usage` and `message.complete`; a
+                        // finished reply also moved the stored counters and cost.
+                        if let Msg::Event { frame, .. } = &other {
+                            let live =
+                                matches!(frame.kind.as_str(), "session.usage" | "message.complete");
+                            if let (true, Some(sid)) = (live, frame.session_id.clone()) {
+                                if let Some(u) =
+                                    frame.payload.get("usage").filter(|u| u.is_object())
+                                {
+                                    let (u, sid) = (u.clone(), sid.clone());
+                                    let _ = ui.send(UiUpdate::new(move |s| {
+                                        s.session_usage.entry(sid).or_default().apply_live(&u);
+                                    }));
+                                }
+                                if frame.kind == "message.complete" {
+                                    let (sup, ui) = (sup.clone(), ui.clone());
+                                    tokio::spawn(async move {
+                                        refresh_session_usage(&sup, &ui, &sid).await
+                                    });
+                                }
+                            }
+                        }
                         let _ = ui.send(UiUpdate::new(move |s| {
                             let _ = s.apply(other);
                         }));
@@ -1509,9 +1531,26 @@ async fn attach_image(sup: &Supervisor, ui: &Ui, session_id: String, path: Strin
     }
 }
 
+/// Reads a session's stored counters and cost (`GET /api/sessions/{id}`) for its header. Failures
+/// leave the last known; the record's text fields are never kept or logged.
+async fn refresh_session_usage(sup: &Supervisor, ui: &Ui, id: &str) {
+    if !talaria_core::cron_tasks::plain_job_id(id) {
+        return;
+    }
+    if let Ok(v) = rest_call(ui, sup, "GET", &format!("/api/sessions/{id}"), None).await {
+        let id = id.to_owned();
+        let _ = ui.send(UiUpdate::new(move |s| {
+            s.session_usage.entry(id).or_default().apply_stored(&v);
+        }));
+    }
+}
+
 async fn open(sup: &Supervisor, ui: &Ui, id: &str) {
     match sup.open_session(id).await {
-        Ok(snap) => apply_snapshot(ui, id, snap),
+        Ok(snap) => {
+            apply_snapshot(ui, id, snap);
+            refresh_session_usage(sup, ui, id).await;
+        }
         Err(e) => {
             let msg = e.to_string();
             let id = id.to_owned();
@@ -1843,12 +1882,38 @@ async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
         Panel::Mcp => s.manage.mcp.reloading(),
         Panel::Commands => s.manage.commands.reloading(),
         Panel::Providers => s.manage.providers.reloading(),
+        Panel::Usage => s.manage.usage.reloading(),
         Panel::Inbox | Panel::Machines | Panel::ModelIcons => {}
     }));
     match panel {
         Panel::Inbox => refresh_list(sup, ui).await,
         Panel::Machines => {} // the remotes list is the app's, sent from the dispatch loop
         Panel::ModelIcons => {} // the app's own choices, already in the UI
+        Panel::Usage => {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let _ = ui.send(UiUpdate::new(move |s| {
+                let _ = tx.send(s.manage.usage_days);
+            }));
+            let days = rx.await.ok().flatten().unwrap_or(30).clamp(1, 365);
+            let (up, mp) = (
+                format!("/api/analytics/usage?days={days}"),
+                format!("/api/analytics/models?days={days}"),
+            );
+            let (usage, models) = tokio::join!(
+                rest_call(ui, sup, "GET", &up, None),
+                rest_call(ui, sup, "GET", &mp, None),
+            );
+            let r = match (usage, models) {
+                (Ok(u), Ok(m)) => Ok(talaria_core::usage::usage_from(&u, &m, days)),
+                (Err(e), _) | (_, Err(e)) => Err(e),
+            };
+            let _ = ui.send(UiUpdate::new(move |s| {
+                // An answer for a period no longer chosen is dropped.
+                if s.manage.usage_days.unwrap_or(30) == days {
+                    s.manage.usage = r.map_or_else(manage::Load::Failed, manage::Load::Ready);
+                }
+            }));
+        }
         Panel::Providers => {
             let r = manage_call(
                 sup,
@@ -2805,6 +2870,13 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         }
         Action::UseEndpoint(id) => endpoint_change(sup, &ui, id, false).await,
         Action::RemoveEndpoint(id) => endpoint_change(sup, &ui, id, true).await,
+        Action::SetUsagePeriod(days) => {
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.manage.usage_days = Some(days);
+                s.manage.usage = talaria_core::manage::Load::Loading;
+            }));
+            load_panel(sup, &ui, Panel::Usage).await;
+        }
         Action::McpInstall { entry, env } => {
             use talaria_core::mcp_catalog as cat;
             let k = format!("mcpcat:{}", entry.name);

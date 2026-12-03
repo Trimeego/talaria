@@ -2300,6 +2300,20 @@ impl Root {
                     cx.notify();
                 }))
         });
+        // Tokens, cost and context so far, with the detail in a tooltip.
+        let usage_chip = state.session_usage.get(&view.session_id).and_then(|u| {
+            let line = u.line()?;
+            let detail = u.detail();
+            Some(
+                div()
+                    .id("usage-chip")
+                    .flex_none()
+                    .text_xs()
+                    .text_color(THEME.muted)
+                    .child(format!("·  {line}"))
+                    .tooltip(crate::root::sidebar_view::tip(detail)),
+            )
+        });
         let options = state.model_options.clone();
         let banner = match &state.conn {
             Some(ConnState::Reconnecting { .. }) => Some((
@@ -2423,7 +2437,8 @@ impl Root {
                                                     .text_color(THEME.muted)
                                                     .child(format!("·  {c}")),
                                             )
-                                        }),
+                                        })
+                                        .when_some(usage_chip, |d, c| d.child(c)),
                                 )
                             }),
                     )

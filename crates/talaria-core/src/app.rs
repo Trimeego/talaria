@@ -333,6 +333,9 @@ pub struct AppState {
     pub slash: Option<SlashMenu>,
     /// The sidebar search, when something is typed in it.
     pub search: Option<Search>,
+    /// Each opened session's token, cost and context counters (`session.usage`), refreshed when a
+    /// reply completes.
+    pub session_usage: std::collections::HashMap<String, crate::usage::SessionUsage>,
     /// Text a command asked to put in a session's composer (`/undo`). The window takes it once.
     pub prefill: Option<(String, String)>,
     pub open: HashMap<String, SessionView>,
@@ -399,6 +402,7 @@ impl AppState {
             model_options: None,
             slash: None,
             search: None,
+            session_usage: Default::default(),
             prefill: None,
             open: HashMap::new(),
             selected: None,

@@ -605,6 +605,13 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
         if !show_terminal {
             s.select("ask");
         }
+        let mut usage = talaria_core::usage::SessionUsage::default();
+        usage.apply_stored(
+            &json!({ "input_tokens": 48210, "output_tokens": 6390, "api_call_count": 14,
+            "estimated_cost_usd": 0.31, "cost_status": "estimated" }),
+        );
+        usage.apply_live(&json!({ "context_percent": 34, "context_used": 68000, "context_max": 200000, "cache_hit_pct": 71 }));
+        s.session_usage.insert("ask".into(), usage);
         let v = s.session_mut("ask");
         v.title = Some("Add retry to the uploader".into());
         v.model = Some("claude-sonnet-5-5".into());
@@ -722,6 +729,49 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
                     }
                     _ => {}
                 }
+            }
+            // `TALARIA_DEMO=usage`: a month of made-up usage.
+            Ok("usage") => {
+                use talaria_core::manage;
+                let today = talaria_core::usage::today_local();
+                let days = talaria_core::usage::filled_days(
+                    &talaria_core::usage::Usage {
+                        days: 30,
+                        ..Default::default()
+                    },
+                    &today,
+                );
+                let daily: Vec<Value> = days
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| i % 7 != 5 && i % 7 != 6)
+                    .map(|(i, d)| {
+                        let k = ((i * 37) % 11 + 3) as u64;
+                        json!({ "day": d.day, "input_tokens": k * 41000, "output_tokens": k * 6000,
+                                "estimated_cost": k as f64 * 0.21, "sessions": k / 2 + 1 })
+                    })
+                    .collect();
+                let usage = json!({
+                    "daily": daily,
+                    "by_task": [
+                        { "task": "compression", "input_tokens": 410000, "output_tokens": 38000, "estimated_cost": 0.62, "api_calls": 23 },
+                        { "task": "title_generation", "input_tokens": 52000, "output_tokens": 4100, "estimated_cost": 0.03, "api_calls": 61 }],
+                    "totals": { "total_input": 9_240_000, "total_output": 1_310_000, "total_estimated_cost": 41.7,
+                                "total_actual_cost": 0, "total_sessions": 74, "total_api_calls": 1288 },
+                    "tools": [{ "tool": "terminal", "count": 412 }, { "tool": "read_file", "count": 388 },
+                              { "tool": "patch", "count": 201 }, { "tool": "web_search", "count": 64 },
+                              { "tool": "clarify", "count": 12 }]
+                });
+                let models = json!({ "models": [
+                    { "model": "claude-sonnet-5-5", "provider": "anthropic", "input_tokens": 7_100_000, "output_tokens": 990_000,
+                      "estimated_cost": 33.2, "sessions": 51, "api_calls": 930 },
+                    { "model": "gpt-5-mini", "provider": "openai", "input_tokens": 1_700_000, "output_tokens": 260_000,
+                      "estimated_cost": 6.9, "sessions": 17, "api_calls": 301 },
+                    { "model": "qwen3-32b", "provider": "lab", "input_tokens": 440_000, "output_tokens": 60_000,
+                      "estimated_cost": 0, "sessions": 6, "api_calls": 57 }] });
+                s.manage.usage =
+                    manage::Load::Ready(talaria_core::usage::usage_from(&usage, &models, 30));
+                s.show_panel(Some(manage::Panel::Usage));
             }
             // The real inventory a throwaway gateway listed, with Anthropic connected and a note.
             Ok("providers") => {

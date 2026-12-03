@@ -27,12 +27,15 @@ pub enum Panel {
     ModelIcons,
     /// Model providers: API keys, sign-ins and endpoints (a profile's).
     Providers,
+    /// Tokens and cost over a period, by day, model, background task and tool (a profile's).
+    Usage,
 }
 
 impl Panel {
     /// Every screen, as the palette lists them.
-    pub const ALL: [Panel; 9] = [
+    pub const ALL: [Panel; 10] = [
         Panel::Inbox,
+        Panel::Usage,
         Panel::Scheduled,
         Panel::Skills,
         Panel::Tools,
@@ -44,8 +47,9 @@ impl Panel {
     ];
 
     /// The screens listed under the sidebar (Commands is reached by `/help` and the palette).
-    pub const NAV: [Panel; 7] = [
+    pub const NAV: [Panel; 8] = [
         Panel::Inbox,
+        Panel::Usage,
         Panel::Scheduled,
         Panel::Skills,
         Panel::Tools,
@@ -65,6 +69,7 @@ impl Panel {
             Panel::Machines => "Machines",
             Panel::ModelIcons => "Model icons",
             Panel::Providers => "Providers",
+            Panel::Usage => "Usage",
         }
     }
 }
@@ -168,6 +173,9 @@ pub struct Manage {
     pub endpoint_saved: bool,
     /// Hermes's MCP catalog (`GET /api/mcp/catalog`).
     pub mcp_catalog: Load<Vec<crate::mcp_catalog::Entry>>,
+    /// Usage over the chosen period (`usage_days`; 30 when unset).
+    pub usage: Load<crate::usage::Usage>,
+    pub usage_days: Option<u32>,
 }
 
 /// A device-code sign-in in progress. The code is short-lived but still never logged.

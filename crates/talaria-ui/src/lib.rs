@@ -225,6 +225,8 @@ pub enum Action {
         terminal_label: String,
         command: String,
     },
+    /// Show usage over this many days (one of `usage::PERIODS`).
+    SetUsagePeriod(u32),
     /// Clear a background run's line under its project.
     DismissToolRun(String),
     /// Re-read this profile's projects.
