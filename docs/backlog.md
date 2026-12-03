@@ -32,6 +32,20 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
   key, key pair, AWS profile) shown without values.
 - **Move a session into a project** (requested 2026-12-03): blocked on Hermes. The shared gateway refuses
   `session.workspace.move` and `session.cwd.set` in v0.23.5; offer it once a gateway serves one of them.
+- **Dev-environment runners from the project menu** (requested 2026-12-03; generic, tuned for a devbox-style
+  runner: a CLI that starts a project's containers and runs named processes in them). A project has one when a
+  configured marker file is found in or above its folder (existence only; never read). Every runner-specific
+  value (marker, binary, commands, process names) lives in a user-local `project-tools.json`; a descriptor may
+  ship in the runner's own repo for teammates to import. Decided with the user:
+  - one pinned binary for all projects: offer to adopt or build it (default `~/.local/bin/<name>`), showing the
+    path, and always call it by that path, never PATH;
+  - Start, Stop (no confirmation: one or two clicks to get back), Restart and Check setup; Start and Restart run
+    in a titled Talaria terminal, since they may ask questions;
+  - "Follow <process> logs" per process, each opening a new terminal in that project; Attach offers both a
+    shell and the runner's process screen;
+  - two checkouts sharing one environment: "Running from another folder", with "Stop the other and start here";
+  - state in the sidebar (a quiet dot) needs a machine-readable status from the runner (`status --json`); until
+    the runner has one, show only what Talaria started.
 ## Next up
 
 - **Performance pass (requested 2026-12-03), continued:** switching views lagged and got worse over time. Fixed
