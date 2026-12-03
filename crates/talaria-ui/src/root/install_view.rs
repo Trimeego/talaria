@@ -145,7 +145,7 @@ impl Root {
                     .child(self.install_cancel(cx));
             }
             Install::Failed { steps, message } => {
-                let (m1, m2) = (model.clone(), model.clone());
+                let (m1, m2, m3) = (model.clone(), model.clone(), model.clone());
                 card = card
                     .child(heading("Hermes was not installed"))
                     .when(!steps.is_empty(), |d| d.child(steps_view(steps)))
@@ -162,13 +162,43 @@ impl Root {
                             ))
                             .child(button("install-term", "Run it in a terminal", false).on_click(
                                 move |_, _, cx| m2.read(cx).dispatch(Action::InstallHermesInTerminal),
+                            ))
+                            // After installing in the terminal (or by hand).
+                            .child(button("install-retry2", "Retry", false).on_click(
+                                move |_, _, cx| m3.read(cx).dispatch(Action::RetryConnection),
                             )),
                     );
             }
             Install::Done => {
-                card = card
-                    .child(heading("Hermes Agent is installed"))
-                    .child(div().text_color(THEME.muted).child("Connecting…"));
+                let failed = match &self.model.read(cx).state.conn {
+                    Some(talaria_gateway::supervisor::ConnState::Failed { message, .. }) => {
+                        Some(message.clone())
+                    }
+                    _ => None,
+                };
+                card = card.child(heading("Hermes Agent is installed"));
+                card = match failed {
+                    None => card.child(div().text_color(THEME.muted).child("Connecting…")),
+                    // Connecting after the install did not work: say why, and offer Retry.
+                    Some(message) => {
+                        let (m1, m2) = (model.clone(), model.clone());
+                        card.child(div().text_color(THEME.error).child(message))
+                            .child(div().text_color(THEME.muted).child(
+                                "Talaria could not connect to it yet. Retry, or run the installer in a terminal to see what it needs.",
+                            ))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(button("install-retry3", "Retry", true).on_click(
+                                        move |_, _, cx| m1.read(cx).dispatch(Action::RetryConnection),
+                                    ))
+                                    .child(button("install-term2", "Run it in a terminal", false).on_click(
+                                        move |_, _, cx| m2.read(cx).dispatch(Action::InstallHermesInTerminal),
+                                    )),
+                            )
+                    }
+                };
             }
         }
         card.into_any_element()

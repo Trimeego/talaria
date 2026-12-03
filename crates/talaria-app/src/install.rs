@@ -3,8 +3,8 @@
 //!
 //! The installer is downloaded over HTTPS from its official address into a private folder made for
 //! this run, checked to be the installer, run as the user (never with administrator rights), and the
-//! folder removed afterwards. Each step runs in its own process group so Cancel, or Talaria quitting,
-//! stops everything it started. The installer's output goes to the window only, never to the log.
+//! folder removed afterwards. Each step runs in its own process group so Cancel, or Talaria quitting
+//! (`stop_running`, from the app's quit hook), stops everything it started. The installer's output goes to the window only, never to the log.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -56,17 +56,44 @@ impl Drop for Scratch {
     }
 }
 
-/// Stops a step's whole process group if the step is abandoned (Cancel, or the app quitting).
+/// The process group of the step running now, for `stop_running` when the app quits (quitting
+/// exits the process without dropping the install's task, so `Group`'s Drop would not run).
+static RUNNING: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
+
+fn kill_group(pid: u32) {
+    let _ = std::process::Command::new("/bin/kill")
+        .args(["-TERM", "--", &format!("-{pid}")])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Stops the step running now, if any: called from the app's quit hook.
+pub fn stop_running() {
+    if let Some(pid) = RUNNING.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        kill_group(pid);
+    }
+}
+
+/// Stops a step's whole process group if the step is abandoned (Cancel, or its task dropped).
 struct Group(Option<u32>);
 
 impl Group {
+    fn new(pid: Option<u32>) -> Self {
+        *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = pid;
+        Group(pid)
+    }
+
+    /// The step ended by itself: nothing to stop (and its id may be reused).
+    fn finished(&mut self) {
+        self.0 = None;
+        RUNNING.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+
     fn stop(&mut self) {
         if let Some(pid) = self.0.take() {
-            let _ = std::process::Command::new("/bin/kill")
-                .args(["-TERM", "--", &format!("-{pid}")])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+            RUNNING.lock().unwrap_or_else(|e| e.into_inner()).take();
+            kill_group(pid);
         }
     }
 }
@@ -179,7 +206,7 @@ async fn step(
         .kill_on_drop(true)
         .spawn()
         .map_err(|e| format!("Could not start the installer: {e}"))?;
-    let mut group = Group(child.id());
+    let mut group = Group::new(child.id());
     let mut out = BufReader::new(child.stdout.take().expect("piped")).lines();
     let mut err = BufReader::new(child.stderr.take().expect("piped")).lines();
     let mut stdout = String::new();
@@ -213,8 +240,7 @@ async fn step(
             return Err("Cancelled.".into());
         }
     };
-    // The step is over: its group needs no stopping (and its id may be reused).
-    group.0 = None;
+    group.finished();
     Ok((status.code(), stdout))
 }
 

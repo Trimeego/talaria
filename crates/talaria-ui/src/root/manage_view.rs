@@ -1229,8 +1229,9 @@ impl Root {
                     // AWS credentials come from the Mac's AWS setup, which Hermes cannot remove.
                     if p.kind() == "AWS credentials" {
                         actions = actions.child(muted("Through your AWS setup"));
-                    } else if p.user_defined {
-                        // Hermes keeps it in the profile's config; its own setup changes it.
+                    } else if p.user_defined || p.is_local() {
+                        // Hermes keeps it in the profile's config (a local model: its engine and
+                        // downloads); its own setup changes it.
                         if local {
                             let (p2, m) = (p.clone(), model.clone());
                             actions = actions.child(
@@ -1512,7 +1513,7 @@ impl Root {
                     )
                     .children(local_rows.into_iter().map(&row))
                     .child(muted(
-                        "A model that runs on this Mac, on Hermes's own engine (llama.cpp). Hermes's setup lists models that fit this Mac's memory, installs the engine, downloads the model (each one's size is shown before you pick) and starts it: choose Local when it asks for the provider. Like the other setups, it makes the model this profile's default.",
+                        "A model that runs on this Mac, on Hermes's own engine (llama.cpp). Hermes's setup lists models that fit this Mac's memory, installs the engine, downloads the model (each one's size is shown before you pick) and starts it: choose Local models when it asks for the provider (Hermes offers it on Macs its engine supports). Like the other setups, it makes the model this profile's default.",
                     ))
                 })
                 .child(heading("Not connected"))

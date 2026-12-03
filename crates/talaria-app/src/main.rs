@@ -80,6 +80,12 @@ fn main() {
         .with_assets(talaria_ui::Assets)
         .run(move |cx: &mut App| {
             talaria_ui::init(cx);
+            // Quitting exits without dropping running tasks: stop an install's step here.
+            cx.on_app_quit(|_| {
+                install::stop_running();
+                async {}
+            })
+            .detach();
             let model = cx.new(|_| Model::new(actions_tx));
             open_main_window(cx, model.clone());
             #[cfg(target_os = "macos")]

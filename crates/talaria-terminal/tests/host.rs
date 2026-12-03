@@ -174,6 +174,15 @@ fn programs_asking_hear_the_apps_light_or_dark_palette() {
     let got = String::from_utf8_lossy(&seen).into_owned();
     assert!(got.contains("<E>[?997;1n"), "dark scheme: {got}");
     assert!(got.contains("rgb:0b0b/1b1b/3a3a"), "dark background: {got}");
+    // A tint's own colours, as the app sends them, are what programs are told.
+    client::set_appearance(&sock, false, Some((0xececf1, 0x0a0a0c))).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let mut seen = Vec::new();
+    att.write(probe.as_bytes());
+    until(&mut att, &mut seen, " END");
+    let got = String::from_utf8_lossy(&seen).into_owned();
+    assert!(got.contains("<E>[?997;1n"), "dark scheme: {got}");
+    assert!(got.contains("rgb:0a0a/0a0a/0c0c"), "tint background: {got}");
     client::close(&sock, &id).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }

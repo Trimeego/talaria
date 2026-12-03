@@ -652,6 +652,16 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
                             line: Some("Installing 212 packages with uv…".into()),
                         }
                     }
+                    // Installed, but connecting afterwards did not work.
+                    Ok("done-failed") => {
+                        s.install = Install::Done;
+                        s.conn = Some(ConnState::Failed {
+                            message:
+                                "Hermes's gateway did not start: it exited before it was ready."
+                                    .into(),
+                            hermes_missing: false,
+                        });
+                    }
                     Ok("failed") => {
                         let mut steps = steps;
                         steps[3].1 = StepState::Failed;

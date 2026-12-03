@@ -585,6 +585,34 @@ mod tests {
     }
 
     #[test]
+    fn a_local_model_is_set_up_with_hermes_model_and_never_an_auth_command() {
+        let local = Provider::new_local();
+        assert!(local.is_local() && !local.user_defined);
+        assert_eq!(local.setup(), Setup::Guided);
+        assert_eq!(
+            setup_command("default", &local).as_deref(),
+            Some("hermes model")
+        );
+        assert_eq!(
+            setup_command("work", &local).as_deref(),
+            Some("hermes --profile work model")
+        );
+        // As Hermes lists it once a model is downloaded.
+        let listed = Provider {
+            name: "Local".into(),
+            auth: "local".into(),
+            connected: true,
+            models: 1,
+            ..Provider::new_local()
+        };
+        assert_eq!(listed.kind(), "On this Mac");
+        assert_eq!(
+            setup_command("default", &listed).as_deref(),
+            Some("hermes model")
+        );
+    }
+
+    #[test]
     fn providers_come_from_a_real_inventory_connected_first_with_how_to_connect() {
         let v: Value = serde_json::from_str(include_str!(
             "../../talaria-gateway/tests/fixtures/live/providers_all.json"
