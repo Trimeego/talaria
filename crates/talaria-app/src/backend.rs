@@ -1681,7 +1681,19 @@ async fn send_intent(sup: &Supervisor, ui: &Ui, intent: talaria_gateway::prompt:
 /// Runs a session edit with the revision the gateway reports now; a conflict refreshes the view.
 /// Applies one edit. Returns the gateway's raw receipt when it was applied.
 async fn edit(sup: &Supervisor, ui: &Ui, id: &str, m: Mutation) -> Option<serde_json::Value> {
-    let (revision, generation) = match sup.open_session(id).await {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let sid = id.to_owned();
+    let _ = ui.send(UiUpdate::new(move |s| {
+        let _ = tx.send(s.open.get(&sid).is_some_and(|v| v.resumed));
+    }));
+    // A session followed live is only read for its state: a resume with rows would rebuild its
+    // transcript mid-turn and move the event cursor past frames not yet delivered.
+    let read = if rx.await.unwrap_or(false) {
+        sup.session_state(id).await
+    } else {
+        sup.open_session(id).await
+    };
+    let (revision, generation) = match read {
         Ok(snap) => {
             let r = (snap.revision, Some(snap.execution_generation));
             apply_snapshot_keeping_rows(ui, id, snap);

@@ -418,8 +418,10 @@ impl SessionView {
 
         if with_messages {
             // Hermes's display rows when it sent them (tool rows named, with their arguments).
-            let rows = snap.display_messages.as_deref().unwrap_or(&snap.messages);
-            self.transcript = Transcript::from_messages(rows);
+            self.transcript = match snap.display_messages.as_deref() {
+                Some(display) => Transcript::from_display(display, &snap.messages),
+                None => Transcript::from_messages(&snap.messages),
+            };
             for i in &self.inputs {
                 let delivery = match &i.status {
                     InputStatus::Sending => Delivery::Sending,
@@ -690,6 +692,44 @@ mod tests {
     }
 
     #[test]
+    fn live_events_after_a_running_snapshot_draw_and_finish_once() {
+        let snap = snap_with(|v| {
+            v["running"] = json!(true);
+            v["messages"] = json!([{ "role": "user", "text": "go" }]);
+        });
+        let mut v = SessionView::new("s1");
+        v.apply_snapshot(&snap, None);
+        v.apply_event(&ev("reasoning.delta", json!({ "text": "pondering" })));
+        assert!(v
+            .transcript
+            .rows
+            .iter()
+            .any(|r| matches!(r, Row::Reasoning { open: true, .. })));
+        v.apply_event(&ev(
+            "tool.start",
+            json!({ "tool_id": "t1", "name": "terminal" }),
+        ));
+        v.apply_event(&ev(
+            "tool.complete",
+            json!({ "tool_id": "t1", "name": "terminal" }),
+        ));
+        v.apply_event(&ev("message.delta", json!({ "text": "All done" })));
+        v.apply_event(&ev("message.complete", json!({ "text": "All done" })));
+        let replies = v
+            .transcript
+            .rows
+            .iter()
+            .filter(|r| matches!(r, Row::Assistant { text, .. } if text == "All done"))
+            .count();
+        assert_eq!(replies, 1, "{:?}", v.transcript.rows);
+        assert!(v
+            .transcript
+            .rows
+            .iter()
+            .any(|r| matches!(r, Row::Tool { name, .. } if name == "terminal")));
+    }
+
+    #[test]
     fn a_snapshot_draws_hermess_display_rows_when_it_sent_them() {
         let snap = snap_with(|v| {
             v["messages"] = json!([{ "role": "tool", "tool_call_id": "tc", "content": "{\"output\": \"raw\"}" }]);
@@ -698,7 +738,14 @@ mod tests {
         });
         let mut v = SessionView::new("s1");
         v.apply_snapshot(&snap, None);
-        assert!(matches!(&v.transcript.rows[..], [Row::Tool { name, .. }] if name == "terminal"));
+        let [Row::Tool { name, output, .. }] = &v.transcript.rows[..] else {
+            panic!()
+        };
+        assert_eq!(name, "terminal");
+        assert!(
+            output.as_deref().is_some_and(|o| o.contains("raw")),
+            "the result comes from the raw row with the same call id"
+        );
     }
 
     #[test]

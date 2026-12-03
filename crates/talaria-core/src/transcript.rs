@@ -212,6 +212,31 @@ impl Transcript {
     }
 
     /// Rebuilds from stored messages. Rows come back closed: a snapshot holds no half-streamed text.
+    /// Hermes's display rows, with each tool's result taken from the raw rows: the display projection
+    /// names a tool row and carries its arguments, but leaves most results out.
+    pub fn from_display(display: &[TranscriptMessage], raw: &[TranscriptMessage]) -> Self {
+        let result_of = |id: &str| {
+            raw.iter()
+                .find(|m| m.role == "tool" && m.tool_call_id.as_deref() == Some(id))
+                .map(|m| m.content.clone())
+        };
+        let rows: Vec<TranscriptMessage> = display
+            .iter()
+            .map(|m| {
+                let mut m = m.clone();
+                let empty = m.text.as_deref().is_none_or(str::is_empty)
+                    && m.content.as_str().is_none_or(str::is_empty);
+                if m.role == "tool" && empty {
+                    if let Some(c) = m.tool_call_id.as_deref().and_then(result_of) {
+                        m.content = c;
+                    }
+                }
+                m
+            })
+            .collect();
+        Self::from_messages(&rows)
+    }
+
     pub fn from_messages(messages: &[TranscriptMessage]) -> Self {
         let mut t = Transcript::new();
         for m in messages {

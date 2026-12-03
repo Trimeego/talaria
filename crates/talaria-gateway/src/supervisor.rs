@@ -161,6 +161,13 @@ impl Supervisor {
         rx.await.map_err(|_| GatewayError::Closed)?
     }
 
+    /// A session's state (revision, generation, prompts) without its rows, leaving the event cursor
+    /// alone: for a session already followed live, whose queued frames must still be delivered.
+    pub async fn session_state(&self, session_id: &str) -> Result<CanonicalSnapshot, GatewayError> {
+        self.call::<SessionResume>(&resume_params(session_id, true))
+            .await
+    }
+
     pub fn close_session(&self, session_id: &str) {
         let _ = self.cmd.send(Cmd::Close {
             session_id: session_id.to_owned(),
