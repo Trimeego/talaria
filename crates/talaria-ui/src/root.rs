@@ -70,6 +70,9 @@ pub struct Root {
     about: bool,
     /// The reading column's width, from the transcript's width in the last frame.
     col_w: Option<gpui::Pixels>,
+    /// The management screens' scroll area, and their reading column's width from it (as `col_w`).
+    manage_scroll: gpui::ScrollHandle,
+    manage_col_w: Option<gpui::Pixels>,
     /// Talaria's own terminals that have been shown, by block id; each stays attached while the app runs.
     terminal_views: std::collections::HashMap<String, Entity<crate::terminal_view::TerminalView>>,
     /// The terminal last given the keyboard, so a newly shown one takes it once.
@@ -452,6 +455,8 @@ impl Root {
             opened: std::time::Instant::now(),
             about: demo.as_deref() == Some("about"),
             col_w: None,
+            manage_scroll: gpui::ScrollHandle::new(),
+            manage_col_w: None,
             composer,
             rename_box,
             project_name_box,

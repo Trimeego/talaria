@@ -64,7 +64,6 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 - Talaria terminals: shell integration (OSC 133 and OSC 7 injected, as Ghostty does), so the folder follows
   `cd` and a finished program clears its status; keep the main screen's history when reattaching during a
   full-screen program (ADR 0011).
-- Transcript: selection across blocks, copy on user and reasoning rows.
 - Sidebar: paging past 200 sessions, sections for messaging sessions.
 - Project terminal menu "in Rex" choices: check by hand (synthetic clicks cannot reach the window).
 - Terminal panes: check dragging a divider and the sidebar mark by hand; a per-pane close key; the header
@@ -72,6 +71,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Bug fixed (reported 2026-12-03): the Inbox, Skills, MCP servers and the other management screens did not scroll, so anything below the first view could not be reached (the screen grew to its content instead of scrolling: it lacked `min_h_0`, and its column was measured at the unclamped width). `TALARIA_DEMO_END=1` shows a screen scrolled to its end.
 - Transcript text can be selected and copied (requested 2026-12-03; a UI principle): drag across any reply, reasoning, message, notice or tool output, through as many pieces as wanted; double-click takes a word; ⌘C copies (list markers kept), ⌘A selects the whole transcript; a plain click clears. Returning to a session goes back to where it was scrolled, unless it was followed at the end.
 - Drag and drop (requested 2026-12-03, ADR 0011 "Drops"): files from Finder onto a terminal pane type their escaped paths into the program, as Terminal.app does (Option single-quotes them), through the bracketed paste, so Claude Code receives them; the pane takes the keyboard; names with control characters are left out with a count. Onto the message box: images attach, other files are named in the message.
 - Project cards keep sessions until dismissed (requested 2026-12-03, ADR 0010 amendment): a card lists every session the user has not dismissed (no longer only the three newest); Dismiss with Undo, Keep on card inside the project, Dismiss all from card; new activity brings a session back; Recents is unchanged. New sessions from ⌘N, +, the palette and Quick Entry start in the project you are in, so they no longer land in Home.

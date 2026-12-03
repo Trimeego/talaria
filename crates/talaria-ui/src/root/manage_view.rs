@@ -71,13 +71,32 @@ impl Root {
             Panel::ModelIcons => self.model_icons_view(cx),
             Panel::Providers => self.providers_view(cx),
         };
+        // The column's width is given exactly, from the scroll area's width last frame: a
+        // `w_full().max_w(..)` column in a scroll container is measured at the unclamped width, so
+        // its content came out too short and the last lines could not be reached.
+        let avail = self.manage_scroll.bounds().size.width - px(48.);
+        let col_w = (avail > px(200.)).then(|| avail.min(px(760.)));
+        if col_w != self.manage_col_w {
+            self.manage_col_w = col_w;
+            let me = cx.entity();
+            cx.defer(move |cx| me.update(cx, |_, cx| cx.notify()));
+        }
+        // TALARIA_DEMO_END=1 shows a screen scrolled to its end, for screenshots.
+        if std::env::var_os("TALARIA_DEMO").is_some()
+            && std::env::var_os("TALARIA_DEMO_END").is_some()
+        {
+            self.manage_scroll.scroll_to_bottom();
+        }
         div()
             .flex_1()
             .flex()
             .flex_col()
             .min_w_0()
+            // Without this the screen grows to its content instead of scrolling inside the window.
+            .min_h_0()
             .child(
                 div()
+                    .flex_none()
                     .px_6()
                     .py_3()
                     .border_b_1()
@@ -108,18 +127,19 @@ impl Root {
                 div()
                     .id("manage-scroll")
                     .flex_1()
+                    .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.manage_scroll)
                     .px_6()
                     .py_4()
-                    .child(
-                        div()
-                            .w_full()
-                            .max_w(px(760.))
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(body),
-                    ),
+                    .child({
+                        let col = div().flex().flex_col().gap_2();
+                        match col_w {
+                            Some(w) => col.w(w),
+                            None => col.w_full().max_w(px(760.)),
+                        }
+                        .child(body)
+                    }),
             )
             .into_any_element()
     }
