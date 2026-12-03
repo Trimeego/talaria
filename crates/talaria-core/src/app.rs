@@ -109,6 +109,85 @@ pub struct Search {
     /// The gateway's answer, and the query it answered. Until it arrives (or when a newer query is
     /// typed) the sidebar filters the sessions it already has.
     pub results: Option<(String, Vec<SessionRow>)>,
+    /// Matches inside conversations (Hermes's full-text search, `GET /api/sessions/search`), and
+    /// the query they answer.
+    pub hits: Option<(String, Vec<Hit>)>,
+}
+
+/// A conversation whose messages match a search: its newest matching snippet. Transcript text:
+/// shown, never logged.
+#[derive(Clone, PartialEq)]
+pub struct Hit {
+    pub session_id: String,
+    pub title: String,
+    /// The snippet as pieces, each marked whether it is part of the match.
+    pub snippet: Vec<(String, bool)>,
+}
+
+impl std::fmt::Debug for Hit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Hit")
+            .field("session_id", &self.session_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Splits Hermes's snippet (`>>>match<<<` around each match) into marked pieces, on one line.
+pub fn snippet_parts(s: &str) -> Vec<(String, bool)> {
+    let flat: String = s
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .collect();
+    let mut out = Vec::new();
+    let mut rest = flat.as_str();
+    while let Some(start) = rest.find(">>>") {
+        if start > 0 {
+            out.push((rest[..start].to_owned(), false));
+        }
+        let after = &rest[start + 3..];
+        match after.find("<<<") {
+            Some(end) => {
+                out.push((after[..end].to_owned(), true));
+                rest = &after[end + 3..];
+            }
+            None => {
+                out.push((after.to_owned(), true));
+                rest = "";
+            }
+        }
+    }
+    if !rest.is_empty() {
+        out.push((rest.to_owned(), false));
+    }
+    out
+}
+
+/// `GET /api/sessions/search`'s results as hits, one per conversation.
+pub fn hits_from(v: &serde_json::Value) -> Vec<Hit> {
+    let mut seen = std::collections::HashSet::new();
+    v.get("results")
+        .and_then(serde_json::Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|r| {
+                    let s = |k: &str| {
+                        r.get(k)
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or_default()
+                    };
+                    let id = s("session_id");
+                    if id.is_empty() || !seen.insert(id.to_owned()) {
+                        return None;
+                    }
+                    Some(Hit {
+                        session_id: id.to_owned(),
+                        title: s("title").to_owned(),
+                        snippet: snippet_parts(s("snippet")),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Completions for the `/` text a session's composer held when they were asked for.
@@ -643,6 +722,7 @@ impl AppState {
                 self.search = Some(Search {
                     query: q.to_owned(),
                     results: None,
+                    hits: None,
                 });
                 true
             }
@@ -657,6 +737,35 @@ impl AppState {
                 rows.iter().map(SessionRow::from).collect(),
             ));
         }
+    }
+
+    /// Keeps the full-text matches if they are for the query still typed.
+    pub fn set_search_hits(&mut self, query: &str, hits: Vec<Hit>) {
+        if let Some(s) = self.search.as_mut().filter(|s| s.query == query) {
+            s.hits = Some((query.to_owned(), hits));
+        }
+    }
+
+    /// The conversations matching the search in their messages but not already listed by title.
+    pub fn search_hits(&self) -> Vec<Hit> {
+        let Some(s) = &self.search else {
+            return Vec::new();
+        };
+        let Some((q, hits)) = &s.hits else {
+            return Vec::new();
+        };
+        if *q != s.query {
+            return Vec::new();
+        }
+        let titled: std::collections::HashSet<String> = self
+            .search_rows(s)
+            .into_iter()
+            .map(|r| r.session_id)
+            .collect();
+        hits.iter()
+            .filter(|h| !titled.contains(&h.session_id))
+            .cloned()
+            .collect()
     }
 
     /// The rows a search shows: the gateway's, when it answered this query, else the ones already
@@ -856,6 +965,30 @@ impl AppState {
             Msg::ServerRequest(r) => return Some(r),
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod search_hit_tests {
+    use super::*;
+
+    #[test]
+    fn snippets_mark_their_matches_on_one_line() {
+        assert_eq!(
+            snippet_parts("say >>>hello<<< to\nthe >>>world"),
+            vec![
+                ("say ".into(), false),
+                ("hello".into(), true),
+                (" to the ".into(), false),
+                ("world".into(), true)
+            ]
+        );
+        let hits = hits_from(&serde_json::json!({ "results": [
+            { "session_id": "a", "title": "One", "snippet": ">>>x<<<" },
+            { "session_id": "a", "title": "One", "snippet": "again" },
+            { "session_id": "b", "title": "", "snippet": "y" } ] }));
+        assert_eq!(hits.len(), 2);
+        assert!(!format!("{:?}", hits[0]).contains('x'));
     }
 }
 

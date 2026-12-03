@@ -155,6 +155,104 @@ pub struct Manage {
     /// The Inbox's previous "seen" time while the Inbox is open, so runs that were new on arrival keep
     /// their marker for the visit.
     pub inbox_prev: Option<f64>,
+    /// Each provider's sign-in flow from Hermes's account catalog (`GET /api/providers/oauth`):
+    /// "device_code" signs in inside Talaria; "external" needs Hermes's own command.
+    pub sign_in_flows: BTreeMap<String, String>,
+    /// A sign-in in progress inside Talaria (ADR 0014): the code to enter and the page to enter it on.
+    pub sign_in: Option<SignIn>,
+    /// The profile's custom endpoints (`GET /api/providers/custom-endpoints`).
+    pub endpoints: Load<Vec<crate::custom_endpoints::Endpoint>>,
+    /// What the endpoint form's last Check found.
+    pub endpoint_check: Option<crate::custom_endpoints::Check>,
+    /// Set when the endpoint form's save went through, so the form closes.
+    pub endpoint_saved: bool,
+    /// Hermes's MCP catalog (`GET /api/mcp/catalog`).
+    pub mcp_catalog: Load<Vec<crate::mcp_catalog::Entry>>,
+}
+
+/// A device-code sign-in in progress. The code is short-lived but still never logged.
+#[derive(Clone, PartialEq)]
+pub struct SignIn {
+    pub slug: String,
+    pub name: String,
+    pub session_id: String,
+    pub user_code: String,
+    /// Always `https://`.
+    pub url: String,
+    /// Set when it ended without signing in.
+    pub error: Option<String>,
+}
+
+impl std::fmt::Debug for SignIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SignIn")
+            .field("slug", &self.slug)
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Provider id → flow, from `GET /api/providers/oauth`.
+pub fn sign_in_flows(v: &Value) -> BTreeMap<String, String> {
+    v.get("providers")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|r| {
+                    Some((
+                        r.get("id")?.as_str()?.to_owned(),
+                        r.get("flow")?.as_str()?.to_owned(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// What `POST /api/providers/oauth/{id}/start` answered, as a sign-in to show.
+pub fn sign_in_from(v: &Value, slug: &str, name: &str) -> Result<SignIn, String> {
+    let s = |k: &str| {
+        v.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let (session_id, user_code, url) = (s("session_id"), s("user_code"), s("verification_url"));
+    if session_id.is_empty() || user_code.is_empty() || !url.starts_with("https://") {
+        return Err(format!("{name} did not give a code to sign in with."));
+    }
+    Ok(SignIn {
+        slug: slug.to_owned(),
+        name: name.to_owned(),
+        session_id,
+        user_code,
+        url,
+        error: None,
+    })
+}
+
+/// Where a sign-in stands, from `GET …/poll/{session}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignInPoll {
+    Pending,
+    Approved,
+    Ended(String),
+}
+
+pub fn sign_in_poll(v: &Value, name: &str) -> SignInPoll {
+    let status = v.get("status").and_then(Value::as_str).unwrap_or_default();
+    let message = v
+        .get("error_message")
+        .and_then(Value::as_str)
+        .filter(|m| !m.trim().is_empty())
+        .map(|m| m.chars().take(300).collect::<String>());
+    match status {
+        "pending" => SignInPoll::Pending,
+        "approved" => SignInPoll::Approved,
+        "expired" => SignInPoll::Ended("The code expired before it was entered. Try again.".into()),
+        "cancelled" => SignInPoll::Ended("Sign-in cancelled.".into()),
+        _ => SignInPoll::Ended(message.unwrap_or_else(|| format!("{name} did not sign in."))),
+    }
 }
 
 /// One model provider from `model.options` (with the unconfigured ones).
@@ -468,6 +566,48 @@ pub fn newest(rows: &[SessionRow]) -> Option<f64> {
     rows.iter()
         .filter_map(|r| r.last_active_at)
         .max_by(f64::total_cmp)
+}
+
+#[cfg(test)]
+mod sign_in_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_device_sign_in_is_read_and_followed() {
+        let flows = sign_in_flows(&json!({ "providers": [
+            { "id": "nous", "flow": "device_code" }, { "id": "anthropic", "flow": "external" } ] }));
+        assert_eq!(flows.get("nous").map(String::as_str), Some("device_code"));
+        assert_eq!(flows.get("anthropic").map(String::as_str), Some("external"));
+        let s = sign_in_from(
+            &json!({ "session_id": "s1", "user_code": "ABCD-1234", "verification_url": "https://example.com/device" }),
+            "nous",
+            "Nous",
+        )
+        .unwrap();
+        assert_eq!(s.user_code, "ABCD-1234");
+        assert!(
+            !format!("{s:?}").contains("ABCD"),
+            "the code is never in Debug"
+        );
+        let bad = json!({ "session_id": "s1", "user_code": "X", "verification_url": "javascript:alert(1)" });
+        assert!(sign_in_from(&bad, "nous", "Nous").is_err());
+        assert_eq!(
+            sign_in_poll(&json!({ "status": "pending" }), "Nous"),
+            SignInPoll::Pending
+        );
+        assert_eq!(
+            sign_in_poll(&json!({ "status": "approved" }), "Nous"),
+            SignInPoll::Approved
+        );
+        assert_eq!(
+            sign_in_poll(
+                &json!({ "status": "error", "error_message": "Access denied" }),
+                "Nous"
+            ),
+            SignInPoll::Ended("Access denied".into())
+        );
+    }
 }
 
 #[cfg(test)]

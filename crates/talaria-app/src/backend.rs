@@ -611,6 +611,30 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 tokio::spawn(pin_tool(ui, tool, path));
                 continue;
             }
+            Action::RunInBackground {
+                root,
+                label,
+                line,
+                terminal_label,
+                command,
+            } => {
+                let ui = ui.clone();
+                tokio::spawn(run_in_background(
+                    ui,
+                    root,
+                    label,
+                    line,
+                    terminal_label,
+                    command,
+                ));
+                continue;
+            }
+            Action::DismissToolRun(root) => {
+                let _ = ui.send(UiUpdate::Tools(Box::new(move |t| {
+                    t.runs.remove(std::path::Path::new(&root));
+                })));
+                continue;
+            }
             Action::RunInTerminal {
                 cwd,
                 label,
@@ -1063,6 +1087,71 @@ async fn pin_tool(ui: UnboundedSender<UiUpdate>, tool: String, path: String) {
     })));
     if let (Ok(pins), Some(tx)) = (rx.await, PERSIST.get()) {
         let _ = tx.send(PersistMsg::ToolPins(pins));
+    }
+}
+
+/// Runs a project tool's action in a login shell with no terminal, its state under the project.
+/// Output stays in memory (the last line is shown on failure) and is never logged.
+async fn run_in_background(
+    ui: UnboundedSender<UiUpdate>,
+    root: String,
+    label: String,
+    line: String,
+    terminal_label: String,
+    command: String,
+) {
+    use talaria_core::project_tools::Run;
+    let key = std::path::PathBuf::from(&root);
+    let set = |run: Run| {
+        let key = key.clone();
+        let _ = ui.send(UiUpdate::Tools(Box::new(move |t| {
+            t.runs.insert(key, run);
+        })));
+    };
+    set(Run::Running {
+        label: label.clone(),
+    });
+    let shell = std::env::var("SHELL")
+        .ok()
+        .filter(|s| s.starts_with('/'))
+        .unwrap_or_else(|| "/bin/zsh".into());
+    let mut cmd = tokio::process::Command::new(shell);
+    cmd.arg("-lc")
+        .arg(&line)
+        .current_dir(&root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .process_group(0);
+    let out = cmd.output().await;
+    drop(line);
+    // The last line it wrote to stderr, else to stdout.
+    let last = |o: &std::process::Output| -> String {
+        let last_of = |b: &[u8]| {
+            String::from_utf8_lossy(b)
+                .lines()
+                .map(str::trim)
+                .rfind(|l| !l.is_empty())
+                .map(|l| l.chars().take(200).collect::<String>())
+        };
+        last_of(&o.stderr)
+            .or_else(|| last_of(&o.stdout))
+            .unwrap_or_default()
+    };
+    match out {
+        Ok(o) if o.status.success() => set(Run::Done { label }),
+        Ok(o) => set(Run::Failed {
+            label,
+            last_line: last(&o),
+            terminal_label,
+            command,
+        }),
+        Err(_) => set(Run::Failed {
+            label,
+            last_line: "It could not be started.".into(),
+            terminal_label,
+            command,
+        }),
     }
 }
 
@@ -1729,8 +1818,19 @@ async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
             )
             .await
             .and_then(|v| manage::providers_from(&v));
+            // Which sign-ins Talaria can run itself; without the catalog they stay Hermes's own.
+            let flows = rest_call(ui, sup, "GET", "/api/providers/oauth", None)
+                .await
+                .map(|v| manage::sign_in_flows(&v))
+                .unwrap_or_default();
+            let endpoints = rest_call(ui, sup, "GET", "/api/providers/custom-endpoints", None)
+                .await
+                .map(|v| talaria_core::custom_endpoints::endpoints_from(&v));
             let _ = ui.send(UiUpdate::new(move |s| {
-                s.manage.providers = r.map_or_else(manage::Load::Failed, manage::Load::Ready)
+                s.manage.providers = r.map_or_else(manage::Load::Failed, manage::Load::Ready);
+                s.manage.sign_in_flows = flows;
+                s.manage.endpoints =
+                    endpoints.map_or_else(manage::Load::Failed, manage::Load::Ready);
             }));
         }
         Panel::Commands => {
@@ -1789,6 +1889,13 @@ async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
                 .await
                 .ok();
             let r = list.and_then(|l| manage::mcp_from(&l, status.as_ref()));
+            let catalog = rest_call(ui, sup, "GET", "/api/mcp/catalog", None)
+                .await
+                .map(|v| talaria_core::mcp_catalog::catalog_from(&v));
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.manage.mcp_catalog =
+                    catalog.map_or_else(manage::Load::Failed, manage::Load::Ready)
+            }));
             let _ = ui.send(UiUpdate::new(move |s| {
                 s.manage.mcp = r.map_or_else(manage::Load::Failed, manage::Load::Ready)
             }));
@@ -1887,6 +1994,112 @@ async fn run_slash(sup: &Supervisor, ui: &Ui, id: &str, text: &str, queued: bool
     }
 }
 
+/// A device-code sign-in: start it, show the code, then long-poll until it ends or the user cancels
+/// (which clears `manage.sign_in`). The code is never logged.
+async fn provider_sign_in(sup: &Supervisor, ui: &Ui, slug: String, name: String) {
+    use talaria_core::manage::{self, SignInPoll};
+    let k = format!("prov:{slug}");
+    if !talaria_core::cron_tasks::plain_job_id(&slug) {
+        return note(
+            ui,
+            &k,
+            Some("Talaria cannot sign in to that provider.".into()),
+        );
+    }
+    busy(ui, &k, true);
+    let started = rest_call(
+        ui,
+        sup,
+        "POST",
+        &format!("/api/providers/oauth/{slug}/start"),
+        None,
+    )
+    .await
+    .and_then(|v| manage::sign_in_from(&v, &slug, &name));
+    busy(ui, &k, false);
+    let sign_in = match started {
+        Ok(s) => s,
+        Err(e) => return note(ui, &k, Some(e)),
+    };
+    let session = sign_in.session_id.clone();
+    let _ = ui.send(UiUpdate::new(move |s| s.manage.sign_in = Some(sign_in)));
+    let still_open = |session: String| {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let _ = ui.send(UiUpdate::new(move |s| {
+            let _ = tx.send(
+                s.manage
+                    .sign_in
+                    .as_ref()
+                    .is_some_and(|si| si.session_id == session && si.error.is_none()),
+            );
+        }));
+        rx
+    };
+    let path = format!("/api/providers/oauth/{slug}/poll/{session}?wait=20");
+    let mut failures = 0;
+    let outcome = loop {
+        if !still_open(session.clone()).await.unwrap_or(false) {
+            return; // cancelled
+        }
+        let r = match rest(ui, sup) {
+            Ok(rest) => rest
+                .send_within("GET", &path, None, Duration::from_secs(45))
+                .await
+                .map_err(|e| e.to_string()),
+            Err(e) => Err(e),
+        };
+        match r.map(|v| manage::sign_in_poll(&v, &name)) {
+            Ok(SignInPoll::Pending) => failures = 0,
+            Ok(done) => break done,
+            Err(e) => {
+                failures += 1;
+                if failures >= 3 {
+                    break SignInPoll::Ended(e);
+                }
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        }
+    };
+    match outcome {
+        SignInPoll::Approved => {
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.manage.sign_in = None;
+                s.manage.info.insert(k, "Signed in.".into());
+            }));
+            load_panel(sup, ui, Panel::Providers).await;
+        }
+        SignInPoll::Ended(e) => {
+            let _ = ui.send(UiUpdate::new(move |s| {
+                if let Some(si) = s
+                    .manage
+                    .sign_in
+                    .as_mut()
+                    .filter(|si| si.session_id == session)
+                {
+                    si.error = Some(e);
+                }
+            }));
+        }
+        SignInPoll::Pending => {}
+    }
+}
+
+/// Makes a custom endpoint the default (`activate`) or removes it, then reloads the screen.
+async fn endpoint_change(sup: &Supervisor, ui: &Ui, id: String, remove: bool) {
+    let k = format!("endpoint:{id}");
+    let suffix = if remove { "" } else { "/activate" };
+    busy(ui, &k, true);
+    let r = match talaria_core::custom_endpoints::endpoint_path(&id, suffix) {
+        Ok(p) => rest_call(ui, sup, if remove { "DELETE" } else { "POST" }, &p, None)
+            .await
+            .map(|_| ()),
+        Err(e) => Err(e),
+    };
+    busy(ui, &k, false);
+    note(ui, &k, r.err());
+    load_panel(sup, ui, Panel::Providers).await;
+}
+
 async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
     let sup_arc = sup.clone();
     let sup = &*sup;
@@ -1901,6 +2114,8 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         | Action::DetectTools { .. }
         | Action::PinToolProgram { .. }
         | Action::RunInTerminal { .. }
+        | Action::RunInBackground { .. }
+        | Action::DismissToolRun(_)
         | Action::ProviderSetup(_)
         | Action::InstallHermesInTerminal
         | Action::NewTerminal { .. }
@@ -2469,6 +2684,104 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             busy(&ui, &k, false);
             load_panel(sup, &ui, Panel::Providers).await;
         }
+        Action::ProviderSignIn { slug, name } => provider_sign_in(sup, &ui, slug, name).await,
+        Action::CancelSignIn => {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let _ = ui.send(UiUpdate::new(move |s| {
+                let open = s.manage.sign_in.take().filter(|si| si.error.is_none());
+                let _ = tx.send(open.map(|si| si.session_id));
+            }));
+            if let Ok(Some(id)) = rx.await {
+                if talaria_core::cron_tasks::plain_job_id(&id) {
+                    let path = format!("/api/providers/oauth/sessions/{id}");
+                    let _ = rest_call(&ui, sup, "DELETE", &path, None).await;
+                }
+            }
+        }
+        Action::SaveEndpoint { draft } => {
+            use talaria_core::custom_endpoints as ce;
+            let k = "endpoint:form".to_owned();
+            let body = match ce::save_body(&draft) {
+                Ok(b) => b,
+                Err(e) => return note(&ui, &k, Some(e)),
+            };
+            busy(&ui, &k, true);
+            let r = rest_call(
+                &ui,
+                sup,
+                "POST",
+                "/api/providers/custom-endpoints",
+                Some(body),
+            )
+            .await;
+            busy(&ui, &k, false);
+            match r {
+                Ok(_) => {
+                    let _ = ui.send(UiUpdate::new(move |s| {
+                        s.manage.notes.remove(&k);
+                        s.manage.endpoint_saved = true;
+                        s.manage.endpoint_check = None;
+                    }));
+                    load_panel(sup, &ui, Panel::Providers).await;
+                }
+                Err(e) => note(&ui, &k, Some(e)),
+            }
+        }
+        Action::CheckEndpoint { base_url, api_key } => {
+            use talaria_core::custom_endpoints as ce;
+            let k = "endpoint:check".to_owned();
+            let body = match ce::check_body(&base_url, api_key.as_ref().map(|s| s.0.as_str())) {
+                Ok(b) => b,
+                Err(e) => return note(&ui, &k, Some(e)),
+            };
+            busy(&ui, &k, true);
+            let r = rest_call(
+                &ui,
+                sup,
+                "POST",
+                "/api/providers/custom-endpoints/validate",
+                Some(body),
+            )
+            .await
+            .map(|v| ce::check_from(&v));
+            busy(&ui, &k, false);
+            let _ = ui.send(UiUpdate::new(move |s| match r {
+                Ok(c) => {
+                    s.manage.notes.remove(&k);
+                    s.manage.endpoint_check = Some(c);
+                }
+                Err(e) => {
+                    s.manage.notes.insert(k, e);
+                    s.manage.endpoint_check = None;
+                }
+            }));
+        }
+        Action::UseEndpoint(id) => endpoint_change(sup, &ui, id, false).await,
+        Action::RemoveEndpoint(id) => endpoint_change(sup, &ui, id, true).await,
+        Action::McpInstall { entry, env } => {
+            use talaria_core::mcp_catalog as cat;
+            let k = format!("mcpcat:{}", entry.name);
+            let values: Vec<(String, String)> = env.into_iter().map(|(n, s)| (n, s.0)).collect();
+            let body = match cat::install_body(&entry, &values) {
+                Ok(b) => b,
+                Err(e) => return note(&ui, &k, Some(e)),
+            };
+            drop(values);
+            busy(&ui, &k, true);
+            let r = rest_call(&ui, sup, "POST", "/api/mcp/catalog/install", Some(body)).await;
+            busy(&ui, &k, false);
+            match r {
+                Ok(v) => {
+                    let line = cat::install_outcome(&v, &entry);
+                    let _ = ui.send(UiUpdate::new(move |s| {
+                        s.manage.notes.remove(&k);
+                        s.manage.info.insert(format!("mcp:{}", entry.name), line);
+                    }));
+                    load_panel(sup, &ui, Panel::Mcp).await;
+                }
+                Err(e) => note(&ui, &k, Some(e)),
+            }
+        }
         Action::McpRemove(name) => {
             let key = format!("mcp:{name}");
             busy(&ui, &key, true);
@@ -2501,19 +2814,44 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             if q.is_empty() || !changed {
                 return;
             }
-            let params: CanonicalListParams = match serde_json::from_value(serde_json::json!(
-                { "limit": 50, "scope": "stored", "query": q }))
-            {
-                Ok(p) => p,
-                Err(_) => return,
-            };
-            match sup.call::<SessionList>(&params).await {
-                Ok(l) => {
-                    let rows = l.sessions;
-                    let _ = ui.send(UiUpdate::new(move |s| s.set_search_results(&q, &rows)));
-                }
-                Err(e) => tracing::warn!("search: {e}"),
+            // Ask only once typing pauses: a query per keystroke would race and cost a ticket each.
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let qq = q.clone();
+            let _ = ui.send(UiUpdate::new(move |s| {
+                let _ = tx.send(s.search.as_ref().is_some_and(|x| x.query == qq));
+            }));
+            if !rx.await.unwrap_or(false) {
+                return;
             }
+            let titles = async {
+                let params: CanonicalListParams = serde_json::from_value(serde_json::json!(
+                    { "limit": 50, "scope": "stored", "query": q }))
+                .ok()?;
+                match sup.call::<SessionList>(&params).await {
+                    Ok(l) => Some(l.sessions),
+                    Err(e) => {
+                        tracing::warn!("search: {e}");
+                        None
+                    }
+                }
+            };
+            // Inside messages too (Hermes's full-text index); scheduled runs stay out, as in Recents.
+            let path = format!(
+                "/api/sessions/search?q={}&limit=30&exclude_sources=cron",
+                talaria_gateway::rest::query_value(&q)
+            );
+            let messages = rest_call(&ui, sup, "GET", &path, None);
+            let (titles, messages) = tokio::join!(titles, messages);
+            let hits = messages.ok().map(|v| talaria_core::app::hits_from(&v));
+            let _ = ui.send(UiUpdate::new(move |s| {
+                if let Some(rows) = titles {
+                    s.set_search_results(&q, &rows);
+                }
+                if let Some(h) = hits {
+                    s.set_search_hits(&q, h);
+                }
+            }));
         }
         Action::Branch {
             session_id,

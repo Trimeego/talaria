@@ -50,3 +50,12 @@ Talaria types commands it did not write into a shell, so the config is the user'
 argument is single-quoted. Runner commands and their output are never logged. `TALARIA_DEMO_TOOL=1|unpinned`
 with `TALARIA_DEMO=projects TALARIA_DEMO_MENU=project` shows the menu with a made-up tool;
 `TALARIA_DEMO_APPEARANCE=1` opens the pickers.
+
+## Amendment (2026-12-03): background actions
+
+The user wants starting a dev environment to leave no terminal behind. An action with `"background": true`
+runs in the user's login shell (`$SHELL -lc`, for their PATH) at the tool's root, through `direnv exec
+<root>` when the root has an `.envrc` and direnv is installed (the environment a terminal there would
+have). Its state shows under the project (working, done, failed with its last line); it cannot answer
+questions, so a failure offers "Run in a terminal". Output stays in memory and is never logged. This
+replaces "every action runs in a titled terminal" for those actions; the others are unchanged.

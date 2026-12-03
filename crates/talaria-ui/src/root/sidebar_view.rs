@@ -744,6 +744,52 @@ impl Root {
             .into_any_element()
     }
 
+    /// A conversation found by what was said in it: its title and the matching snippet, the match
+    /// in bold. Clicking opens it.
+    fn search_hit_line(&self, h: talaria_core::app::Hit) -> AnyElement {
+        let mut text = String::new();
+        let mut runs = Vec::new();
+        for (piece, hit) in &h.snippet {
+            let start = text.len();
+            text.push_str(piece);
+            if *hit {
+                runs.push((
+                    start..text.len(),
+                    gpui::HighlightStyle {
+                        font_weight: Some(FontWeight::SEMIBOLD),
+                        color: Some(THEME.text.into()),
+                        ..Default::default()
+                    },
+                ));
+            }
+        }
+        let title = if h.title.trim().is_empty() {
+            "Untitled session".to_owned()
+        } else {
+            h.title.clone()
+        };
+        let (model, id) = (self.model.clone(), h.session_id.clone());
+        div()
+            .id(SharedString::from(format!("hit-{}", h.session_id)))
+            .cursor_pointer()
+            .px_3()
+            .py(px(6.))
+            .hover(|d| d.bg(THEME.panel))
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(div().truncate().text_sm().child(title))
+            .child(
+                div()
+                    .truncate()
+                    .text_xs()
+                    .text_color(THEME.muted)
+                    .child(gpui::StyledText::new(text).with_highlights(runs)),
+            )
+            .on_click(move |_, _, cx| model.read(cx).dispatch(Action::Select(id.clone())))
+            .into_any_element()
+    }
+
     /// Whether the profile on screen is on this Mac (a remote profile's folders are not here).
     fn profile_is_local(&self, cx: &Context<Self>) -> bool {
         talaria_core::machines::split(&self.model.read(cx).state.profile)
@@ -1038,22 +1084,45 @@ impl Root {
         let mut items = Vec::new();
         match tools.pinned(&tool.id) {
             Some(program) => {
+                let direnv = pt::find_direnv();
                 for a in pt::ordered(&tool.actions) {
                     let Some(command) = pt::command_line(program, &a.argv) else {
                         continue;
                     };
                     let label = pt::terminal_label(&a.label, &p.name);
                     let cwd = root.clone();
+                    let background = a
+                        .background
+                        .then(|| {
+                            pt::background_line(
+                                program,
+                                &a.argv,
+                                std::path::Path::new(&root),
+                                direnv.as_deref(),
+                            )
+                        })
+                        .flatten();
+                    let run_label = format!("{} · {}", tool.name, a.label);
                     items.push(Item::new(
                         format!("pt-{}-{}-{}", tool.id, a.id, p.id),
                         a.label.clone(),
                         cx.listener(move |this, _, _, cx| {
                             close(this);
-                            this.model.read(cx).dispatch(Action::RunInTerminal {
-                                cwd: cwd.clone(),
-                                label: label.clone(),
-                                command: command.clone(),
-                            });
+                            let action = match &background {
+                                Some(line) => Action::RunInBackground {
+                                    root: cwd.clone(),
+                                    label: run_label.clone(),
+                                    line: line.clone(),
+                                    terminal_label: label.clone(),
+                                    command: command.clone(),
+                                },
+                                None => Action::RunInTerminal {
+                                    cwd: cwd.clone(),
+                                    label: label.clone(),
+                                    command: command.clone(),
+                                },
+                            };
+                            this.model.read(cx).dispatch(action);
                             cx.notify();
                         }),
                     ));
@@ -1120,6 +1189,101 @@ impl Root {
             }
         }
         Some(Section::new(Some(&tool.name), items))
+    }
+
+    /// A project tool's background run, under the project: running, done (dismissable), or failed
+    /// with its last line and a way to run it in a terminal instead.
+    fn tool_run_line(&self, p: &ProjectSummary, cx: &mut Context<Self>) -> Option<AnyElement> {
+        use talaria_core::project_tools::Run;
+        let tools = &self.model.read(cx).tools;
+        let folders: Vec<String> = p.path.iter().chain(p.folders.iter()).cloned().collect();
+        let (_, root) = tools.for_folders(&folders)?;
+        let run = tools.runs.get(root)?.clone();
+        let root = root.to_string_lossy().into_owned();
+        let model = self.model.clone();
+        let dismiss = |id: String, root: String, model: gpui::Entity<crate::Model>| {
+            div()
+                .id(SharedString::from(id))
+                .cursor_pointer()
+                .text_xs()
+                .text_color(THEME.muted)
+                .hover(|d| d.text_color(THEME.text))
+                .child("Dismiss")
+                .on_click(move |_, _, cx| {
+                    model
+                        .read(cx)
+                        .dispatch(Action::DismissToolRun(root.clone()))
+                })
+        };
+        let line = div()
+            .pl(px(28.))
+            .pr_3()
+            .py(px(3.))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .text_xs();
+        Some(
+            match run {
+                Run::Running { label } => line.child(
+                    div()
+                        .text_color(THEME.working)
+                        .child(format!("{label}: working…")),
+                ),
+                Run::Done { label } => line.child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_color(THEME.ok)
+                                .child(format!("{label}: done")),
+                        )
+                        .child(dismiss(format!("ptr-ok-{}", p.id), root, model)),
+                ),
+                Run::Failed {
+                    label,
+                    last_line,
+                    terminal_label,
+                    command,
+                } => {
+                    let (m2, cwd) = (model.clone(), root.clone());
+                    line.child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_color(THEME.error)
+                                    .child(format!("{label}: failed")),
+                            )
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!("ptr-term-{}", p.id)))
+                                    .cursor_pointer()
+                                    .text_color(THEME.link)
+                                    .child("Run in a terminal")
+                                    .on_click(move |_, _, cx| {
+                                        let m = m2.read(cx);
+                                        m.dispatch(Action::DismissToolRun(cwd.clone()));
+                                        m.dispatch(Action::RunInTerminal {
+                                            cwd: cwd.clone(),
+                                            label: terminal_label.clone(),
+                                            command: command.clone(),
+                                        });
+                                    }),
+                            )
+                            .child(dismiss(format!("ptr-x-{}", p.id), root, model)),
+                    )
+                    .when(!last_line.is_empty(), |d| {
+                        d.child(div().truncate().text_color(THEME.muted).child(last_line))
+                    })
+                }
+            }
+            .into_any_element(),
+        )
     }
 
     /// Hermes Desktop's icons and colours for a project.
@@ -1226,6 +1390,7 @@ impl Root {
         let mut out: Vec<AnyElement> = self.project_error_line(cx).into_iter().collect();
         for p in &projects {
             out.push(self.project_row(p, cx));
+            out.extend(self.tool_run_line(p, cx));
             if self.project_menu.as_deref() == Some(p.id.as_str()) {
                 out.push(self.project_editor(p, cx));
             }
@@ -1367,6 +1532,7 @@ impl Root {
             if self.terminal_menu.as_deref() == Some(p.id.as_str()) {
                 out.push(self.terminal_menu_view(p, cx));
             }
+            out.extend(self.tool_run_line(p, cx));
             if self.project_menu.as_deref() == Some(p.id.as_str()) {
                 out.push(self.project_editor(p, cx));
             }
@@ -2328,7 +2494,13 @@ impl Root {
                 ),
             );
             if rows.is_empty() {
-                list = list.child(muted_line("No session title matches."));
+                list = list.child(muted_line(
+                    if self.model.read(cx).state.search_hits().is_empty() {
+                        "No session matches."
+                    } else {
+                        "No session title matches."
+                    },
+                ));
             }
             for (r, activity) in rows {
                 list = list.child(self.session_line(Line::row(&r, activity), cx));
@@ -2336,6 +2508,21 @@ impl Root {
             if section == Section::NeedsYou {
                 for t in &waiting_terminals {
                     list = list.child(self.terminal_line(t, 0., None, cx));
+                }
+            }
+            if section == Section::Results {
+                let hits = self.model.read(cx).state.search_hits();
+                if !hits.is_empty() {
+                    list = list.child(
+                        div()
+                            .px_3()
+                            .pt_3()
+                            .pb_1()
+                            .child(section_label("IN CONVERSATIONS".to_owned())),
+                    );
+                    for h in hits {
+                        list = list.child(self.search_hit_line(h));
+                    }
                 }
             }
         }

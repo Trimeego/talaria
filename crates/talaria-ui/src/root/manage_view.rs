@@ -87,10 +87,10 @@ impl Root {
         {
             self.manage_scroll.scroll_to_bottom();
         }
-        let sheet = if panel == Panel::Scheduled {
-            self.cron_sheet_view(cx)
-        } else {
-            None
+        let sheet = match panel {
+            Panel::Scheduled => self.cron_sheet_view(cx),
+            Panel::Providers => self.endpoint_sheet_view(cx),
+            _ => None,
         };
         let m_new = cx.entity();
         div()
@@ -592,8 +592,7 @@ impl Root {
         let body = loaded(&manage.mcp, "MCP servers", |servers| {
             if servers.is_empty() {
                 return muted(
-                    "No MCP servers are configured in this profile. Adding one from Talaria is not built yet; \
-                     `hermes mcp add` in a terminal works, and it shows here after Reload.",
+                    "No MCP servers are configured in this profile yet. Add one from Hermes's catalog below.",
                 )
                 .into_any_element();
             }
@@ -605,7 +604,11 @@ impl Root {
                     let name = s.summary.name.clone();
                     let key = format!("mcp:{name}");
                     let busy = manage.busy.contains(&key);
-                    let note = manage.notes.get(&key).cloned();
+                    let note = manage
+                        .notes
+                        .get(&key)
+                        .or_else(|| manage.info.get(&key))
+                        .cloned();
                     let state = s.state();
                     let failed = state.starts_with("Failed");
                     let target = s
@@ -681,7 +684,7 @@ impl Root {
                             d.child(muted(format!("From the {p} plugin.")))
                         })
                         .when_some(note, |d, n| {
-                            let ok = n.starts_with("Connected");
+                            let ok = n.starts_with("Connected") || n.starts_with("Added");
                             d.child(
                                 div()
                                     .text_sm()
@@ -701,6 +704,221 @@ impl Root {
                 "Servers that give this profile's agent more tools. Secrets are never shown.",
             ))
             .child(body)
+            .child(self.mcp_catalog_view(cx))
+            .into_any_element()
+    }
+
+    /// Hermes's catalog of approved MCP servers not yet added: Add… shows what it runs and asks for
+    /// its settings (masked) before adding it.
+    fn mcp_catalog_view(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let manage = self.model.read(cx).state.manage.clone();
+        let heading = div()
+            .pt_3()
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(THEME.muted)
+            .child("ADD FROM HERMES'S CATALOG");
+        let entries = match &manage.mcp_catalog {
+            manage::Load::Ready(l) => l
+                .iter()
+                .filter(|e| !e.installed)
+                .cloned()
+                .collect::<Vec<_>>(),
+            manage::Load::Failed(e) => {
+                return div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(heading)
+                    .child(muted(e.clone()))
+                    .into_any_element()
+            }
+            _ => {
+                return div()
+                    .child(heading)
+                    .child(muted("Loading…"))
+                    .into_any_element()
+            }
+        };
+        let adding = self.mcp_adding.as_ref().map(|(n, _)| n.clone());
+        let mut list = div()
+            .flex()
+            .flex_col()
+            .rounded_md()
+            .border_1()
+            .border_color(THEME.border);
+        if entries.is_empty() {
+            return div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(heading)
+                .child(muted("Every server in the catalog is added."))
+                .into_any_element();
+        }
+        for e in entries {
+            let k = format!("mcpcat:{}", e.name);
+            let busy = manage.busy.contains(&k);
+            let note = manage.notes.get(&k).cloned();
+            let open = adding.as_deref() == Some(e.name.as_str());
+            let root = cx.entity();
+            let e_open = e.clone();
+            let mut row = div()
+                .px_3()
+                .py(px(6.))
+                .border_b_1()
+                .border_color(THEME.separator)
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(e.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(THEME.muted)
+                                .child(e.description.clone()),
+                        )
+                        .child(if busy {
+                            muted("Adding…").into_any_element()
+                        } else {
+                            link(
+                                format!("mcpcat-{}", e.name),
+                                if open { "Close" } else { "Add…" },
+                                THEME.link,
+                            )
+                            .on_click(move |_, window, cx| {
+                                root.update(cx, |this, cx| {
+                                    if this
+                                        .mcp_adding
+                                        .as_ref()
+                                        .is_some_and(|(n, _)| n == &e_open.name)
+                                    {
+                                        this.mcp_adding = None;
+                                    } else {
+                                        let fields: Vec<(
+                                            String,
+                                            gpui::Entity<crate::composer::Composer>,
+                                        )> = e_open
+                                            .env
+                                            .iter()
+                                            .map(|spec| {
+                                                let hint = if spec.prompt.is_empty() {
+                                                    spec.name.clone()
+                                                } else {
+                                                    spec.prompt.clone()
+                                                };
+                                                (
+                                                    spec.name.clone(),
+                                                    cx.new(|cx| {
+                                                        crate::composer::Composer::new(cx, &hint)
+                                                            .secret()
+                                                    }),
+                                                )
+                                            })
+                                            .collect();
+                                        if let Some((_, f)) = fields.first() {
+                                            f.read(cx).focus(window);
+                                        }
+                                        this.mcp_adding = Some((e_open.name.clone(), fields));
+                                    }
+                                    cx.notify();
+                                })
+                            })
+                            .into_any_element()
+                        }),
+                );
+            if open {
+                let fields = self
+                    .mcp_adding
+                    .as_ref()
+                    .map(|(_, f)| f.clone())
+                    .unwrap_or_default();
+                let mut detail = div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .pt_1()
+                    .child(muted(format!("Runs: {}", e.runs())));
+                if let Some(repo) = &e.install_url {
+                    detail = detail.child(muted(format!("Hermes first clones and builds {repo}.")));
+                }
+                if e.auth_type == "oauth" {
+                    detail = detail.child(muted(
+                        "Signs in through your browser the first time it connects.",
+                    ));
+                }
+                for (name, field) in &fields {
+                    let required = e
+                        .env
+                        .iter()
+                        .find(|s| &s.name == name)
+                        .is_none_or(|s| s.required);
+                    detail = detail.child(super::cron_sheet::field_col(
+                        name,
+                        field.clone(),
+                        Some(if required {
+                            "Required. Kept by Hermes in the profile's .env.".into()
+                        } else {
+                            "Optional.".into()
+                        }),
+                    ));
+                }
+                let (root, e2) = (cx.entity(), e.clone());
+                detail = detail.child(div().flex().items_center().gap_3().child(
+                    link(format!("mcpcat-go-{}", e.name), "Add it", THEME.link).on_click(
+                        move |_, _, cx| {
+                            root.update(cx, |this, cx| {
+                                let env: Vec<(String, crate::Secret)> = this
+                                    .mcp_adding
+                                    .as_ref()
+                                    .map(|(_, f)| {
+                                        f.iter()
+                                            .map(|(n, c)| {
+                                                (
+                                                    n.clone(),
+                                                    crate::Secret(
+                                                        c.read(cx).text().trim().to_owned(),
+                                                    ),
+                                                )
+                                            })
+                                            .collect()
+                                    })
+                                    .unwrap_or_default();
+                                this.model.read(cx).dispatch(Action::McpInstall {
+                                    entry: e2.clone(),
+                                    env,
+                                });
+                                this.mcp_adding = None;
+                                cx.notify();
+                            })
+                        },
+                    ),
+                ));
+                row = row.child(detail);
+            }
+            row = row.when_some(note, |d, n| {
+                d.child(div().text_sm().text_color(THEME.error).child(n))
+            });
+            list = list.child(row);
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(heading)
+            .child(list)
             .into_any_element()
     }
 
@@ -1280,11 +1498,18 @@ impl Root {
         let filter = self.provider_filter_box.read(cx).text().trim().to_owned();
         let root = cx.entity();
         let model = self.model.clone();
-        loaded(&manage.providers, "providers", move |providers| {
+        let providers_load = manage.providers.clone();
+        loaded(&providers_load, "providers", move |providers| {
             let row = |p: &manage::Provider| {
                 let k = format!("prov:{}", p.slug);
                 let busy = manage.busy.contains(&k);
-                let note = manage.notes.get(&k).cloned();
+                let note = manage
+                    .notes
+                    .get(&k)
+                    .or_else(|| manage.info.get(&k))
+                    .cloned();
+                let in_app =
+                    manage.sign_in_flows.get(&p.slug).map(String::as_str) == Some("device_code");
                 let mut facts = vec![p.kind().to_owned()];
                 if p.connected && p.models > 0 {
                     facts.push(match p.models {
@@ -1360,6 +1585,20 @@ impl Root {
                                                 c.focus(window);
                                             });
                                             cx.notify();
+                                        })
+                                    },
+                                ),
+                            );
+                        }
+                        // Hermes runs this sign-in itself over its dashboard API: any profile.
+                        _ if in_app => {
+                            let (slug, name, m) = (p.slug.clone(), p.name.clone(), model.clone());
+                            actions = actions.child(
+                                link(format!("ps-{}", p.slug), "Sign in…", THEME.link).on_click(
+                                    move |_, _, cx| {
+                                        m.read(cx).dispatch(Action::ProviderSignIn {
+                                            slug: slug.clone(),
+                                            name: name.clone(),
                                         })
                                     },
                                 ),
@@ -1485,7 +1724,6 @@ impl Root {
             let (local_rows, rest): (Vec<_>, Vec<_>) = rest.into_iter().partition(|p| p.is_local());
             let (on, off): (Vec<_>, Vec<_>) = rest.into_iter().partition(|p| p.connected);
             let m_local = model.clone();
-            let m_add = model.clone();
             let m_ok = model.clone();
             let changed = manage
                 .default_before_setup
@@ -1504,8 +1742,9 @@ impl Root {
                 .flex_col()
                 .gap_2()
                 .child(muted(
-                    "The model providers this profile can use. Keys are kept by Hermes in the profile's .env. Account sign-ins run Hermes's own steps in a terminal; so do AWS, Google Cloud, custom endpoints and local models, whose setup also makes what you pick the profile's default model.",
+                    "The model providers this profile can use. Keys are kept by Hermes in the profile's .env. Most account sign-ins happen here: you enter a code on the provider's page. The rest run Hermes's own steps in a terminal, as do AWS, Google Cloud and local models, whose setup also makes what you pick the profile's default model.",
                 ))
+                .when_some(manage.sign_in.clone(), |d, si| d.child(sign_in_card(si, model.clone())))
                 .when_some(changed, |d, note| {
                     d.child(
                         div()
@@ -1541,31 +1780,18 @@ impl Root {
                         .items_center()
                         .gap_2()
                         .child(div().flex_1().child(heading("Custom endpoints")))
-                        .when(local, |d| {
-                            d.child(
-                                div().pt_2().child(
-                                    link("prov-add-custom", "Add a custom endpoint…", THEME.link).on_click(
-                                        move |_, _, cx| {
-                                            m_add.read(cx).dispatch(Action::ProviderSetup(
-                                                manage::Provider::new_custom(),
-                                            ))
-                                        },
-                                    ),
-                                ),
-                            )
-                        }),
+                        .child(
+                            div().pt_2().child(
+                                link("prov-add-custom", "Add a custom endpoint…", THEME.link).on_click({
+                                    let root = root.clone();
+                                    move |_, window, cx| {
+                                        root.update(cx, |this, cx| this.open_endpoint_sheet(None, window, cx))
+                                    }
+                                }),
+                            ),
+                        ),
                 )
-                .when(custom.is_empty(), |d| {
-                    d.child(muted(
-                        "Any OpenAI-compatible server: a gateway, a company proxy, a model on another machine.",
-                    ))
-                })
-                .children(custom.into_iter().map(&row))
-                .when(local, |d| {
-                    d.child(muted(
-                        "Adding or changing one runs Hermes's own setup in a terminal: choose Custom endpoint when it asks for the provider. Its last step makes the endpoint this profile's default model, for new chats and scheduled jobs that use the default. Reload here when it is done.",
-                    ))
-                })
+                .child(endpoint_rows(&manage, &custom, &confirm, root.clone()))
                 .when(local, |d| {
                     d.child(
                         div()
@@ -1719,4 +1945,208 @@ fn prompt_line(prompt: &str) -> String {
     } else {
         flat
     }
+}
+
+/// A sign-in in progress: the code to enter, the page to enter it on, and a way out. The page
+/// opens in the browser; the code is copied on request. Neither is logged.
+fn sign_in_card(
+    si: talaria_core::manage::SignIn,
+    model: gpui::Entity<crate::Model>,
+) -> gpui::AnyElement {
+    let (url, code) = (si.url.clone(), si.user_code.clone());
+    let m = model.clone();
+    let body = match &si.error {
+        Some(e) => div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().text_color(THEME.error).child(e.clone())),
+        None => div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().text_sm().child(format!(
+                "Open {}'s page and enter this code. This screen updates when you are signed in.",
+                si.name
+            )))
+            .child(
+                div()
+                    .font_family(crate::theme::MONO)
+                    .text_xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(si.user_code.clone()),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(THEME.muted)
+                    .child(si.url.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .child(
+                        link("signin-open", "Open page", THEME.link)
+                            .on_click(move |_, _, cx| cx.open_url(&url)),
+                    )
+                    .child(link("signin-copy", "Copy code", THEME.link).on_click(
+                        move |_, _, cx| {
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.clone()))
+                        },
+                    ))
+                    .child(muted("Waiting…")),
+            ),
+    };
+    div()
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .border_1()
+        .border_color(THEME.accent)
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .flex_1()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("Signing in to {}", si.name)),
+                )
+                .child(
+                    link(
+                        "signin-cancel",
+                        if si.error.is_some() {
+                            "Close"
+                        } else {
+                            "Cancel"
+                        },
+                        THEME.muted,
+                    )
+                    .on_click(move |_, _, cx| m.read(cx).dispatch(Action::CancelSignIn)),
+                ),
+        )
+        .child(body)
+        .into_any_element()
+}
+
+/// The Custom endpoints section's rows, from Hermes's own list (`GET /api/providers/custom-endpoints`):
+/// Change… opens the form, Use by default makes it the profile's model, Remove asks twice.
+fn endpoint_rows(
+    manage: &manage::Manage,
+    from_options: &[&manage::Provider],
+    confirm: &Option<String>,
+    root: gpui::Entity<Root>,
+) -> gpui::AnyElement {
+    let list = match &manage.endpoints {
+        manage::Load::Ready(l) => l.clone(),
+        manage::Load::Failed(e) => return muted(e.clone()).into_any_element(),
+        _ if from_options.is_empty() => Vec::new(),
+        _ => return muted("Loading…").into_any_element(),
+    };
+    if list.is_empty() {
+        return muted(
+            "Any OpenAI-compatible server: a gateway, a company proxy, a model on another machine.",
+        )
+        .into_any_element();
+    }
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .children(list.into_iter().map(|e| {
+            let k = format!("endpoint:{}", e.id);
+            let busy = manage.busy.contains(&k);
+            let note = manage.notes.get(&k).cloned();
+            let armed = confirm.as_deref() == Some(k.as_str());
+            let mut facts = vec![e.base_url.clone()];
+            if !e.model.is_empty() {
+                facts.push(e.model.clone());
+            }
+            if e.has_key {
+                facts.push("key saved".into());
+            }
+            let mut actions = div().flex().items_center().gap_3();
+            if busy {
+                actions = actions.child(muted("Working…"));
+            } else {
+                let (r1, e1) = (root.clone(), e.clone());
+                actions = actions.child(
+                    link(format!("epc-{}", e.id), "Change…", THEME.link).on_click(
+                        move |_, window, cx| {
+                            r1.update(cx, |this, cx| {
+                                this.open_endpoint_sheet(Some(&e1), window, cx)
+                            })
+                        },
+                    ),
+                );
+                if !e.current {
+                    let (r2, id) = (root.clone(), e.id.clone());
+                    actions = actions.child(
+                        link(format!("epu-{}", e.id), "Use by default", THEME.link).on_click(
+                            move |_, _, cx| {
+                                r2.read(cx)
+                                    .model
+                                    .read(cx)
+                                    .dispatch(Action::UseEndpoint(id.clone()))
+                            },
+                        ),
+                    );
+                }
+                let (r3, id, key) = (root.clone(), e.id.clone(), k.clone());
+                actions = actions.child(
+                    link(
+                        format!("epr-{}", e.id),
+                        if armed { "Remove for good?" } else { "Remove" },
+                        THEME.error,
+                    )
+                    .on_click(move |_, _, cx| {
+                        let (id, key) = (id.clone(), key.clone());
+                        r3.update(cx, |this, cx| {
+                            this.confirm_then(key, cx, move |this, cx| {
+                                this.model.read(cx).dispatch(Action::RemoveEndpoint(id))
+                            });
+                            cx.notify();
+                        })
+                    }),
+                );
+            }
+            row_box()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(e.name.clone()),
+                                )
+                                .when(e.current, |d| {
+                                    d.child(div().text_xs().text_color(THEME.ok).child("in use"))
+                                }),
+                        )
+                        .child(actions),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_xs()
+                        .text_color(THEME.muted)
+                        .child(facts.join(" · ")),
+                )
+                .when_some(note, |d, n| d.child(muted(n)))
+        }))
+        .into_any_element()
 }

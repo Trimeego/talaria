@@ -468,19 +468,19 @@ impl Root {
     }
 }
 
-fn label(text: &str) -> gpui::Div {
+pub(super) fn label(text: &str) -> gpui::Div {
     div()
         .text_sm()
         .text_color(THEME.muted)
         .child(text.to_owned())
 }
 
-fn muted_text(text: impl Into<SharedString>) -> gpui::Div {
+pub(super) fn muted_text(text: impl Into<SharedString>) -> gpui::Div {
     div().text_xs().text_color(THEME.muted).child(text.into())
 }
 
 /// A labelled field over its whole width, with a hint under it.
-fn field_col(
+pub(super) fn field_col(
     name: &str,
     input: gpui::Entity<crate::composer::Composer>,
     hint: Option<SharedString>,

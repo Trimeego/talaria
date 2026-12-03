@@ -274,7 +274,39 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("post", "/api/cron/jobs/{job_id}/resume"),
     ("post", "/api/cron/jobs/{job_id}/trigger"),
     ("post", "/api/cron/jobs/{job_id}/cancel"),
+    ("get", "/api/providers/oauth"),
+    ("post", "/api/providers/oauth/{provider_id}/start"),
+    (
+        "get",
+        "/api/providers/oauth/{provider_id}/poll/{session_id}",
+    ),
+    ("delete", "/api/providers/oauth/sessions/{session_id}"),
+    ("get", "/api/providers/custom-endpoints"),
+    ("post", "/api/providers/custom-endpoints"),
+    ("post", "/api/providers/custom-endpoints/validate"),
+    ("delete", "/api/providers/custom-endpoints/{endpoint_id}"),
+    (
+        "post",
+        "/api/providers/custom-endpoints/{endpoint_id}/activate",
+    ),
+    ("get", "/api/mcp/catalog"),
+    ("post", "/api/mcp/catalog/install"),
+    ("get", "/api/sessions/search"),
 ];
+
+/// A value for a URL query: every byte outside the unreserved set percent-encoded (so typed text
+/// can never add a parameter, such as a second `profile=`).
+pub fn query_value(v: &str) -> String {
+    let mut out = String::with_capacity(v.len());
+    for b in v.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
 
 /// The `ROUTES` an OpenAPI document (Hermes's `/openapi.json`) does not offer, as `METHOD path`.
 pub fn missing_routes(openapi: &Value) -> Vec<String> {
@@ -456,6 +488,12 @@ impl Rest {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn query_values_cannot_add_parameters() {
+        assert_eq!(query_value("a b&profile=x"), "a%20b%26profile%3Dx");
+        assert_eq!(query_value("café"), "caf%C3%A9");
+    }
     use super::*;
 
     #[test]

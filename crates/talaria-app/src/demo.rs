@@ -744,6 +744,37 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
                 s.manage
                     .notes
                     .insert("prov:deepseek".into(), "Key saved.".into());
+                for id in ["nous", "openai-codex", "xai-oauth", "minimax-oauth"] {
+                    s.manage
+                        .sign_in_flows
+                        .insert(id.into(), "device_code".into());
+                }
+                s.manage.endpoints = manage::Load::Ready(
+                    talaria_core::custom_endpoints::endpoints_from(&json!({
+                    "endpoints": [{ "id": "lab", "name": "Lab server", "base_url": "http://lab.example:8000/v1",
+                        "model": "qwen3-32b", "models": ["qwen3-32b", "llama-4-scout"], "has_api_key": true, "is_current": true },
+                      { "id": "gateway", "name": "Company gateway", "base_url": "https://llm.example.com/v1",
+                        "model": "gpt-5-mini", "has_api_key": true }] })),
+                );
+                if std::env::var("TALARIA_DEMO_SHEET").as_deref() == Ok("endpoint") {
+                    s.manage.endpoint_check = Some(talaria_core::custom_endpoints::Check {
+                        ok: true,
+                        message: "It answered with 2 models.".into(),
+                        models: vec!["qwen3-32b".into(), "llama-4-scout".into()],
+                    });
+                }
+                // `TALARIA_DEMO_SIGNIN=1|failed`: a sign-in in progress, or one that ended.
+                if let Ok(mode) = std::env::var("TALARIA_DEMO_SIGNIN") {
+                    s.manage.sign_in = Some(manage::SignIn {
+                        slug: "openai-codex".into(),
+                        name: "OpenAI Codex".into(),
+                        session_id: "demo".into(),
+                        user_code: "WXYZ-4821".into(),
+                        url: "https://auth.example.com/device".into(),
+                        error: (mode == "failed")
+                            .then(|| "The code expired before it was entered. Try again.".into()),
+                    });
+                }
                 s.show_panel(Some(manage::Panel::Providers));
             }
             _ => {}

@@ -141,6 +141,11 @@ pub enum Action {
     },
     McpTest(String),
     McpRemove(String),
+    /// Add an MCP server from Hermes's catalog, with the values typed for its settings.
+    McpInstall {
+        entry: talaria_core::mcp_catalog::Entry,
+        env: Vec<(String, Secret)>,
+    },
     /// Rescan skill folders. A real gateway refuses this without a session (it scopes the rescan).
     ReloadSkills {
         session_id: String,
@@ -210,6 +215,18 @@ pub enum Action {
         label: String,
         command: String,
     },
+    /// Run a project tool's action without a terminal (ADR 0015): `line` goes to a login shell; its
+    /// state shows under the project. A failure offers `command` in a terminal labelled
+    /// `terminal_label` instead.
+    RunInBackground {
+        root: String,
+        label: String,
+        line: String,
+        terminal_label: String,
+        command: String,
+    },
+    /// Clear a background run's line under its project.
+    DismissToolRun(String),
     /// Re-read this profile's projects.
     LoadProjects,
     /// Navigate the sidebar into a project (None: back to all projects) and load its listing.
@@ -234,6 +251,26 @@ pub enum Action {
     },
     /// Remove every credential Hermes holds for a provider (`model.disconnect`).
     DisconnectProvider(String),
+    /// Sign in to a provider inside Talaria (a device code, over Hermes's dashboard API).
+    ProviderSignIn {
+        slug: String,
+        name: String,
+    },
+    /// Stop the sign-in in progress, or close its card once it ended.
+    CancelSignIn,
+    /// Add or change a custom endpoint (the key, when typed, goes to Hermes only).
+    SaveEndpoint {
+        draft: talaria_core::custom_endpoints::Draft,
+    },
+    /// Ask an endpoint for its models before saving it.
+    CheckEndpoint {
+        base_url: String,
+        api_key: Option<Secret>,
+    },
+    /// Make a custom endpoint the profile's default model.
+    UseEndpoint(String),
+    /// Remove a custom endpoint (and the key Hermes kept for it).
+    RemoveEndpoint(String),
     /// Open a Talaria terminal running Hermes's own setup for a provider (a sign-in, AWS, Vertex).
     ProviderSetup(talaria_core::manage::Provider),
     /// Install Hermes on this Mac with its official installer (the user confirmed the plan).

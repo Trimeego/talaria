@@ -41,6 +41,10 @@ pub struct ToolAction {
     #[serde(default)]
     pub role: Role,
     pub argv: Vec<String>,
+    /// Run without a terminal: its state shows under the project, and a failure offers to run it
+    /// again in a terminal (it cannot answer questions in the background).
+    #[serde(default)]
+    pub background: bool,
 }
 
 /// How to build the program from source when no copy is found: `argv` runs in `source` (absolute,
@@ -223,6 +227,63 @@ pub fn build_line(build: &Build, root: &Path, install_dir: &Path, home: &Path) -
     ))
 }
 
+/// The line a background run hands to a login shell (`$SHELL -lc`, for the user's PATH): the
+/// command, through `direnv exec <root>` when the root has an `.envrc` and direnv is given, so the
+/// project's environment applies as it would in a terminal there.
+pub fn background_line(
+    program: &Path,
+    argv: &[String],
+    root: &Path,
+    direnv: Option<&Path>,
+) -> Option<String> {
+    let line = command_line(program, argv)?;
+    let r = root.to_str()?;
+    if !root.is_absolute() || !clean(r) {
+        return None;
+    }
+    match direnv {
+        Some(d) if root.join(".envrc").exists() => {
+            let d = d.to_str()?;
+            if !Path::new(d).is_absolute() || !clean(d) {
+                return None;
+            }
+            Some(format!(
+                "cd {} && {} exec {} {line}",
+                quote(r),
+                quote(d),
+                quote(r)
+            ))
+        }
+        _ => Some(format!("cd {} && {line}", quote(r))),
+    }
+}
+
+/// direnv, where Homebrew or a manual install puts it.
+pub fn find_direnv() -> Option<PathBuf> {
+    ["/opt/homebrew/bin/direnv", "/usr/local/bin/direnv"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|p| is_executable(p))
+}
+
+/// A background run's state, by the root it runs in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Run {
+    Running {
+        label: String,
+    },
+    Done {
+        label: String,
+    },
+    /// The last line it printed (shown, never logged), and the line to run in a terminal instead.
+    Failed {
+        label: String,
+        last_line: String,
+        terminal_label: String,
+        command: String,
+    },
+}
+
 /// A terminal's label for an action: "<label> · <project>".
 pub fn terminal_label(action: &str, project: &str) -> String {
     format!("{action} · {project}")
@@ -246,6 +307,8 @@ pub struct ToolsView {
     pub candidates: BTreeMap<String, Vec<Candidate>>,
     /// A project folder → the tool it uses and the root the marker is in (None: none found).
     pub roots: BTreeMap<String, Option<(String, PathBuf)>>,
+    /// Background runs, by the root they run in.
+    pub runs: BTreeMap<PathBuf, Run>,
 }
 
 impl ToolsView {
@@ -392,6 +455,23 @@ mod tests {
         );
         assert_eq!(command_line(Path::new("devenv"), &[]), None, "never PATH");
         assert_eq!(command_line(p, &["a\nb".into()]), None);
+    }
+
+    #[test]
+    fn a_background_run_goes_through_direnv_when_the_root_has_an_envrc() {
+        let base = std::env::temp_dir().join(format!("talaria-bg-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let p = Path::new("/usr/local/bin/devenv");
+        let d = Path::new("/opt/homebrew/bin/direnv");
+        let plain = background_line(p, &["up".into()], &base, Some(d)).unwrap();
+        assert!(!plain.contains("direnv") && plain.ends_with("'/usr/local/bin/devenv' 'up'"));
+        std::fs::write(base.join(".envrc"), "").unwrap();
+        let via = background_line(p, &["up".into()], &base, Some(d)).unwrap();
+        assert!(via.contains("'/opt/homebrew/bin/direnv' exec"), "{via}");
+        assert!(background_line(p, &["up".into()], &base, None)
+            .unwrap()
+            .starts_with("cd "));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

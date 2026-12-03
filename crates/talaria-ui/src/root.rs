@@ -44,6 +44,10 @@ struct Toast {
 }
 
 mod cron_sheet;
+mod endpoint_sheet;
+
+/// A masked field per setting a catalog MCP server asks for, by setting name.
+type McpFields = Vec<(String, Entity<Composer>)>;
 mod install_view;
 mod manage_view;
 mod palette_view;
@@ -133,6 +137,14 @@ pub struct Root {
     cron_folder: Entity<Composer>,
     /// The slide-in panel for a new or changed scheduled task, when open.
     cron_sheet: Option<cron_sheet::CronSheet>,
+    /// The custom-endpoint form, while it is open, and its fields.
+    endpoint_sheet: Option<endpoint_sheet::EndpointSheet>,
+    /// The catalog MCP server being added, and a masked field per setting it asks for.
+    mcp_adding: Option<(String, McpFields)>,
+    ep_name: Entity<Composer>,
+    ep_url: Entity<Composer>,
+    ep_key: Entity<Composer>,
+    ep_model: Entity<Composer>,
     demo_sheet_done: bool,
     /// A management row ("cron:<id>", "mcp:<name>") whose Remove awaits a second click.
     confirm_remove: Option<String>,
@@ -242,6 +254,10 @@ impl Root {
             .multiline()
         });
         let cron_folder = cx.new(|cx| Composer::new(cx, "/Users/you/code/project (optional)"));
+        let ep_name = cx.new(|cx| Composer::new(cx, "Lab server"));
+        let ep_url = cx.new(|cx| Composer::new(cx, "http://lab.example:8000/v1"));
+        let ep_key = cx.new(|cx| Composer::new(cx, "Paste the API key").secret());
+        let ep_model = cx.new(|cx| Composer::new(cx, "The model's id, e.g. qwen3-32b"));
         let mut subs = vec![cx.observe(&model, |this, model, cx| {
             // Switching sessions: keep what was typed for the old one, show the new one's draft.
             let selected = model.read(cx).state.selected.clone();
@@ -448,6 +464,13 @@ impl Root {
                 }
             }));
         }
+        for field in [&ep_name, &ep_url, &ep_key, &ep_model] {
+            subs.push(cx.subscribe(field, |this, _, ev: &ComposerEvent, cx| {
+                if matches!(ev, ComposerEvent::Submit(_)) {
+                    this.save_endpoint(cx);
+                }
+            }));
+        }
         for field in [&cron_name, &cron_schedule, &cron_folder] {
             subs.push(cx.subscribe(field, |this, _, ev: &ComposerEvent, cx| {
                 if matches!(ev, ComposerEvent::Submit(_)) {
@@ -532,6 +555,12 @@ impl Root {
             cron_prompt,
             cron_folder,
             cron_sheet: None,
+            endpoint_sheet: None,
+            mcp_adding: None,
+            ep_name,
+            ep_url,
+            ep_key,
+            ep_model,
             demo_sheet_done: false,
             confirm_remove: None,
             model_icon_pick: std::env::var("TALARIA_DEMO_PICK").ok(),
@@ -971,6 +1000,20 @@ impl Root {
             return;
         };
         if self.demo_sheet_done || std::env::var_os("TALARIA_DEMO").is_none() {
+            return;
+        }
+        // `endpoint` / `endpoint-new` (with `TALARIA_DEMO=providers`): the custom endpoint form.
+        if let Some(edit) = match mode.as_str() {
+            "endpoint" => Some(true),
+            "endpoint-new" => Some(false),
+            _ => None,
+        } {
+            let first = match &self.model.read(cx).state.manage.endpoints {
+                talaria_core::manage::Load::Ready(l) => l.first().cloned(),
+                _ => return,
+            };
+            self.demo_sheet_done = true;
+            self.open_endpoint_sheet(first.as_ref().filter(|_| edit), window, cx);
             return;
         }
         let job = match &self.model.read(cx).state.manage.cron {

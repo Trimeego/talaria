@@ -59,3 +59,26 @@ it runs over ssh as well as locally.
 - A Hermes update can change REST behaviour without a contract diff. The route check catches removed
   routes, not changed shapes, so answers are parsed leniently into Talaria's own types
   (`cron_tasks::Task`).
+
+## Amendment (2026-12-03): the four terminal flows
+
+- **Provider sign-in.** `GET /api/providers/oauth` names each provider's flow. A `device_code` provider signs
+  in inside Talaria, on any profile: `POST …/{id}/start` gives a code and an `https://` page (Open page, Copy
+  code), then `GET …/poll/{session}?wait=20` long-polls until it is approved, fails or expires; Cancel sends
+  `DELETE …/sessions/{session}`. `external` providers (Hermes refuses to run them itself) keep Hermes's own
+  command in a terminal, this Mac only. The code is never logged (`manage::SignIn` Debug leaves it out).
+- **Custom endpoints.** Listed, added, changed, checked (`validate`, which offers the endpoint's models to
+  pick), made the default (`activate`) and removed over REST, on any profile, in a slide-in form
+  (`root/endpoint_sheet.rs`, `talaria_core::custom_endpoints`). Making it the default is the user's
+  explicit choice, so the old silent default change from `hermes model` is gone for endpoints. A key is sent
+  only when typed (empty keeps the saved one) and never comes back from Hermes.
+- **MCP servers from the catalog.** `GET /api/mcp/catalog` lists Hermes's approved servers under the MCP
+  screen; Add… shows what each runs (command and arguments, or address, and any repository it builds) and a
+  masked field per setting before `POST /api/mcp/catalog/install`. Hand-written servers still need
+  `hermes mcp add`.
+- **Full-text search.** The sidebar search, once typing pauses (250 ms), asks `session.list` for titles and
+  `GET /api/sessions/search` (scheduled runs excluded) for messages; conversations found only by what was
+  said in them show under "In conversations" with the matching snippet. Snippets are shown, never logged.
+  Typed text is percent-encoded (`rest::query_value`), so it can never add a parameter.
+- The live test now checks `ROUTES` against the running Hermes's `/openapi.json` (it did not before) and
+  exercises each flow it can without a real account.

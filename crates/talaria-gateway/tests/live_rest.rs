@@ -57,6 +57,91 @@ async fn status_and_tasks_over_rest() {
         rest.get("/openapi.json").await,
         Err(RestError::Transport(_))
     ));
+    // Every route Talaria uses is offered by this Hermes.
+    let openapi = rest.route_list().await.unwrap();
+    let missing = talaria_gateway::rest::missing_routes(&openapi);
+    assert!(missing.is_empty(), "this Hermes lacks {missing:?}");
+
+    // Sign-ins: the account catalog names each provider's flow.
+    let oauth = rest.get("/api/providers/oauth").await.unwrap();
+    assert!(
+        oauth["providers"]
+            .as_array()
+            .is_some_and(|p| p.iter().any(|x| x["flow"] == "device_code")),
+        "{oauth}"
+    );
+    let gone = rest
+        .get("/api/providers/oauth/nous/poll/no-such-session")
+        .await;
+    assert!(matches!(gone, Err(RestError::Status(404, _))), "{gone:?}");
+
+    // Custom endpoints: check an address nothing answers on, add one (its key never comes back), remove it.
+    let check = rest
+        .send("POST", "/api/providers/custom-endpoints/validate",
+              Some(&serde_json::json!({ "name": "check", "base_url": "http://127.0.0.1:9/v1", "model": "" })))
+        .await
+        .unwrap();
+    assert_eq!(check["ok"], false, "{check}");
+    let before = rest.get("/api/providers/custom-endpoints").await.unwrap();
+    let was_current = before["current"].clone();
+    let saved = rest
+        .send(
+            "POST",
+            "/api/providers/custom-endpoints",
+            Some(
+                &serde_json::json!({ "name": "Talaria test", "base_url": "http://127.0.0.1:9/v1",
+                                        "model": "test-model", "api_key": "sk-test-not-real" }),
+            ),
+        )
+        .await
+        .unwrap();
+    let id = saved["id"].as_str().unwrap().to_owned();
+    let listed = rest.get("/api/providers/custom-endpoints").await.unwrap();
+    let mine = listed["endpoints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == id.as_str())
+        .cloned()
+        .unwrap();
+    assert_eq!(mine["has_api_key"], true);
+    assert!(
+        !mine.to_string().contains("sk-test-not-real"),
+        "the key never comes back"
+    );
+    rest.send(
+        "DELETE",
+        &format!("/api/providers/custom-endpoints/{id}"),
+        None,
+    )
+    .await
+    .unwrap();
+    let after = rest.get("/api/providers/custom-endpoints").await.unwrap();
+    assert!(!after["endpoints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["id"] == id.as_str()));
+    assert_eq!(
+        after["current"], was_current,
+        "removing an unused endpoint leaves the default alone"
+    );
+
+    // The MCP catalog and full-text search answer.
+    let catalog = rest.get("/api/mcp/catalog").await.unwrap();
+    assert!(
+        catalog["entries"].as_array().is_some_and(|e| !e.is_empty()),
+        "{catalog}"
+    );
+    let found = rest
+        .get(&format!(
+            "/api/sessions/search?q={}&limit=5&exclude_sources=cron",
+            talaria_gateway::rest::query_value("a b&c")
+        ))
+        .await
+        .unwrap();
+    assert!(found["results"].is_array(), "{found}");
+
     println!(
         "REST ok: Hermes {}, {} tasks",
         status["version"],

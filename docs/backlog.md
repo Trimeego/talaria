@@ -34,13 +34,6 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
   other and start here" once the runner has a machine-readable status (`status --json`); build into a scratch
   folder and rename into place; import a descriptor shipped in the runner's repo; "Follow both logs" as a split;
   a way to change the pinned program (today: edit Talaria's state).
-- **Terminal flows onto the dashboard API** (chosen 2026-12-03, all four; ADR 0014): provider sign-in in
-  Talaria (`/api/providers/oauth/{id}/start|poll|submit`) instead of `hermes auth add` in a terminal; a custom
-  endpoint form (`/api/providers/custom-endpoints`) instead of `hermes model`, which also stops the silent
-  default-model change; adding MCP servers from Hermes's catalog (`/api/mcp/catalog`, `POST /api/mcp/servers`)
-  instead of telling the user to type `hermes mcp add`; full-text session search (`/api/sessions/search`)
-  instead of titles only. Add each route to `rest::ROUTES` first. A route a Hermes lacks gets a plain message
-  ("This Hermes doesn't offer …; update"), no command-line fallback (decided 2026-12-03).
 - **Artifacts** (requested 2026-12-03; research and pitch in the session notes): sessions on any model, and
   Claude Code, make Markdown, PDF and interactive HTML artifacts; pin one in Talaria so it is always there;
   scheduled tasks refresh them (dashboards); reach goal, a bridge giving an artifact controlled access to
@@ -72,6 +65,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Terminal flows onto the dashboard API (chosen 2026-12-03, ADR 0014 amendment): device-code provider sign-ins inside Talaria on any profile; a custom endpoint form (check, pick a model, make default, remove); MCP servers added from Hermes's catalog; full-text session search with snippets. Project tools can run an action in the background (`"background": true`), its state under the project.
 - Project tools in the project menu (requested 2026-12-03, ADR 0015): dev-environment runners configured in the user's own `project-tools.json`, found by a marker, called by a pinned program, each action in a titled terminal; the project menu regrouped in sections with icons and colours behind Appearance….
 - Hermes's dashboard REST API (ADR 0014, requested 2026-12-03): `talaria_gateway::rest` with a ticket process per connection (local or over ssh), profile-scoped requests and a route check against the saved route list and a running Hermes. Scheduled tasks moved onto it entirely: whole prompts, model and folder at creation, edits, Run now and Stop, for remote profiles too; the `hermes cron` command-line path (ADR 0013) is gone. `scripts/fake_ssh.py` now strips ssh's quotes and passes stdin through.
 - Session ⋯ menu (requested 2026-12-03): sidebar sessions open a sectioned menu under the row (Dismiss from card / Keep on card; Pin, Archive; Delete…, asking twice) instead of hover buttons; built on a shared `root/row_menu.rs` panel so more actions are one item or section away. `TALARIA_DEMO_MENU=session` shows it.
