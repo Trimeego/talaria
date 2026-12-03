@@ -218,6 +218,16 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             ..Default::default()
         }));
         let _ = ui.send(UiUpdate::Rex(Box::new(|v| v.set(demo_terminals()))));
+        // `TALARIA_DEMO_MENU=terminal`: one of Talaria's own terminals, its ⋯ menu open.
+        if std::env::var("TALARIA_DEMO_MENU").as_deref() == Ok("terminal") {
+            let _ = ui.send(UiUpdate::Rex(Box::new(|v| {
+                let mut t = talaria_rex::Terminal::new("talaria:demo", "talaria");
+                t.title = "zsh".into();
+                t.cwd = Some("/w/kraft".into());
+                t.panes = vec!["demo".into(), "demo2".into()];
+                v.set_embedded(talaria_rex::Terminals { list: vec![t] });
+            })));
+        }
         demo_tools(&ui);
         if std::env::var_os("TALARIA_SHOW_TERMINAL").is_some() {
             crate::backend::start_embedded(ui.clone());

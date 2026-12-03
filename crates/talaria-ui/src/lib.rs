@@ -398,6 +398,8 @@ pub struct Model {
     pub rex: talaria_core::terminals::RexView,
     /// The block id of the Talaria terminal in the main pane (shown while no session is selected).
     pub terminal: Option<String>,
+    /// The session open before a terminal took the main pane: it comes back when the terminal ends.
+    return_to: Option<String>,
     /// How each of Talaria's terminals lays out its panes, by block id (ADR 0012).
     pub panes: std::collections::BTreeMap<String, talaria_core::panes::PaneTree>,
     /// A split asked for and not yet listed by the host: terminal, pane beside, direction.
@@ -421,6 +423,7 @@ impl Model {
             tools: Default::default(),
             rex: Default::default(),
             terminal: None,
+            return_to: None,
             panes: Default::default(),
             pending_split: None,
             actions,
@@ -445,6 +448,13 @@ impl Model {
             .map(|t| (t.block_id.clone(), t.panes.clone()))
             .collect();
         self.panes.retain(|b, _| live.iter().any(|(l, _)| l == b));
+        // The shown terminal was listed and is gone: its program exited, or it was ended elsewhere.
+        // (A terminal just opened is not listed yet, so it is left alone.)
+        if let Some(b) = self.terminal.clone() {
+            if before.contains_key(&b) && !self.panes.contains_key(&b) {
+                self.terminal_gone(&b);
+            }
+        }
         for (block, panes) in live {
             let tree = self.panes.entry(block.clone()).or_default();
             let pending = self
@@ -523,12 +533,42 @@ impl Model {
         self.rex.mark_seen(block_id);
         self.terminal = Some(block_id.to_owned());
         if !self.view.panes.docks() {
+            if let Some(s) = self.state.selected.clone() {
+                self.return_to = Some(s);
+            }
             self.state.selected = None;
             self.state.manage.panel = None;
             self.discard_abandoned();
         }
         cx.emit(Changed);
         cx.notify();
+    }
+
+    /// Ends one of Talaria's own terminals (every pane) and closes its place at once, without
+    /// waiting for the host's next list.
+    pub fn end_terminal(&mut self, block: &str, cx: &mut Context<Self>) {
+        self.dispatch(Action::CloseTerminal(block.to_owned()));
+        self.terminal_gone(block);
+        cx.emit(Changed);
+        cx.notify();
+    }
+
+    /// A terminal ended (ended here, or its program exited): if it was on screen, its place closes.
+    /// In the main pane the session open before it comes back; a docked layout loses its dock.
+    fn terminal_gone(&mut self, block: &str) {
+        if self.terminal.as_deref() != Some(block) {
+            return;
+        }
+        self.terminal = None;
+        let back = self.return_to.take();
+        if !self.view.panes.docks()
+            && self.state.selected.is_none()
+            && self.state.manage.panel.is_none()
+        {
+            if let Some(id) = back {
+                self.dispatch(Action::Select(id));
+            }
+        }
     }
 
     /// The terminal on screen, if one is: the docked one, or the one in the main pane.
@@ -837,5 +877,25 @@ mod pane_tests {
         m.rex.set_embedded(Default::default());
         m.sync_panes();
         assert!(m.panes.is_empty());
+    }
+
+    #[test]
+    fn a_shown_terminal_that_ends_gives_the_pane_back() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut m = Model::new(tx);
+        m.state.selected = Some("s1".into());
+        // Shown before the host lists it: nothing closes.
+        m.terminal = Some("talaria:a".into());
+        m.return_to = m.state.selected.take();
+        m.sync_panes();
+        listed(&mut m, &["a"]);
+        assert_eq!(m.terminal.as_deref(), Some("talaria:a"));
+        while rx.try_recv().is_ok() {}
+        // Its program exits: the session comes back.
+        m.rex.set_embedded(Default::default());
+        m.sync_panes();
+        assert_eq!(m.terminal, None);
+        assert!(std::iter::from_fn(|| rx.try_recv().ok())
+            .any(|d| matches!(d.action, Action::Select(ref id) if id == "s1")));
     }
 }

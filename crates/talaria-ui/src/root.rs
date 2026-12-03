@@ -2134,24 +2134,17 @@ impl Root {
         if !panes.docks() {
             return conversation.into_any_element();
         }
-        let block = self.model.read(cx).terminal.clone();
-        let dock = block
+        // No terminal (none opened yet, or the last one ended): no dock, the conversation takes
+        // the window.
+        let Some(dock) = self
+            .model
+            .read(cx)
+            .terminal
+            .clone()
             .and_then(|b| self.terminal_pane(&b, cx))
-            .unwrap_or_else(|| {
-                div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap_1()
-                    .px_6()
-                    .text_sm()
-                    .text_color(THEME.muted)
-                    .child("No terminal here yet.")
-                    .child("Open one from a project (New terminal), or pick one of Talaria's terminals in the sidebar.")
-                    .into_any_element()
-            });
+        else {
+            return conversation.into_any_element();
+        };
         let place = div()
             .flex_none()
             .min_w_0()

@@ -68,3 +68,13 @@ The TRD says nothing about panes.
 - The divider between the conversation and a docked terminal (Layouts, stage 3) is a separate item and
   stays on hold.
 - Synthetic mouse events do not reach the window, so dragging a divider is checked by hand.
+
+## Amendment: ending a terminal from the sidebar (2026-12-03)
+
+End moved from the terminal's header to its sidebar row's ⋯ menu ("End terminal", or "End terminal (N
+panes)"; a second click within four seconds confirms). Ending it, or its program exiting, closes its place
+in the window: in the main pane the session open before the terminal comes back; in a split or stacked
+layout the dock closes and the conversation takes the window, rather than showing an empty or dead
+terminal until the user picks something else. A terminal just opened is not closed for being missing from
+the host's list; only one that was listed and then disappears. Rex's terminals have no End: they belong to
+Rex.

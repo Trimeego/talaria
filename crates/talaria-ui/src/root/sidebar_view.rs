@@ -2150,8 +2150,35 @@ impl Root {
         let embedded = talaria_rex::is_embedded(&t.block_id);
         let shown = self.model.read(cx).shown_terminal() == Some(t.block_id.as_str());
         let panes = t.panes.len();
-        div()
+        // Talaria's own terminals have a ⋯ menu (End); Rex's belong to Rex.
+        let menu_key = format!("t-{indent}-{}", t.block_id);
+        let demo_open = self.session_menu_open.is_none()
+            && std::env::var("TALARIA_DEMO_MENU").as_deref() == Ok("terminal");
+        let menu_open =
+            embedded && (demo_open || self.session_menu_open.as_deref() == Some(menu_key.as_str()));
+        let menu = menu_open.then(|| self.terminal_menu(&t.block_id, panes, indent, cx));
+        let more = embedded.then(|| {
+            let key = menu_key.clone();
+            icon_button(format!("term-more-{menu_key}"), "ellipsis", menu_open)
+                .size(px(20.))
+                // Floats over the row's right edge: it takes no layout space.
+                .absolute()
+                .top(px(5.))
+                .right_2()
+                .bg(THEME.panel)
+                .when(!menu_open, |d| {
+                    d.invisible().group_hover("terminal-row", |s| s.visible())
+                })
+                .tooltip(tip("Terminal actions"))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_session_menu(&key, cx)
+                }))
+        });
+        let line = div()
             .id(SharedString::from(format!("t-{indent}-{}", t.block_id)))
+            .group("terminal-row")
+            .relative()
             .cursor_pointer()
             .when(shown, |d| d.bg(THEME.panel))
             .pl(px(12. + indent))
@@ -2216,6 +2243,7 @@ impl Root {
             )
             .when(!embedded, |d| d.tooltip(tip("Open in Rex")))
             .when(panes > 1, |d| d.tooltip(tip(format!("{panes} panes"))))
+            .children(more)
             .on_click(move |_, _, cx| {
                 model.update(cx, |m, cx| {
                     if embedded {
@@ -2226,8 +2254,66 @@ impl Root {
                     m.dispatch(Action::FocusTerminal(target.clone()));
                     cx.notify();
                 })
-            })
-            .into_any_element()
+            });
+        match menu {
+            None => line.into_any_element(),
+            Some(menu) => div()
+                .flex()
+                .flex_col()
+                .child(line)
+                .child(menu)
+                .into_any_element(),
+        }
+    }
+
+    /// A Talaria terminal's ⋯ menu: End (every pane), which asks for a second click that expires.
+    /// Ending it closes its place in the window.
+    fn terminal_menu(
+        &self,
+        block: &str,
+        panes: usize,
+        indent: f32,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        use super::row_menu::{panel, Item, Section};
+        let confirming = self.confirm_end.as_deref() == Some(block);
+        let label = match (confirming, panes) {
+            (true, n) if n > 1 => format!("Click again to end all {n} panes"),
+            (true, _) => "Click again to end it".to_owned(),
+            (false, n) if n > 1 => format!("End terminal ({n} panes)"),
+            (false, _) => "End terminal".to_owned(),
+        };
+        let b = block.to_owned();
+        let end = Item::new(
+            format!("tm-end-{indent}-{block}"),
+            label,
+            cx.listener(move |this, _, _, cx| {
+                if this.confirm_end.as_deref() == Some(b.as_str()) {
+                    this.confirm_end = None;
+                    this.session_menu_open = None;
+                    this.model.update(cx, |m, cx| m.end_terminal(&b, cx));
+                } else {
+                    this.confirm_end = Some(b.clone());
+                    // The confirmation expires.
+                    let b2 = b.clone();
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_secs(4))
+                            .await;
+                        let _ = this.update(cx, |t, cx| {
+                            if t.confirm_end.as_deref() == Some(b2.as_str()) {
+                                t.confirm_end = None;
+                                cx.notify();
+                            }
+                        });
+                    })
+                    .detach();
+                }
+                cx.notify();
+            }),
+        )
+        .danger();
+        panel(indent, vec![Section::new(None, vec![end])])
     }
 
     /// Under an entered project's title: open a terminal, or Claude Code, in its folder.

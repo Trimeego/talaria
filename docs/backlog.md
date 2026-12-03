@@ -65,6 +65,8 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- End a terminal from its sidebar row's ⋯ menu; an ended terminal's pane (or dock) closes (requested 2026-12-03, ADR 0012 amendment).
+
 - Background runs keep their warnings, and offer to rebuild an out-of-date program (requested 2026-12-03, ADR 0015 amendment).
 
 - Usage and cost (2026-12-03, ADR 0014 amendment): a Usage screen (7/30/90 days: cost, tokens, sessions, model calls, a bar per day, models, Hermes's own work, tools) and tokens, cost and context in the session header.

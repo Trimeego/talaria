@@ -11,7 +11,6 @@ use crate::{
     icons::icon,
     terminal_view::TerminalView,
     theme::{MONO, THEME},
-    Action,
 };
 
 /// What a divider carries while it is dragged: its terminal and its split.
@@ -228,45 +227,6 @@ impl Root {
             let i = panes.iter().position(|p| p == active).map_or(1, |i| i + 1);
             format!("Pane {i} of {n}, zoomed")
         });
-        let confirming = self.confirm_end.as_deref() == Some(block);
-        let (b2, model) = (block.to_owned(), self.model.clone());
-        let end = div()
-            .id("term-end")
-            .cursor_pointer()
-            .px_2()
-            .py(px(2.))
-            .rounded_md()
-            .text_xs()
-            .text_color(if confirming { THEME.error } else { THEME.muted })
-            .hover(|d| d.bg(THEME.panel))
-            .child(match (confirming, n) {
-                (true, n) if n > 1 => format!("Click again to end all {n} panes"),
-                (true, _) => "Click again to end it".to_owned(),
-                _ => "End".to_owned(),
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if this.confirm_end.as_deref() == Some(b2.as_str()) {
-                    this.confirm_end = None;
-                    model.read(cx).dispatch(Action::CloseTerminal(b2.clone()));
-                } else {
-                    this.confirm_end = Some(b2.clone());
-                    // The confirmation expires.
-                    let b3 = b2.clone();
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_secs(4))
-                            .await;
-                        let _ = this.update(cx, |t, cx| {
-                            if t.confirm_end.as_deref() == Some(b3.as_str()) {
-                                t.confirm_end = None;
-                                cx.notify();
-                            }
-                        });
-                    })
-                    .detach();
-                }
-                cx.notify();
-            }));
         let button = |id: &'static str, glyph: &'static str, label: &'static str| {
             div()
                 .id(id)
@@ -332,7 +292,6 @@ impl Root {
                     cx.listener(|this, _, _, cx| this.with_shown_panes(cx, PaneTree::toggle_zoom)),
                 ))
             })
-            .child(end)
             .into_any_element()
     }
 
