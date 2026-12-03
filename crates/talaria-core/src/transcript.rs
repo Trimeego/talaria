@@ -273,16 +273,28 @@ impl Transcript {
                 }
                 "tool" => {
                     let key = t.key();
+                    // A stored result is often a whole JSON reply: it belongs in the expandable
+                    // output, not the row's one-line summary.
+                    let one_line =
+                        !text.is_empty() && !text.contains('\n') && text.chars().count() <= 120;
                     t.rows.push(Row::Tool {
                         key,
                         tool_id: m.tool_call_id.clone().unwrap_or_default(),
-                        name: m.name.clone().unwrap_or_default(),
+                        name: m
+                            .name
+                            .clone()
+                            .filter(|n| !n.is_empty())
+                            .unwrap_or_else(|| "tool".to_owned()),
                         context: m.context.clone(),
                         state: ToolState::Done,
                         percent: None,
-                        summary: (!text.is_empty()).then_some(text.clone()),
+                        summary: one_line.then(|| text.clone()),
                         diff: None,
-                        args: None,
+                        args: m
+                            .args
+                            .as_ref()
+                            .filter(|a| !a.is_empty())
+                            .and_then(|a| serde_json::to_string_pretty(a).ok()),
                         output: (!text.is_empty()).then(|| cap_output(&text)),
                         duration_s: None,
                         failed: looks_failed(&text),
@@ -1012,6 +1024,45 @@ mod tests {
             r,
             Row::Assistant { open: true, .. } | Row::Reasoning { open: true, .. }
         )));
+    }
+
+    #[test]
+    fn a_stored_tool_row_keeps_raw_output_out_of_its_summary() {
+        let raw = "{\"output\": \"line one\\nline two\", \"exit_code\": 0, \"error\": null, \"padding\": \"................................................................................\"}";
+        let msgs: Vec<TranscriptMessage> = serde_json::from_value(serde_json::json!([
+            { "role": "tool", "tool_call_id": "tc", "content": raw },
+            { "role": "tool", "name": "terminal", "tool_call_id": "tc2",
+              "context": "ls -la", "args": { "command": "ls -la" } }
+        ]))
+        .unwrap();
+        let t = Transcript::from_messages(&msgs);
+        let Row::Tool {
+            name,
+            summary,
+            output,
+            ..
+        } = &t.rows[0]
+        else {
+            panic!()
+        };
+        assert_eq!(name, "tool", "a nameless row still reads as a tool");
+        assert_eq!(
+            summary, &None,
+            "a long JSON reply is not the one-line summary"
+        );
+        assert!(output.as_deref().is_some_and(|o| o.contains("exit_code")));
+        let Row::Tool {
+            name,
+            args,
+            context,
+            ..
+        } = &t.rows[1]
+        else {
+            panic!()
+        };
+        assert_eq!(name, "terminal");
+        assert_eq!(context.as_deref(), Some("ls -la"));
+        assert!(args.as_deref().is_some_and(|a| a.contains("\"command\"")));
     }
 
     #[test]

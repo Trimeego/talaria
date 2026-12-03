@@ -1590,6 +1590,19 @@ fn apply_snapshot(ui: &Ui, id: &str, snap: CanonicalSnapshot) {
     }));
 }
 
+/// A snapshot read only for its state (revision, generation, prompts): an open session keeps the
+/// transcript it is following live, which a rebuild from stored rows would lose mid-turn.
+fn apply_snapshot_keeping_rows(ui: &Ui, id: &str, snap: CanonicalSnapshot) {
+    let id = id.to_owned();
+    let _ = ui.send(UiUpdate::new(move |s| {
+        let v = s.session_mut(&id);
+        let keep = v
+            .resumed
+            .then_some(talaria_gateway::supervisor::SnapshotReason::Reattached);
+        v.apply_snapshot(&snap, keep)
+    }));
+}
+
 fn settled(outcome: SubmitOutcome) -> Settled {
     match outcome {
         SubmitOutcome::Admitted(a) => Settled::Admitted {
@@ -1671,7 +1684,7 @@ async fn edit(sup: &Supervisor, ui: &Ui, id: &str, m: Mutation) -> Option<serde_
     let (revision, generation) = match sup.open_session(id).await {
         Ok(snap) => {
             let r = (snap.revision, Some(snap.execution_generation));
-            apply_snapshot(ui, id, snap);
+            apply_snapshot_keeping_rows(ui, id, snap);
             r
         }
         Err(e) => {
@@ -2348,9 +2361,19 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             persist(&ui);
         }
         Action::Select(id) => {
+            // A session this connection already resumed keeps following its events while it is not
+            // shown: resuming it again would rebuild its transcript from stored rows mid-turn.
+            let (tx, rx) = tokio::sync::oneshot::channel();
             let sel = id.clone();
-            let _ = ui.send(UiUpdate::new(move |s| s.select(&sel)));
-            open(sup, &ui, &id).await;
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.select(&sel);
+                let _ = tx.send(s.open.get(&sel).is_some_and(|v| v.resumed));
+            }));
+            if rx.await.unwrap_or(false) {
+                refresh_session_usage(sup, &ui, &id).await;
+            } else {
+                open(sup, &ui, &id).await;
+            }
         }
         Action::NewSession { cwd } => {
             create_session(sup, &ui, cwd).await;

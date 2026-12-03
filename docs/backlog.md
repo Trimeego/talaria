@@ -65,6 +65,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Returning to a session mid-turn no longer rebuilds it from raw stored rows (tool output as JSON, live thinking frozen, rows doubled at the turn's end); stored tool rows use Hermes's display projection (reported 2026-12-03).
 - End a terminal from its sidebar row's ⋯ menu; an ended terminal's pane (or dock) closes (requested 2026-12-03, ADR 0012 amendment).
 
 - Background runs keep their warnings, and offer to rebuild an out-of-date program (requested 2026-12-03, ADR 0015 amendment).

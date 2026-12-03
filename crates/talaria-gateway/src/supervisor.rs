@@ -384,6 +384,9 @@ fn resume_params(session_id: &str, omit_messages: bool) -> CanonicalResumeParams
     CanonicalResumeParams {
         session_id: session_id.to_owned(),
         omit_messages,
+        // The shared gateway's `messages` are the model's raw rows (a tool row is its raw output, with
+        // no name); `display_messages` are the rows as Hermes's own renderers draw them.
+        display_projection: !omit_messages,
         ..Default::default()
     }
 }

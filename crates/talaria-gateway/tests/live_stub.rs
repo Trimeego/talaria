@@ -498,6 +498,16 @@ async fn export_branch_and_rewind_work_on_a_real_gateway() {
         .find(|m| m.role == "user")
         .and_then(|m| m.row_id)
         .expect("a user message with a row id");
+    // Talaria draws Hermes's display rows; rewind and branch name a user row by the id they carry.
+    let shown = snap.display_messages.as_ref().expect("display rows");
+    assert_eq!(
+        shown
+            .iter()
+            .find(|m| m.role == "user")
+            .and_then(|m| m.row_id),
+        Some(first_user),
+        "a display row keeps its row id"
+    );
 
     let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/live");
     for format in ["md", "json", "html"] {

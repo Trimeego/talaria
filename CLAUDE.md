@@ -58,6 +58,7 @@ Live fixtures come from a throwaway `HERMES_HOME`: look at them before committin
 - One `input_id` per user intent, generated once. After an uncertain ACK resend the identical `prompt.submit` (same `input_id`): the gateway dedupes by it (ADR 0003). Use `prompt.receipt` only when an `admission_id` is known.
 - Canonical approvals and clarifies are events (`approval.request`, `clarify.request`), answered by `approval.respond` / `clarify.respond` with a `PromptRef` (session, prompt_id, generation).
 - Reconnect: `attach --recover`, re-dial, `session.resume`, `session.events.since`; re-render open prompts from replay.
+- Resume with messages asks `display_projection` and draws `display_messages` (the shared gateway's `messages` are raw model rows: a tool row is its raw output with no name); display rows keep `row_id`. A session this connection already resumed is not resumed again when selected (its events keep arriving while it is not shown), and an edit's pre-read keeps the live transcript: a rebuild mid-turn loses the turn's live rows.
 - Merge refreshes over local state; reject out-of-order responses with generation counters.
 - Keep durable session id, runtime id and lineage root distinct.
 - Metadata edits use `session.mutate` with an expected revision; on conflict re-snapshot.

@@ -417,7 +417,9 @@ impl SessionView {
         let dropped_queued = self.inputs.len() != before;
 
         if with_messages {
-            self.transcript = Transcript::from_messages(&snap.messages);
+            // Hermes's display rows when it sent them (tool rows named, with their arguments).
+            let rows = snap.display_messages.as_deref().unwrap_or(&snap.messages);
+            self.transcript = Transcript::from_messages(rows);
             for i in &self.inputs {
                 let delivery = match &i.status {
                     InputStatus::Sending => Delivery::Sending,
@@ -685,6 +687,18 @@ mod tests {
             } if id == input_id => Some(delivery.clone()),
             _ => None,
         })
+    }
+
+    #[test]
+    fn a_snapshot_draws_hermess_display_rows_when_it_sent_them() {
+        let snap = snap_with(|v| {
+            v["messages"] = json!([{ "role": "tool", "tool_call_id": "tc", "content": "{\"output\": \"raw\"}" }]);
+            v["display_messages"] =
+                json!([{ "role": "tool", "tool_call_id": "tc", "name": "terminal" }]);
+        });
+        let mut v = SessionView::new("s1");
+        v.apply_snapshot(&snap, None);
+        assert!(matches!(&v.transcript.rows[..], [Row::Tool { name, .. }] if name == "terminal"));
     }
 
     #[test]
