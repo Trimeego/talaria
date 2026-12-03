@@ -170,6 +170,7 @@ fn main() {
             }
             let mut seen = talaria_core::attention::Seen::default();
             let mut terminals_seen = talaria_core::attention::TerminalsSeen::default();
+            let mut replies_seen = talaria_core::attention::RepliesSeen::default();
             cx.spawn(async move |cx| {
                 while let Some(update) = ui_rx.recv().await {
                     let done = model
@@ -258,9 +259,10 @@ fn main() {
                                 let fresh = seen.new_since(&waiting);
                                 let terminals = terminal_items(m);
                                 let fresh_terminals = terminals_seen.new_since(&terminals);
+                                let busy = talaria_core::attention::busy(m.all_states());
+                                let fresh_replies = replies_seen.new_since(&busy);
                                 #[cfg(target_os = "macos")]
                                 {
-                                    let busy = talaria_core::attention::busy(m.all_states());
                                     macos::update(&waiting, &busy, &terminals);
                                     // Only when the window is not in front: otherwise the card is right there.
                                     if cx.active_window().is_none() {
@@ -268,9 +270,10 @@ fn main() {
                                             macos::notify(&fresh);
                                         }
                                         macos::notify_terminals(&fresh_terminals);
+                                        macos::notify_unseen(&fresh_replies);
                                     }
                                 }
-                                let _ = (fresh, fresh_terminals, terminals, cx);
+                                let _ = (fresh, fresh_terminals, fresh_replies, terminals, cx);
                             })
                         });
                     if done.is_err() {

@@ -405,34 +405,6 @@ pub fn notify(fresh: &[Waiting]) {
     if std::env::var_os("TALARIA_DEMO").is_some() {
         eprintln!("notifying about {} prompt(s)", fresh.len());
     }
-    let center = UNUserNotificationCenter::currentNotificationCenter();
-    let post = |id: String, title: &str, subtitle: &str, target: Option<&Waiting>| {
-        let content = UNMutableNotificationContent::new();
-        content.setTitle(&NSString::from_str(title));
-        content.setSubtitle(&NSString::from_str(subtitle));
-        content.setBody(&NSString::from_str("Open Talaria to answer."));
-        if let Some(w) = target {
-            content.setThreadIdentifier(&NSString::from_str(&w.session_id));
-            let info: Retained<NSDictionary<NSString, objc2::runtime::AnyObject>> =
-                NSDictionary::from_retained_objects(
-                    &[&*NSString::from_str("target")],
-                    &[Retained::into_super(Retained::into_super(encode(
-                        &w.profile,
-                        &w.session_id,
-                    )))],
-                );
-            // userInfo is typed loosely (`[AnyHashable: Any]`); a string-keyed dictionary is one.
-            let info: Retained<NSDictionary<objc2::runtime::AnyObject, objc2::runtime::AnyObject>> =
-                unsafe { Retained::cast_unchecked(info) };
-            unsafe { content.setUserInfo(&info) };
-        }
-        let req = UNNotificationRequest::requestWithIdentifier_content_trigger(
-            &NSString::from_str(&id),
-            &content,
-            None,
-        );
-        center.addNotificationRequest_withCompletionHandler(&req, None);
-    };
     if fresh.len() > 2 {
         let sessions: std::collections::HashSet<_> =
             fresh.iter().map(|w| (&w.profile, &w.session_id)).collect();
@@ -440,6 +412,7 @@ pub fn notify(fresh: &[Waiting]) {
             "talaria-summary".into(),
             &format!("{} prompts are waiting for you", fresh.len()),
             &format!("in {} session(s)", sessions.len()),
+            "Open Talaria to answer.",
             None,
         );
         return;
@@ -453,29 +426,112 @@ pub fn notify(fresh: &[Waiting]) {
             format!("{}:{}:{}", w.profile, w.session_id, w.prompt_id),
             heading,
             &w.title,
-            Some(w),
+            "Open Talaria to answer.",
+            Some((&w.profile, &w.session_id)),
         );
     }
 }
 
-/// Posts a notification per terminal that started waiting (only while the window is not focused).
-/// It names the terminal and the kind of wait, never the program's message.
+/// Posts a notification per session that finished a turn the user has not looked at (only while
+/// the window is not focused). It names the session only, never the reply: notifications show on
+/// the lock screen and stay in Notification Center.
+pub fn notify_unseen(fresh: &[Busy]) {
+    let on = STATE.with(|s| s.borrow().as_ref().is_some_and(|s| s.notify));
+    if fresh.is_empty() {
+        return;
+    }
+    tracing::info!(
+        count = fresh.len(),
+        enabled = on,
+        "unseen reply notification"
+    );
+    if !on {
+        return;
+    }
+    if std::env::var_os("TALARIA_DEMO").is_some() {
+        eprintln!("notifying about {} unseen repl(ies)", fresh.len());
+    }
+    // A fresh id per finish, so a later reply in the same session notifies again.
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    if fresh.len() > 2 {
+        post(
+            format!("talaria-replies:{at}"),
+            &format!("{} sessions finished", fresh.len()),
+            "Replies you have not seen yet",
+            "Open Talaria to read them.",
+            None,
+        );
+        return;
+    }
+    for b in fresh {
+        post(
+            format!("reply:{}:{}:{at}", b.profile, b.session_id),
+            "Hermes finished",
+            &b.title,
+            "Click to read the reply.",
+            Some((&b.profile, &b.session_id)),
+        );
+    }
+}
+
+/// Posts one notification; a click opens `target` (profile, session), or just Talaria.
+fn post(id: String, title: &str, subtitle: &str, body: &str, target: Option<(&str, &str)>) {
+    let center = UNUserNotificationCenter::currentNotificationCenter();
+    let content = UNMutableNotificationContent::new();
+    content.setTitle(&NSString::from_str(title));
+    content.setSubtitle(&NSString::from_str(subtitle));
+    content.setBody(&NSString::from_str(body));
+    if let Some((profile, session_id)) = target {
+        content.setThreadIdentifier(&NSString::from_str(session_id));
+        let info: Retained<NSDictionary<NSString, objc2::runtime::AnyObject>> =
+            NSDictionary::from_retained_objects(
+                &[&*NSString::from_str("target")],
+                &[Retained::into_super(Retained::into_super(encode(
+                    profile, session_id,
+                )))],
+            );
+        // userInfo is typed loosely (`[AnyHashable: Any]`); a string-keyed dictionary is one.
+        let info: Retained<NSDictionary<objc2::runtime::AnyObject, objc2::runtime::AnyObject>> =
+            unsafe { Retained::cast_unchecked(info) };
+        unsafe { content.setUserInfo(&info) };
+    }
+    let req = UNNotificationRequest::requestWithIdentifier_content_trigger(
+        &NSString::from_str(&id),
+        &content,
+        None,
+    );
+    center.addNotificationRequest_withCompletionHandler(&req, None);
+}
+
+/// Posts a notification per terminal that started waiting or finished unseen (only while the window
+/// is not focused). It names the terminal and the kind of wait, never the program's message.
 pub fn notify_terminals(fresh: &[TerminalItem]) {
     let on = STATE.with(|s| s.borrow().as_ref().is_some_and(|s| s.notify));
-    if !on || fresh.is_empty() || rex_in_front() {
+    if !on || fresh.is_empty() {
         return;
     }
     let center = UNUserNotificationCenter::currentNotificationCenter();
     for t in fresh {
+        let embedded = talaria_rex::is_embedded(&t.block_id);
+        if !embedded && rex_in_front() {
+            continue; // the user is likely looking at it in Rex already
+        }
         let heading = match t.activity {
             TerminalActivity::NeedsYou(Some(Wait::Permission)) => "Approval needed in a terminal",
             TerminalActivity::NeedsYou(Some(Wait::Auth)) => "A terminal needs you to sign in",
+            TerminalActivity::Finished => "A terminal finished",
             _ => "A terminal is waiting for you",
         };
         let content = UNMutableNotificationContent::new();
         content.setTitle(&NSString::from_str(heading));
         content.setSubtitle(&NSString::from_str(&t.label));
-        content.setBody(&NSString::from_str("Click to open it in Rex."));
+        content.setBody(&NSString::from_str(if embedded {
+            "Click to open it in Talaria."
+        } else {
+            "Click to open it in Rex."
+        }));
         content.setThreadIdentifier(&NSString::from_str(&t.block_id));
         let info: Retained<NSDictionary<NSString, objc2::runtime::AnyObject>> =
             NSDictionary::from_retained_objects(

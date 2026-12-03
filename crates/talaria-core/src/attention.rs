@@ -185,13 +185,15 @@ pub fn terminals(
         .collect()
 }
 
-/// Remembers which terminal waits were already notified about (by terminal and report time).
+/// Remembers which terminal waits and unseen finishes were already notified about (by terminal and
+/// report time).
 #[derive(Debug, Default)]
 pub struct TerminalsSeen(HashSet<(String, String)>);
 
 impl TerminalsSeen {
+    /// Terminals that started waiting, or finished unseen, since the last call.
     pub fn new_since(&mut self, now: &[TerminalItem]) -> Vec<TerminalItem> {
-        let waiting: Vec<&TerminalItem> = now.iter().filter(|t| t.waiting()).collect();
+        let waiting: Vec<&TerminalItem> = now.iter().filter(|t| t.calls()).collect();
         let key = |t: &TerminalItem| (t.block_id.clone(), t.updated_at.clone());
         let fresh = waiting
             .iter()
@@ -199,6 +201,26 @@ impl TerminalsSeen {
             .map(|t| (*t).clone())
             .collect();
         self.0 = waiting.iter().map(|t| key(t)).collect();
+        fresh
+    }
+}
+
+/// Remembers which unseen replies were already notified about, so each finish notifies once. A
+/// session that was looked at and finishes again notifies again.
+#[derive(Debug, Default)]
+pub struct RepliesSeen(HashSet<(String, String)>);
+
+impl RepliesSeen {
+    /// The sessions in `busy` newly holding a reply the user has not seen.
+    pub fn new_since(&mut self, busy: &[Busy]) -> Vec<Busy> {
+        let unseen: Vec<&Busy> = busy.iter().filter(|b| b.unseen()).collect();
+        let key = |b: &Busy| (b.profile.clone(), b.session_id.clone());
+        let fresh = unseen
+            .iter()
+            .filter(|b| !self.0.contains(&key(b)))
+            .map(|b| (*b).clone())
+            .collect();
+        self.0 = unseen.iter().map(|b| key(b)).collect();
         fresh
     }
 }
@@ -297,6 +319,17 @@ mod tests {
             badge(&waiting([&a]), &b, &items).as_deref(),
             Some("3"),
             "a question, an unseen reply and a finished terminal"
+        );
+        let mut replies = RepliesSeen::default();
+        assert_eq!(replies.new_since(&b).len(), 1);
+        assert!(replies.new_since(&b).is_empty(), "once per finish");
+        assert!(replies.new_since(&[]).is_empty());
+        assert_eq!(replies.new_since(&b).len(), 1, "seen, then finished again");
+        let mut seen = TerminalsSeen::default();
+        assert_eq!(
+            seen.new_since(&items).len(),
+            1,
+            "a terminal that finished notifies"
         );
         rex.mark_seen("block:1");
         assert_eq!(
