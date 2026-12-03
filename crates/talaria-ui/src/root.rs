@@ -599,7 +599,10 @@ impl Root {
                 });
             }
             Some(p) if matches!(p.name.as_str(), "new" | "reset") && p.arg.is_empty() => {
-                model.read(cx).dispatch(Action::NewSession { cwd: None });
+                let m = model.read(cx);
+                m.dispatch(Action::NewSession {
+                    cwd: m.new_session_cwd(),
+                });
             }
             // The gateway's /help text is written for chat apps; the Commands screen is ours.
             Some(p) if matches!(p.name.as_str(), "help" | "commands") && p.arg.is_empty() => {
@@ -1112,8 +1115,16 @@ impl Root {
         .detach();
     }
 
-    /// Pin, archive and delete for one sidebar row, shown on hover. Delete asks twice.
-    fn row_actions(&self, r: &SessionRow, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+    /// A sidebar row's hover actions: its card action in a project (Dismiss, or Keep on card), and
+    /// for a listed session Pin, Archive and Delete. Delete asks twice.
+    fn row_actions(
+        &self,
+        id: &str,
+        title: &str,
+        row: Option<&SessionRow>,
+        card: Option<sidebar_view::CardMark>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
         let btn = |id: String, label: &str, color: gpui::Rgba| {
             div()
                 .id(SharedString::from(id))
@@ -1123,16 +1134,19 @@ impl Root {
                 .text_color(color)
                 .child(label.to_owned())
         };
-        let id = r.session_id.clone();
+        let id = id.to_owned();
         let confirming = self.confirm_delete.as_deref() == Some(id.as_str());
-        let (m1, i1, pinned) = (self.model.clone(), id.clone(), r.pinned);
+        let pinned = row.is_some_and(|r| r.pinned);
+        let (m1, i1) = (self.model.clone(), id.clone());
         let (m2, i2) = (self.model.clone(), id.clone());
-        let archived_title = if r.title.is_empty() {
+        let archived_title = if title.is_empty() {
             "Untitled".to_owned()
         } else {
-            r.title.clone()
+            title.to_owned()
         };
         let i3 = id.clone();
+        let card_title = archived_title.clone();
+        let ic = id.clone();
         div()
             .id(SharedString::from(format!("acts-{id}")))
             // Floats over the row's right edge: hidden actions take no layout space.
@@ -1150,74 +1164,104 @@ impl Root {
             .when(!confirming, |d| {
                 d.invisible().group_hover("session-row", |s| s.visible())
             })
-            .child(
-                btn(
-                    format!("pin-{id}"),
-                    if pinned { "Unpin" } else { "Pin" },
-                    THEME.muted,
-                )
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    m1.read(cx).dispatch(Action::Pin {
-                        session_id: i1.clone(),
-                        pinned: !pinned,
-                    })
-                }),
-            )
-            .child(
-                btn(format!("arch-{id}"), "Archive", THEME.muted).on_click(cx.listener(
-                    move |this, _, _, cx| {
+            .when_some(card, |d, card| {
+                let dismissed = card == sidebar_view::CardMark::Dismissed;
+                d.child(
+                    btn(
+                        format!("card-{id}"),
+                        if dismissed { "Keep on card" } else { "Dismiss" },
+                        THEME.muted,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        m2.read(cx).dispatch(Action::Archive {
-                            session_id: i2.clone(),
-                        });
-                        this.show_toast(
-                            format!("Archived “{archived_title}”"),
-                            Some(Action::Unarchive {
-                                session_id: i2.clone(),
-                            }),
-                            cx,
-                        );
-                    },
-                )),
-            )
-            .child(
-                btn(
-                    format!("del-{id}"),
-                    if confirming {
-                        "Delete for good?"
-                    } else {
-                        "Delete"
-                    },
-                    THEME.error,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    if this.confirm_delete.as_deref() == Some(i3.as_str()) {
-                        this.confirm_delete = None;
-                        this.model.read(cx).dispatch(Action::Delete {
-                            session_id: i3.clone(),
-                        });
-                    } else {
-                        this.confirm_delete = Some(i3.clone());
-                        // The second click is only good for a few seconds.
-                        let expiring = i3.clone();
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_secs(4))
-                                .await;
-                            let _ = this.update(cx, |t, cx| {
-                                if t.confirm_delete.as_deref() == Some(expiring.as_str()) {
-                                    t.confirm_delete = None;
-                                    cx.notify();
-                                }
+                        let ids = vec![ic.clone()];
+                        if dismissed {
+                            this.model
+                                .read(cx)
+                                .dispatch(Action::KeepOnCard { session_ids: ids });
+                        } else {
+                            this.model.read(cx).dispatch(Action::DismissFromCard {
+                                session_id: ic.clone(),
                             });
+                            this.show_toast(
+                                format!("Took “{card_title}” off the card"),
+                                Some(Action::KeepOnCard { session_ids: ids }),
+                                cx,
+                            );
+                        }
+                    })),
+                )
+            })
+            .when(row.is_some(), |d| {
+                d.child(
+                    btn(
+                        format!("pin-{id}"),
+                        if pinned { "Unpin" } else { "Pin" },
+                        THEME.muted,
+                    )
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        m1.read(cx).dispatch(Action::Pin {
+                            session_id: i1.clone(),
+                            pinned: !pinned,
                         })
-                        .detach();
-                    }
-                    cx.notify();
-                })),
-            )
+                    }),
+                )
+                .child(
+                    btn(format!("arch-{id}"), "Archive", THEME.muted).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            m2.read(cx).dispatch(Action::Archive {
+                                session_id: i2.clone(),
+                            });
+                            this.show_toast(
+                                format!("Archived “{archived_title}”"),
+                                Some(Action::Unarchive {
+                                    session_id: i2.clone(),
+                                }),
+                                cx,
+                            );
+                        },
+                    )),
+                )
+                .child(
+                    btn(
+                        format!("del-{id}"),
+                        if confirming {
+                            "Delete for good?"
+                        } else {
+                            "Delete"
+                        },
+                        THEME.error,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if this.confirm_delete.as_deref() == Some(i3.as_str()) {
+                            this.confirm_delete = None;
+                            this.model.read(cx).dispatch(Action::Delete {
+                                session_id: i3.clone(),
+                            });
+                        } else {
+                            this.confirm_delete = Some(i3.clone());
+                            // The second click is only good for a few seconds.
+                            let expiring = i3.clone();
+                            cx.spawn(async move |this, cx| {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_secs(4))
+                                    .await;
+                                let _ = this.update(cx, |t, cx| {
+                                    if t.confirm_delete.as_deref() == Some(expiring.as_str()) {
+                                        t.confirm_delete = None;
+                                        cx.notify();
+                                    }
+                                });
+                            })
+                            .detach();
+                        }
+                        cx.notify();
+                    })),
+                )
+            })
     }
 
     fn blocks(blocks: &[Block], prefix: &str) -> gpui::Div {
@@ -2622,9 +2666,10 @@ impl gpui::Render for Root {
                 cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| this.on_shortcut(ev, cx)),
             )
             .on_action(cx.listener(|this, _: &crate::actions::NewSession, _, cx| {
-                this.model
-                    .read(cx)
-                    .dispatch(Action::NewSession { cwd: None })
+                let m = this.model.read(cx);
+                m.dispatch(Action::NewSession {
+                    cwd: m.new_session_cwd(),
+                })
             }))
             .on_action(
                 cx.listener(|this, _: &crate::actions::NewSessionInFolder, _, cx| {

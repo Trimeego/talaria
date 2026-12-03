@@ -33,6 +33,17 @@ struct Line<'a> {
     row: Option<&'a SessionRow>,
     /// The model it uses, for the icon the user chose for it.
     model: Option<&'a str>,
+    /// Where it stands with its project's card in the Projects overview (None outside projects).
+    card: Option<CardMark>,
+}
+
+/// A project session's place on its project's card, which decides its hover action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CardMark {
+    /// On the card: it can be dismissed.
+    OnCard,
+    /// Dismissed: it can be put back.
+    Dismissed,
 }
 
 impl<'a> Line<'a> {
@@ -45,6 +56,7 @@ impl<'a> Line<'a> {
             indent: 0.,
             row: Some(r),
             model: r.model.as_deref(),
+            card: None,
         }
     }
 }
@@ -173,7 +185,10 @@ impl Root {
                 icon_button("tb-new", "plus", false)
                     .tooltip(tip("New session  ⌘N"))
                     .on_click(move |_, _, cx| {
-                        new.read(cx).dispatch(Action::NewSession { cwd: None })
+                        let m = new.read(cx);
+                        m.dispatch(Action::NewSession {
+                            cwd: m.new_session_cwd(),
+                        })
                     }),
             )
             // The empty middle is where the window is dragged; a double click zooms it.
@@ -452,6 +467,7 @@ impl Root {
             indent,
             row,
             model,
+            card,
         } = line;
         // The open session's own model when it has one (what the header shows, and current after a
         // /model switch); otherwise the list's.
@@ -463,7 +479,8 @@ impl Root {
             .filter(|i| crate::icons::is_icon(i))
             .map(str::to_owned);
         let selected = self.model.read(cx).state.selected.as_deref() == Some(id);
-        let actions = row.map(|r| self.row_actions(r, cx));
+        let actions =
+            (row.is_some() || card.is_some()).then(|| self.row_actions(id, title, row, card, cx));
         let model = self.model.clone();
         let sid = id.to_owned();
         let title = if title.is_empty() {
@@ -540,6 +557,11 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let state = &self.model.read(cx).state;
+        let card = if talaria_core::projects::is_dismissed(s, &state.dismissed_sessions) {
+            CardMark::Dismissed
+        } else {
+            CardMark::OnCard
+        };
         let activity = state.activity_by_id(&s.id);
         let row = state
             .sessions
@@ -560,6 +582,7 @@ impl Root {
                 indent,
                 row: row.as_ref(),
                 model: model.as_deref(),
+                card: Some(card),
             },
             cx,
         )
@@ -867,6 +890,35 @@ impl Root {
                 }),
             ));
         }
+        // Clear the card after a busy stretch; the sessions stay inside the project.
+        let on_card: Vec<String> = {
+            let state = &self.model.read(cx).state;
+            talaria_core::projects::card_sessions(p, &state.dismissed_sessions)
+                .into_iter()
+                .map(|s| s.id.clone())
+                .collect()
+        };
+        if !on_card.is_empty() {
+            let id = p.id.clone();
+            let name = p.name.clone();
+            actions = actions.child(
+                link(format!("pda-{}", p.id), "Dismiss all from card").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.project_menu = None;
+                        this.model.read(cx).dispatch(Action::DismissAllFromCard {
+                            project_id: id.clone(),
+                        });
+                        this.show_toast(
+                            format!("Cleared {name}'s card"),
+                            Some(Action::KeepOnCard {
+                                session_ids: on_card.clone(),
+                            }),
+                            cx,
+                        );
+                    },
+                )),
+            );
+        }
         if !p.is_auto {
             let armed = self.confirm_project_delete.as_deref() == Some(p.id.as_str());
             let id = p.id.clone();
@@ -945,7 +997,7 @@ impl Root {
         )
     }
 
-    /// The Projects overview: each project with its few latest sessions.
+    /// The Projects overview: each project with the sessions on its card (all but those dismissed).
     fn projects_overview(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let projects = self.model.read(cx).state.projects.clone();
         let Some(projects) = projects else {
@@ -963,7 +1015,9 @@ impl Root {
                 out.push(self.project_editor(p, cx));
             }
             out.extend(self.job_cards(&p.folders, cx));
-            for s in &p.preview {
+            let dismissed = self.model.read(cx).state.dismissed_sessions.clone();
+            let shown = talaria_core::projects::card_sessions(p, &dismissed);
+            for s in &shown {
                 out.push(self.project_session_line(s, 14., cx));
             }
             // Terminals with something to say (working, waiting, failed, finished) show here too, and
@@ -977,7 +1031,7 @@ impl Root {
                 }
             }
             let more = p.session_count as usize;
-            if more > p.preview.len() {
+            if more > shown.len() {
                 let model = self.model.clone();
                 let id = p.id.clone();
                 out.push(

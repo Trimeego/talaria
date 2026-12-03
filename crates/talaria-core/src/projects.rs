@@ -197,6 +197,82 @@ pub fn parse_detail(v: &Value) -> Option<ProjectDetail> {
     Some(ProjectDetail { summary, repos })
 }
 
+/// How many sessions per project the overview asks Hermes for: enough that a session stays on its
+/// card until the user dismisses it, not only while it is one of the newest few.
+pub const CARD_LIMIT: u64 = 100;
+
+/// When dismissals start, sessions idle for longer than this begin dismissed (once per profile), so
+/// the cards do not fill with months of old sessions.
+pub const SEED_IDLE_SECS: f64 = 7.0 * 24.0 * 3600.0;
+
+/// Sessions the user took off their project's card, with each one's `last_active` when they did.
+/// Activity after that brings a session back.
+pub type Dismissed = std::collections::BTreeMap<String, f64>;
+
+/// Whether `s` is off its card: dismissed, and idle since.
+pub fn is_dismissed(s: &ProjectSession, dismissed: &Dismissed) -> bool {
+    dismissed.get(&s.id).is_some_and(|at| s.last_active <= *at)
+}
+
+/// What a project's card in the overview lists: every session Hermes sent that the user has not
+/// dismissed, newest first.
+pub fn card_sessions<'a>(p: &'a ProjectSummary, dismissed: &Dismissed) -> Vec<&'a ProjectSession> {
+    p.preview
+        .iter()
+        .filter(|s| !is_dismissed(s, dismissed))
+        .collect()
+}
+
+/// The first time dismissals apply to a profile: sessions idle since before `now - SEED_IDLE_SECS`
+/// start dismissed. Returns how many.
+pub fn seed_dismissed(projects: &[ProjectSummary], dismissed: &mut Dismissed, now: f64) -> usize {
+    let mut n = 0;
+    for s in projects.iter().flat_map(|p| &p.preview) {
+        if s.last_active < now - SEED_IDLE_SECS && !dismissed.contains_key(&s.id) {
+            dismissed.insert(s.id.clone(), s.last_active);
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Forgets dismissals of sessions no card lists any more (deleted, archived, or older than the
+/// newest [`CARD_LIMIT`]). One that comes back with new activity shows again anyway. Returns whether
+/// anything was forgotten.
+pub fn prune_dismissed(projects: &[ProjectSummary], dismissed: &mut Dismissed) -> bool {
+    let listed: std::collections::HashSet<&str> = projects
+        .iter()
+        .flat_map(|p| &p.preview)
+        .map(|s| s.id.as_str())
+        .collect();
+    let before = dismissed.len();
+    dismissed.retain(|id, _| listed.contains(id.as_str()));
+    dismissed.len() != before
+}
+
+/// The folder a new session starts in when the user did not pick one: the project the sidebar is in
+/// (Projects view), else the selected session's own folder when that is inside a project, else
+/// none (Hermes's default, which lands in Home). Hermes files sessions into projects by folder, so
+/// without this a session made with ⌘N inside a project never shows in it.
+pub fn new_session_folder(
+    projects: &[ProjectSummary],
+    entered: Option<&str>,
+    selected_cwd: Option<&str>,
+) -> Option<String> {
+    let real = |p: &&ProjectSummary| !p.is_home;
+    if let Some(id) = entered {
+        if let Some(p) = projects.iter().filter(real).find(|p| p.id == id) {
+            return p.path.clone().or_else(|| p.folders.first().cloned());
+        }
+    }
+    let cwd = selected_cwd?;
+    projects
+        .iter()
+        .filter(real)
+        .any(|p| p.folders.iter().any(|f| talaria_rex::is_under(cwd, f)))
+        .then(|| cwd.to_owned())
+}
+
 /// Hermes Desktop's project colours: twelve hues, 30° apart, at its saturation and lightness.
 pub fn swatches() -> Vec<String> {
     (0..12)
@@ -675,5 +751,100 @@ mod tests {
             ViewPrefs::default()
         );
         assert!(saved.contains("recent"));
+    }
+
+    fn ps(id: &str, at: f64) -> ProjectSession {
+        ProjectSession {
+            id: id.into(),
+            title: id.into(),
+            preview: None,
+            last_active: at,
+            model: None,
+        }
+    }
+
+    fn proj(
+        id: &str,
+        folders: &[&str],
+        home: bool,
+        sessions: Vec<ProjectSession>,
+    ) -> ProjectSummary {
+        ProjectSummary {
+            id: id.into(),
+            name: id.into(),
+            icon: None,
+            color: None,
+            path: folders.first().map(|f| f.to_string()),
+            folders: folders.iter().map(|f| f.to_string()).collect(),
+            is_auto: false,
+            is_home: home,
+            session_count: sessions.len() as u64,
+            last_active: 0.0,
+            preview: sessions,
+        }
+    }
+
+    #[test]
+    fn a_card_keeps_every_session_until_dismissed_and_activity_brings_one_back() {
+        let mut p = proj(
+            "p",
+            &["/w/p"],
+            false,
+            vec![ps("a", 50.0), ps("b", 40.0), ps("c", 30.0), ps("d", 20.0)],
+        );
+        let mut dismissed = Dismissed::new();
+        let ids = |p: &ProjectSummary, d: &Dismissed| -> Vec<String> {
+            card_sessions(p, d).iter().map(|s| s.id.clone()).collect()
+        };
+        // More than three: the fourth (yesterday's reminder) stays.
+        assert_eq!(ids(&p, &dismissed), ["a", "b", "c", "d"]);
+        dismissed.insert("d".into(), 20.0);
+        assert_eq!(ids(&p, &dismissed), ["a", "b", "c"]);
+        // New activity in the dismissed session puts it back.
+        p.preview[3].last_active = 60.0;
+        assert_eq!(ids(&p, &dismissed), ["a", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn seeding_dismisses_only_long_idle_sessions_and_pruning_forgets_unlisted_ones() {
+        let now = 1_000_000.0;
+        let list = vec![proj(
+            "p",
+            &["/w/p"],
+            false,
+            vec![
+                ps("new", now - 3600.0),
+                ps("old", now - SEED_IDLE_SECS - 1.0),
+            ],
+        )];
+        let mut d = Dismissed::new();
+        assert_eq!(seed_dismissed(&list, &mut d, now), 1);
+        assert!(d.contains_key("old") && !d.contains_key("new"));
+        d.insert("gone".into(), 1.0);
+        assert!(prune_dismissed(&list, &mut d));
+        assert!(!d.contains_key("gone") && d.contains_key("old"));
+        assert!(!prune_dismissed(&list, &mut d));
+    }
+
+    #[test]
+    fn a_new_session_starts_in_the_project_the_user_is_in() {
+        let list = vec![
+            proj("p", &["/w/p", "/w/p-extra"], false, vec![]),
+            proj(NO_PROJECT, &[], true, vec![]),
+        ];
+        // Inside a project: its primary folder.
+        assert_eq!(
+            new_session_folder(&list, Some("p"), None).as_deref(),
+            Some("/w/p")
+        );
+        // Home is not a folder to start in.
+        assert_eq!(new_session_folder(&list, Some(NO_PROJECT), None), None);
+        // Otherwise the selected session's folder, when a project owns it.
+        assert_eq!(
+            new_session_folder(&list, None, Some("/w/p-extra/src")).as_deref(),
+            Some("/w/p-extra/src")
+        );
+        assert_eq!(new_session_folder(&list, None, Some("/tmp/x")), None);
+        assert_eq!(new_session_folder(&list, None, None), None);
     }
 }

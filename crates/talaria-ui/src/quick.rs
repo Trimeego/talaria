@@ -60,9 +60,11 @@ pub fn open_quick_entry(cx: &mut App, model: Entity<Model>) {
                     window,
                     move |_, _, ev: &ComposerEvent, window, cx| match ev {
                         ComposerEvent::Submit(text) => {
-                            model
-                                .read(cx)
-                                .dispatch(Action::QuickEntry { text: text.clone() });
+                            let m = model.read(cx);
+                            m.dispatch(Action::QuickEntry {
+                                text: text.clone(),
+                                cwd: m.new_session_cwd(),
+                            });
                             window.remove_window();
                         }
                         ComposerEvent::Interrupt => window.remove_window(),

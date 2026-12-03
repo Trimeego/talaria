@@ -59,10 +59,15 @@ fn demo_projects(s: &mut talaria_core::app::AppState) {
                 "isNoProject": id == talaria_core::projects::NO_PROJECT, "path": null,
                 "sessionCount": count, "lastActive": 9.0, "repos": [], "previewSessions": preview })
     };
+    // Demo times are small numbers: without this the first tree would dismiss every session as idle.
+    s.cards_seeded = true;
+    // A dismissed session stays off Kraft's card (it is still listed inside the project).
+    s.dismissed_sessions.insert("k5".into(), 2.0);
     s.set_projects(&json!({ "active_id": "p_kraft", "projects": [
-        node("p_kraft", "Kraft", json!("rocket"), json!("hsl(210 70% 60%)"), false, 5,
+        node("p_kraft", "Kraft", json!("rocket"), json!("hsl(210 70% 60%)"), false, 6,
              json!([sess("ask", "Add retry to the uploader", 9.0), sess("bad", "Fix flaky CI test", 8.0),
-                    sess("k3", "Design the sync protocol", 4.0)])),
+                    sess("k3", "Design the sync protocol", 4.0), sess("k4", "Landing page copy", 3.0),
+                    sess("k5", "Fix the signup form", 2.0)])),
         node("p_atlas", "Atlas", json!("globe"), json!("hsl(150 55% 50%)"), false, 1,
              json!([sess("work", "Summarize the Q3 report", 7.0)])),
         node("/Users/demo/notes", "notes", Value::Null, Value::Null, true, 2,

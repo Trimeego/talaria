@@ -250,6 +250,8 @@ impl Hub {
                 s.drafts = ps.drafts.into_iter().collect();
                 s.inbox_seen = ps.inbox_seen;
                 s.dismissed_runs = ps.dismissed_runs;
+                s.dismissed_sessions = ps.dismissed_sessions;
+                s.cards_seeded = ps.cards_seeded;
             }));
         }
         self.forward(profile, sup.clone(), msgs);
@@ -1001,7 +1003,7 @@ async fn refresh_projects(sup: &Supervisor, ui: &Ui) {
     match rpc
         .call_raw(
             "projects.tree",
-            serde_json::json!({ "preview_limit": 3 }),
+            serde_json::json!({ "preview_limit": talaria_core::projects::CARD_LIMIT }),
             PROJECTS_TIMEOUT,
         )
         .await
@@ -1009,7 +1011,11 @@ async fn refresh_projects(sup: &Supervisor, ui: &Ui) {
         Ok(tree) => {
             let (tx, rx) = tokio::sync::oneshot::channel();
             let _ = ui.send(UiUpdate::new(move |s| {
-                s.set_projects(&tree);
+                if s.set_projects(&tree) {
+                    if let Some(p) = PERSIST.get() {
+                        let _ = p.send(PersistMsg::State(s.profile.clone(), s.persisted()));
+                    }
+                }
                 let _ = tx.send(s.entered_project.clone());
             }));
             if let Ok(Some(id)) = rx.await {
@@ -1817,8 +1823,8 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
                 let _ = ui.send(UiUpdate::new(move |s| s.prefill = Some((id, text))));
             }
         }
-        Action::QuickEntry { text } => {
-            if let Some(id) = create_session(sup, &ui, None).await {
+        Action::QuickEntry { text, cwd } => {
+            if let Some(id) = create_session(sup, &ui, cwd).await {
                 submit(sup, &ui, &id, text, None, false).await;
             }
         }
@@ -1971,6 +1977,24 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         }
         Action::SetReasoning { session_id, effort } => {
             edit_only(sup, &ui, &session_id, Mutation::Reasoning(effort)).await
+        }
+        Action::DismissFromCard { session_id } => {
+            let _ = ui.send(UiUpdate::new(move |s| s.dismiss_from_card(&session_id)));
+            persist(&ui);
+        }
+        Action::KeepOnCard { session_ids } => {
+            let _ = ui.send(UiUpdate::new(move |s| {
+                for id in &session_ids {
+                    s.keep_on_card(id);
+                }
+            }));
+            persist(&ui);
+        }
+        Action::DismissAllFromCard { project_id } => {
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.dismiss_all_from_card(&project_id);
+            }));
+            persist(&ui);
         }
         Action::DismissRun { job, session_id } => {
             let _ = ui.send(UiUpdate::new(move |s| {

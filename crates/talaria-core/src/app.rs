@@ -266,6 +266,10 @@ pub struct AppState {
     pub inbox_seen: Option<f64>,
     /// Per scheduled job, the run whose card the user dismissed (`job_cards`).
     pub dismissed_runs: std::collections::BTreeMap<String, String>,
+    /// Sessions the user took off their project's card (`projects::card_sessions`).
+    pub dismissed_sessions: crate::projects::Dismissed,
+    /// Whether long-idle sessions were dismissed once, when dismissals first applied to this profile.
+    pub cards_seeded: bool,
     /// The management screens (scheduled tasks, Inbox, skills, tools, MCP) for this profile.
     pub manage: crate::manage::Manage,
     /// Installing Hermes on this Mac, when the user asked for it after "not installed".
@@ -321,17 +325,98 @@ impl AppState {
             created_here: Default::default(),
             inbox_seen: None,
             dismissed_runs: Default::default(),
+            dismissed_sessions: Default::default(),
+            cards_seeded: false,
             manage: Default::default(),
             install: Default::default(),
             list_generation: 0,
         }
     }
 
-    /// A `projects.tree` result arrived.
-    pub fn set_projects(&mut self, tree: &serde_json::Value) {
+    /// A `projects.tree` result arrived. Returns whether the dismissed sessions changed (to save).
+    pub fn set_projects(&mut self, tree: &serde_json::Value) -> bool {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
+        self.set_projects_at(tree, now)
+    }
+
+    /// [`Self::set_projects`] at time `now` (seconds since the epoch). The first tree of a profile
+    /// dismisses long-idle sessions once; every tree forgets dismissals of sessions it no longer lists.
+    pub fn set_projects_at(&mut self, tree: &serde_json::Value, now: f64) -> bool {
         let (list, active) = crate::projects::parse_tree(tree);
+        let mut changed = false;
+        if !self.cards_seeded {
+            crate::projects::seed_dismissed(&list, &mut self.dismissed_sessions, now);
+            self.cards_seeded = true;
+            changed = true;
+        }
+        changed |= crate::projects::prune_dismissed(&list, &mut self.dismissed_sessions);
         self.projects = Some(list);
         self.active_project = active;
+        changed
+    }
+
+    /// Takes a session off its project's card until it has new activity.
+    pub fn dismiss_from_card(&mut self, session_id: &str) {
+        let at = self.project_session(session_id).map(|s| s.last_active);
+        if let Some(at) = at {
+            self.dismissed_sessions.insert(session_id.to_owned(), at);
+        }
+    }
+
+    /// Puts a dismissed session back on its project's card.
+    pub fn keep_on_card(&mut self, session_id: &str) {
+        self.dismissed_sessions.remove(session_id);
+    }
+
+    /// Takes every session off one project's card. Returns the ids dismissed (for Undo).
+    pub fn dismiss_all_from_card(&mut self, project_id: &str) -> Vec<String> {
+        let Some(p) = self.projects.iter().flatten().find(|p| p.id == project_id) else {
+            return Vec::new();
+        };
+        let shown: Vec<(String, f64)> = crate::projects::card_sessions(p, &self.dismissed_sessions)
+            .into_iter()
+            .map(|s| (s.id.clone(), s.last_active))
+            .collect();
+        let ids = shown.iter().map(|(id, _)| id.clone()).collect();
+        self.dismissed_sessions.extend(shown);
+        ids
+    }
+
+    /// A session as the projects (overview or the entered project) list it.
+    fn project_session(&self, id: &str) -> Option<&crate::projects::ProjectSession> {
+        self.projects
+            .iter()
+            .flatten()
+            .flat_map(|p| &p.preview)
+            .chain(
+                self.project_detail
+                    .iter()
+                    .flat_map(|d| &d.repos)
+                    .flat_map(|r| &r.lanes)
+                    .flat_map(|l| &l.sessions),
+            )
+            .find(|s| s.id == id)
+    }
+
+    /// The folder for a new session the user did not pick one for (`projects::new_session_folder`).
+    /// `in_projects`: the sidebar shows Projects, so the entered project counts.
+    pub fn new_session_folder(&self, in_projects: bool) -> Option<String> {
+        let selected = self.selected.as_deref();
+        let cwd = selected.and_then(|id| {
+            self.open.get(id).and_then(|v| v.cwd.clone()).or_else(|| {
+                self.sessions
+                    .iter()
+                    .find(|r| r.session_id == id)
+                    .and_then(|r| r.cwd.clone())
+            })
+        });
+        crate::projects::new_session_folder(
+            self.projects.as_deref().unwrap_or_default(),
+            self.entered_project.as_deref().filter(|_| in_projects),
+            cwd.as_deref(),
+        )
     }
 
     /// Navigates the sidebar into a project (None: back to all projects). Its listing comes later.
@@ -480,6 +565,8 @@ impl AppState {
                         .collect(),
                     inbox_seen: self.inbox_seen,
                     dismissed_runs: self.dismissed_runs.clone(),
+                    dismissed_sessions: self.dismissed_sessions.clone(),
+                    cards_seeded: self.cards_seeded,
                 },
             )]
             .into(),
@@ -1261,5 +1348,30 @@ mod tests {
         assert_eq!(a.manage.panel, None);
         assert_eq!(a.manage.inbox_prev, None);
         assert_eq!(a.persisted().profiles[&a.profile].inbox_seen, Some(20.0));
+    }
+
+    #[test]
+    fn dismissals_seed_once_survive_a_save_and_undo() {
+        let now = 1_000_000.0;
+        let tree = serde_json::json!({ "projects": [{
+            "id": "p", "label": "P", "path": "/w/p", "sessionCount": 2,
+            "previewSessions": [
+                { "id": "fresh", "title": "fresh", "last_active": now - 60.0 },
+                { "id": "stale", "title": "stale", "last_active": now - 30.0 * 86400.0 }
+            ]
+        }]});
+        let mut a = AppState::new();
+        assert!(a.set_projects_at(&tree, now));
+        assert!(a.cards_seeded && a.dismissed_sessions.contains_key("stale"));
+        // Undo the seed for one; a later tree does not seed again.
+        a.keep_on_card("stale");
+        assert!(!a.set_projects_at(&tree, now));
+        assert!(a.dismissed_sessions.is_empty());
+        a.dismiss_from_card("fresh");
+        assert_eq!(a.dismissed_sessions.get("fresh"), Some(&(now - 60.0)));
+        let saved = &a.persisted().profiles[&a.profile];
+        assert!(saved.cards_seeded && saved.dismissed_sessions.contains_key("fresh"));
+        a.keep_on_card("fresh");
+        assert_eq!(a.dismiss_all_from_card("p"), ["fresh", "stale"]);
     }
 }

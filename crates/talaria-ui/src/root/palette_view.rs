@@ -205,7 +205,12 @@ impl Root {
             Entry::Session(id) => model.read(cx).dispatch(Action::Select(id)),
             Entry::Profile(name) => model.update(cx, |m, cx| m.switch_profile(&name, cx)),
             Entry::Panel(p) => model.read(cx).dispatch(Action::ShowPanel(p)),
-            Entry::NewSession => model.read(cx).dispatch(Action::NewSession { cwd: None }),
+            Entry::NewSession => {
+                let m = model.read(cx);
+                m.dispatch(Action::NewSession {
+                    cwd: m.new_session_cwd(),
+                })
+            }
             Entry::NewInFolder => self.new_in_folder(cx),
             Entry::Find => self.focus_next = Some(Focus::Search),
             Entry::Export(fmt) => self.export(fmt, cx),

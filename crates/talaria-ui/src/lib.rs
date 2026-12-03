@@ -38,7 +38,8 @@ impl std::fmt::Debug for Secret {
 pub enum Action {
     RefreshList,
     Select(String),
-    /// A new session; `cwd` is a folder the user chose, else the gateway picks its default.
+    /// A new session; `cwd` is a folder the user chose (or [`Model::new_session_cwd`]), else the
+    /// gateway picks its default.
     NewSession {
         cwd: Option<String>,
     },
@@ -142,6 +143,7 @@ pub enum Action {
     /// Start a new session and send `text` in it (the quick-entry panel).
     QuickEntry {
         text: String,
+        cwd: Option<String>,
     },
     /// What is typed in the sidebar search ("" clears it).
     Search {
@@ -206,6 +208,18 @@ pub enum Action {
     CancelHermesInstall,
     /// Run Hermes's install one-liner in a Talaria terminal, where it can ask questions.
     InstallHermesInTerminal,
+    /// Take a session off its project's card in the Projects overview until it has new activity.
+    DismissFromCard {
+        session_id: String,
+    },
+    /// Put dismissed sessions back on their project's card (also Undo for a dismissal).
+    KeepOnCard {
+        session_ids: Vec<String>,
+    },
+    /// Take every session off one project's card.
+    DismissAllFromCard {
+        project_id: String,
+    },
     /// Hide a scheduled job's run card in its project until the job runs again.
     DismissRun {
         job: String,
@@ -479,6 +493,13 @@ impl Model {
     }
 
     /// Sends an action for the profile on screen.
+    /// The folder for a new session the user did not pick one for: the project the sidebar is in, or
+    /// the selected session's when that is a project's (`AppState::new_session_folder`).
+    pub fn new_session_cwd(&self) -> Option<String> {
+        self.state
+            .new_session_folder(self.view.focus == talaria_core::projects::Focus::Projects)
+    }
+
     pub fn dispatch(&self, a: Action) {
         self.dispatch_to(&self.state.profile, a);
     }

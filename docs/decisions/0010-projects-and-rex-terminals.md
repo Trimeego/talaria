@@ -70,7 +70,7 @@ Every control earns its place; everything is also in the ⌘K palette.
 - **Sidebar**: search; Needs you and Pinned when they have anything; then one **focus block** whose header
   names it and carries three small icons switching it between Recent, Projects and Archived.
 - **Projects focus**: every project (Hermes Desktop's rule: real projects, then folder groups that have
-  sessions, then Home) with its tinted icon and its three latest sessions, and "Show all N sessions". Clicking
+  sessions, then Home) with its tinted icon and the sessions on its card, and "Show all N sessions". Clicking
   a project navigates in ("All projects" goes back): repos (named only when there are several), their branch
   and worktree lanes, and each lane's sessions (and, with slice 3, terminals) with their state on the line.
 - **Profile rail** at the foot: a square per profile, grouped by machine; the one on screen carries the
@@ -92,3 +92,25 @@ Talaria first lists counts as seen, so launching does not show a wall of "Finish
 - A project spanning several machines is not possible with Hermes's projects; that would need a Talaria-only
   grouping later.
 - Rex is optional. Everything except terminals works without it.
+
+## Amendment (2026-12-03): cards keep sessions until dismissed
+
+The overview first showed each project's three newest sessions. A session the user keeps as a reminder for
+the next day dropped off its card as soon as three newer ones arrived. Now:
+
+- The overview asks `projects.tree` for up to `projects::CARD_LIMIT` (100) sessions per project. A card lists
+  every one the user has not dismissed, newest first; "Show all N sessions" leads to the rest.
+- A hover action **Dismiss** takes a session off its card, with Undo. Inside the project every session is
+  still listed, and a dismissed one offers **Keep on card**. The project's ⋯ menu has **Dismiss all from
+  card**. A dismissal records the session's `last_active` at the time: new activity brings it back.
+- Dismissals are Talaria's own. They do not archive anything in Hermes, and Recents is unchanged. They are
+  saved per profile (`ProfileSaved.dismissed_sessions`), and those of sessions no card lists any more are
+  forgotten. The first time a profile's tree loads, sessions idle for more than seven days start dismissed,
+  once (`cards_seeded`).
+- ⌘N, the title-bar +, the palette, `/new`, the menu-bar item and Quick Entry start the new session in the
+  project the sidebar is in (Projects view), or else in the selected session's folder when a project owns
+  it (`projects::new_session_folder`). Hermes files sessions into projects by folder, so a session started
+  with no folder landed in Home.
+- Moving a session that already landed in Home into a project is not possible yet. The shared gateway
+  refuses `session.workspace.move` and `session.cwd.set` (-32601) in v0.23.5, though the contract lists
+  both (Hermes's developer guide, "Refused").

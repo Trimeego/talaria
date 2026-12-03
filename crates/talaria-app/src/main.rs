@@ -115,7 +115,9 @@ fn main() {
                                     }
                                 }
                                 macos::MacEvent::NewSession => {
-                                    m.dispatch(talaria_ui::Action::NewSession { cwd: None })
+                                    m.dispatch(talaria_ui::Action::NewSession {
+                                        cwd: m.new_session_cwd(),
+                                    })
                                 }
                                 macos::MacEvent::QuickEntry => {
                                     return talaria_ui::open_quick_entry(cx, model2.clone());

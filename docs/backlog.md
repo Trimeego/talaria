@@ -14,6 +14,8 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
   (`/api/providers/custom-endpoints`), and live download progress for local models its `/api/local-models/*`;
   the gateway offers neither, so Talaria runs Hermes's own setup in a terminal. Bedrock's sign-in kind (API
   key, key pair, AWS profile) shown without values.
+- **Move a session into a project** (requested 2026-12-03): blocked on Hermes. The shared gateway refuses
+  `session.workspace.move` and `session.cwd.set` in v0.23.5; offer it once a gateway serves one of them.
 ## Next up
 
 - **Performance pass (requested 2026-12-03), continued:** switching views lagged and got worse over time. Fixed
@@ -39,6 +41,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Project cards keep sessions until dismissed (requested 2026-12-03, ADR 0010 amendment): a card lists every session the user has not dismissed (no longer only the three newest); Dismiss with Undo, Keep on card inside the project, Dismiss all from card; new activity brings a session back; Recents is unchanged. New sessions from ⌘N, +, the palette and Quick Entry start in the project you are in, so they no longer land in Home.
 - In-app updates (ADR 0008): Sparkle 2 is embedded and signed inside out by `xtask bundle` and loaded at run time; "Check for Updates…" in the app menu; `cargo xtask release [--publish]` signs the notarized zip for Sparkle, writes the appcast and creates the GitHub release. Tried end to end with a local feed.
 - Empty sessions (requested 2026-12-03): sessions with no messages leave Recents and search (the open one, and one with a draft, attachment or unsent message, stay); a session Talaria made and the user left without writing in is deleted, once Hermes confirms it is still empty. Empty sessions from other clients are only hidden.
 - Performance, part 1 (requested 2026-12-03): code blocks were re-highlighted on every frame (about 100 ms a frame for a long session; now remembered, 0.13 ms), and every terminal ever shown stayed attached, reading output and redrawing the window (now only the terminal on screen is attached). `cargo run --release -p talaria-core --example render_cost` measures the transcript's cost.
