@@ -138,7 +138,7 @@ fn programs_asking_hear_the_apps_light_or_dark_palette() {
         assert!(Instant::now() < deadline, "host never answered");
         std::thread::sleep(Duration::from_millis(20));
     }
-    client::set_appearance(&sock, true).unwrap();
+    client::set_appearance(&sock, true, None).unwrap();
     let cwd = dir.to_string_lossy().into_owned();
     let id = client::open(&sock, &cwd, "Terminal", Some("echo READY"), SIZE).unwrap();
     let mut att = client::attach(&sock, &id, SIZE).unwrap();
@@ -166,7 +166,7 @@ fn programs_asking_hear_the_apps_light_or_dark_palette() {
         got.contains("rgb:fafa/fbfb/fdfd"),
         "light background: {got}"
     );
-    client::set_appearance(&sock, false).unwrap();
+    client::set_appearance(&sock, false, None).unwrap();
     std::thread::sleep(Duration::from_millis(100));
     let mut seen = Vec::new();
     att.write(probe.as_bytes());

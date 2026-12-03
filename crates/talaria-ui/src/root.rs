@@ -136,7 +136,8 @@ pub struct Root {
     confirm_lane_remove: Option<String>,
     demo_lane_done: bool,
     appearance_sub: Option<gpui::Subscription>,
-    host_light: Option<bool>,
+    /// What Talaria's terminal host was last told: light, and the text and background colours.
+    host_light: Option<(bool, u32, u32)>,
     /// A project the user clicked Remove on once; a second click within a few seconds removes it.
     confirm_project_delete: Option<String>,
     /// The project whose New terminal menu (Terminal, Claude Code) is open.
@@ -834,18 +835,31 @@ impl Root {
             Ok("dark") => false,
             _ => self.model.read(cx).view.appearance.is_light(system_light),
         };
-        if crate::theme::set_light(light) {
+        // `TALARIA_TINT=blue|charcoal|midnight` forces a tint, for screenshots.
+        let tint = match std::env::var("TALARIA_TINT").as_deref() {
+            Ok("charcoal") => talaria_core::projects::Tint::Charcoal,
+            Ok("midnight") => talaria_core::projects::Tint::Midnight,
+            Ok("blue") => talaria_core::projects::Tint::Blue,
+            _ => self.model.read(cx).view.tint,
+        };
+        let tint_changed = crate::theme::set_tint(tint.index());
+        if crate::theme::set_light(light) || tint_changed {
             // Views drawn from a cache this frame catch up on the next one.
             window.refresh();
         }
-        // Talaria's terminal host answers programs that ask whether the screen is light or dark; it
-        // may still hold the last run's answer, so it hears on the first frame too.
-        if self.host_light != Some(light) {
-            self.host_light = Some(light);
+        // Talaria's terminal host answers programs that ask whether the screen is light or dark, or
+        // what its colours are; it may still hold the last run's answer, so it hears on the first
+        // frame too.
+        let colors = (
+            crate::theme::rgb_hex(THEME.text),
+            crate::theme::rgb_hex(THEME.bg),
+        );
+        if self.host_light != Some((light, colors.0, colors.1)) {
+            self.host_light = Some((light, colors.0, colors.1));
             std::thread::spawn(move || {
                 let path = talaria_terminal::client::default_socket_path();
                 if talaria_terminal::client::running(&path) {
-                    let _ = talaria_terminal::client::set_appearance(&path, light);
+                    let _ = talaria_terminal::client::set_appearance(&path, light, Some(colors));
                 }
             });
         }

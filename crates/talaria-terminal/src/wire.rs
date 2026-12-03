@@ -86,6 +86,10 @@ pub enum Request {
     /// colours. Added without a version bump: an older host refuses it, and the app ignores that.
     Appearance {
         light: bool,
+        /// The app's text and background colours (0xRRGGBB), when its palette is not the original.
+        /// Added later, also without a version bump: an older host ignores it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        colors: Option<(u32, u32)>,
     },
 }
 

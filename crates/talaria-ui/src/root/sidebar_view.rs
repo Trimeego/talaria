@@ -367,6 +367,24 @@ impl Root {
                         )),
                     );
                 }
+                list = list.child(div().my_1().h(px(1.)).bg(THEME.border));
+                for t in talaria_core::projects::Tint::ALL {
+                    let model = self.model.clone();
+                    list = list.child(
+                        item(
+                            &format!("tint-{t:?}"),
+                            t.label().to_owned(),
+                            Some(crate::theme::tint() == t.index()),
+                        )
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                model.update(cx, |m, cx| m.set_view(cx, |v| v.tint = t));
+                                this.title_menu = None;
+                                window.refresh();
+                            },
+                        )),
+                    );
+                }
                 list = list
                     .child(div().my_1().h(px(1.)).bg(THEME.border))
                     .child(

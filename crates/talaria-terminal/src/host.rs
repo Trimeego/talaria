@@ -49,12 +49,14 @@ enum Cmd {
     Close,
     Exited(Option<u32>),
     /// The app's palette changed: new default colours, and the new answer to a colour scheme query.
-    Appearance(bool),
+    Appearance(bool, Option<(u32, u32)>),
 }
 
 /// Whether the app's palette is light: what a colour scheme query is answered with. Dark until the app
 /// says otherwise.
 static LIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The app's text and background colours, when it sent them (a tint other than the original).
+static COLORS: std::sync::Mutex<Option<(u32, u32)>> = std::sync::Mutex::new(None);
 
 /// What an attached app gets after the snapshot.
 pub(crate) enum Out {
@@ -223,10 +225,11 @@ fn connection(reg: &Arc<Registry>, stream: UnixStream) -> io::Result<()> {
             Ok(id) => reply(&mut w, serde_json::json!({ "ok": true, "id": id })),
             Err(e) => refuse(&mut w, e),
         },
-        Request::Appearance { light } => {
+        Request::Appearance { light, colors } => {
             LIGHT.store(light, std::sync::atomic::Ordering::Relaxed);
+            *COLORS.lock().unwrap_or_else(|e| e.into_inner()) = colors;
             for h in reg.terms.lock().unwrap().values() {
-                let _ = h.tx.send(Cmd::Appearance(light));
+                let _ = h.tx.send(Cmd::Appearance(light, colors));
             }
             reply(&mut w, serde_json::json!({ "ok": true }))
         }
@@ -620,7 +623,11 @@ fn owner(
                 u32::from(size.cell_h),
             )
             .is_ok();
-    crate::colors::apply(&mut term, LIGHT.load(std::sync::atomic::Ordering::Relaxed));
+    crate::colors::apply_with(
+        &mut term,
+        LIGHT.load(std::sync::atomic::Ordering::Relaxed),
+        *COLORS.lock().unwrap_or_else(|e| e.into_inner()),
+    );
     let effects = Effects {
         writer,
         size,
@@ -710,7 +717,7 @@ fn owner(
                 }
             }
             Cmd::Resize(s) => resize(&mut term, &mut size, s),
-            Cmd::Appearance(light) => crate::colors::apply(&mut term, light),
+            Cmd::Appearance(light, colors) => crate::colors::apply_with(&mut term, light, colors),
             Cmd::Attach { size: s, reply } => {
                 // Resize first, so the snapshot is drawn at the size the app will show it.
                 resize(&mut term, &mut size, s);

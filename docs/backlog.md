@@ -14,12 +14,6 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
   (`/api/providers/custom-endpoints`), and live download progress for local models its `/api/local-models/*`;
   the gateway offers neither, so Talaria runs Hermes's own setup in a terminal. Bedrock's sign-in kind (API
   key, key pair, AWS profile) shown without values.
-- **Palette choices for the chrome** (requested 2026-12-02; not a priority): a few alternatives in each of
-  light and dark. Keep today's vibrant blue, and add charcoal and midnight black. Builds on
-  `talaria-ui/src/theme.rs` (`DARK`/`LIGHT` become a set of named palettes; `Appearance` picks light or dark,
-  a new setting picks the palette in each); terminal defaults (`talaria_terminal::colors`) follow the
-  chosen palette's text and background.
-
 ## Next up
 
 - **Layouts, stage 3 (on hold, 2026-12-02, at the user's request):** a divider to drag between the conversation and the docked terminal; Quad and saved
@@ -42,6 +36,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Palette choices (requested 2026-12-02): Blue (the original), Charcoal and Midnight black, each in light and dark, from the settings menu (`ViewPrefs.tint`); Talaria's terminals take the palette's text and background (`Request::Appearance.colors`, additive).
 - Providers, part 3: a Local models section (Set up a local model… runs `hermes model`, then Local: Hermes's llama.cpp engine, a model sized for this Mac, downloaded and started), listing Hermes's local provider when it is set up.
 - Install Hermes Agent when it is missing (requested 2026-12-02): this Mac's "not installed" (a local-only `AttachError::NotInstalled`) shows an offer, then the plan to confirm, then Hermes's official installer run step by step through its stage protocol with progress, Cancel, and a terminal fallback; connects when done.
 - Bug fixed: a nested list item drawn one letter per line (a flex row inside a flex row measured its text at the narrowest width; list items are now a padded block with the marker in the padding).

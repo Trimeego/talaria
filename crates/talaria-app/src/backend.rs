@@ -834,7 +834,11 @@ fn open_embedded(ui: &UnboundedSender<UiUpdate>, dir: &str, label: &str, run: Op
         return fail(e);
     }
     // A host just started answers "dark" until told; tell it before the program can ask.
-    let _ = talaria_terminal::client::set_appearance(&path, talaria_ui::is_light());
+    let _ = talaria_terminal::client::set_appearance(
+        &path,
+        talaria_ui::is_light(),
+        Some(talaria_ui::terminal_colors()),
+    );
     // The pane resizes it as it attaches.
     let size = talaria_terminal::wire::Size {
         cols: 100,

@@ -382,6 +382,35 @@ impl PaneLayout {
     }
 }
 
+/// The chrome's colour family, in both its light and dark forms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tint {
+    /// Night blue in the dark, blue-tinted paper in the light: the original.
+    #[default]
+    Blue,
+    /// Neutral greys.
+    Charcoal,
+    /// Near black in the dark, plain white in the light.
+    Midnight,
+}
+
+impl Tint {
+    pub const ALL: [Tint; 3] = [Tint::Blue, Tint::Charcoal, Tint::Midnight];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Tint::Blue => "Blue",
+            Tint::Charcoal => "Charcoal",
+            Tint::Midnight => "Midnight black",
+        }
+    }
+
+    pub fn index(self) -> u8 {
+        self as u8
+    }
+}
+
 /// Light or dark: macOS's choice, or one locked by the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -430,6 +459,8 @@ pub struct ViewPrefs {
     pub appearance: Appearance,
     #[serde(default)]
     pub panes: PaneLayout,
+    #[serde(default)]
+    pub tint: Tint,
 }
 
 impl ViewPrefs {

@@ -28,11 +28,17 @@ fn rgb(v: u32) -> Rgb {
 
 /// Sets `term`'s default text, background and palette for the light or dark app palette.
 pub fn apply(term: &mut Terminal<'_>, light: bool) {
-    let (fg, bg) = if light {
+    apply_with(term, light, None);
+}
+
+/// As `apply`, with the app's own text and background colours (0xRRGGBB) when it sent them: its
+/// palette may be a tint other than the original.
+pub fn apply_with(term: &mut Terminal<'_>, light: bool, colors: Option<(u32, u32)>) {
+    let (fg, bg) = colors.unwrap_or(if light {
         (LIGHT_FG, LIGHT_BG)
     } else {
         (DARK_FG, DARK_BG)
-    };
+    });
     let _ = term.set_default_fg_color(Some(rgb(fg)));
     let _ = term.set_default_bg_color(Some(rgb(bg)));
     if light {

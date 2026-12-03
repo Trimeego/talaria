@@ -19,7 +19,7 @@ pub use actions::init;
 pub use icons::Assets;
 pub use quick::open_quick_entry;
 pub use root::{open_main_window, Root};
-pub use theme::is_light;
+pub use theme::{is_light, terminal_colors};
 
 /// Something secret the user typed (an API key). Its Debug never shows it, so an `Action` printed
 /// anywhere cannot leak it.

@@ -143,8 +143,8 @@ pub fn open(
 
 /// Tells the host the app's palette is light (or dark). An older host refuses the request; that only
 /// means its terminals keep the dark answer.
-pub fn set_appearance(path: &Path, light: bool) -> Result<(), String> {
-    begin(path, Request::Appearance { light }).map(|_| ())
+pub fn set_appearance(path: &Path, light: bool, colors: Option<(u32, u32)>) -> Result<(), String> {
+    begin(path, Request::Appearance { light, colors }).map(|_| ())
 }
 
 /// Ends a terminal's program (and with it the terminal).
