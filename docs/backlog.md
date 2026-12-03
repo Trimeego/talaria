@@ -30,22 +30,10 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
   sign-in kind (API key, key pair, AWS profile) shown without values.
 - **Move a session into a project** (requested 2026-12-03): blocked on Hermes. The shared gateway refuses
   `session.workspace.move` and `session.cwd.set` in v0.23.5; offer it once a gateway serves one of them.
-- **Dev-environment runners from the project menu** (requested 2026-12-03; generic, tuned for a devbox-style
-  runner: a CLI that starts a project's containers and runs named processes in them). A project has one when a
-  configured marker file is found in or above its folder (existence only; never read). Every runner-specific
-  value (marker, binary, commands, process names) lives in a user-local `project-tools.json`; a descriptor may
-  ship in the runner's own repo for teammates to import. Decided with the user:
-  - one pinned binary for all projects: offer to adopt or build it (default `~/.local/bin/<name>`), showing the
-    path, and always call it by that path, never PATH;
-  - Start, Stop (no confirmation: one or two clicks to get back), Restart and Check setup; Start and Restart run
-    in a titled Talaria terminal, since they may ask questions;
-  - "Follow <process> logs" per process, each opening a new terminal in that project; Attach offers both a
-    shell and the runner's process screen;
-  - two checkouts sharing one environment: "Running from another folder", with "Stop the other and start here";
-  - state in the sidebar (a quiet dot) needs a machine-readable status from the runner (`status --json`); until
-    the runner has one, show only what Talaria started.
-- **Project menu: less clutter** (requested 2026-12-03): the icon and colour pickers (rarely used) go behind
-  one button; the rest is regrouped with room for more project actions (code review, dev-environment runners).
+- **Project tools, next steps** (ADR 0015): a quiet state dot, "Running from another folder" and "Stop the
+  other and start here" once the runner has a machine-readable status (`status --json`); build into a scratch
+  folder and rename into place; import a descriptor shipped in the runner's repo; "Follow both logs" as a split;
+  a way to change the pinned program (today: edit Talaria's state).
 - **Terminal flows onto the dashboard API** (chosen 2026-12-03, all four; ADR 0014): provider sign-in in
   Talaria (`/api/providers/oauth/{id}/start|poll|submit`) instead of `hermes auth add` in a terminal; a custom
   endpoint form (`/api/providers/custom-endpoints`) instead of `hermes model`, which also stops the silent
@@ -84,6 +72,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Project tools in the project menu (requested 2026-12-03, ADR 0015): dev-environment runners configured in the user's own `project-tools.json`, found by a marker, called by a pinned program, each action in a titled terminal; the project menu regrouped in sections with icons and colours behind Appearance….
 - Hermes's dashboard REST API (ADR 0014, requested 2026-12-03): `talaria_gateway::rest` with a ticket process per connection (local or over ssh), profile-scoped requests and a route check against the saved route list and a running Hermes. Scheduled tasks moved onto it entirely: whole prompts, model and folder at creation, edits, Run now and Stop, for remote profiles too; the `hermes cron` command-line path (ADR 0013) is gone. `scripts/fake_ssh.py` now strips ssh's quotes and passes stdin through.
 - Session ⋯ menu (requested 2026-12-03): sidebar sessions open a sectioned menu under the row (Dismiss from card / Keep on card; Pin, Archive; Delete…, asking twice) instead of hover buttons; built on a shared `root/row_menu.rs` panel so more actions are one item or section away. `TALARIA_DEMO_MENU=session` shows it.
 - Scheduled tasks screen redone (requested 2026-12-03, ADR 0013): a plain list with + at the top right; a panel slides in to add or change a task, with a multi-line prompt, a catalog of presets, the model it runs on and its folder; Run now and Edit on each row. Model, folder, edits and Run now use `hermes cron edit|run` (this Mac's profiles).

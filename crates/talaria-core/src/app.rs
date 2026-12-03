@@ -555,6 +555,7 @@ impl AppState {
             rex_sessions: Default::default(),
             model_icons: Default::default(),
             terminal_panes: Default::default(),
+            tool_pins: Default::default(),
             profiles: [(
                 self.profile.clone(),
                 crate::store::ProfileSaved {

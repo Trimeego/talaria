@@ -147,6 +147,49 @@ fn demo_terminals() -> talaria_rex::Terminals {
     }
 }
 
+/// `TALARIA_DEMO_TOOL=1` gives Kraft a made-up dev-environment tool (ADR 0015), pinned;
+/// `TALARIA_DEMO_TOOL=unpinned` shows the choice of copies and the build instead.
+fn demo_tools(ui: &UnboundedSender<UiUpdate>) {
+    use talaria_core::project_tools::{Candidate, Config};
+    let Ok(mode) = std::env::var("TALARIA_DEMO_TOOL") else {
+        return;
+    };
+    let config = Config::parse(
+        r#"{ "tools": [ { "id": "devenv", "name": "Dev environment", "marker": "devenv/project.env",
+          "program": { "name": "devenv", "version": ["version"],
+                       "build": { "source": "../platform/devenv", "argv": ["go", "install", "./cmd/devenv"] } },
+          "actions": [
+            { "id": "up", "label": "Start", "role": "start", "argv": ["up"] },
+            { "id": "restart", "label": "Restart", "role": "restart", "argv": ["restart"] },
+            { "id": "down", "label": "Stop", "role": "stop", "argv": ["down"] },
+            { "id": "logs-web", "label": "Follow web logs", "role": "logs", "argv": ["logs", "-f", "web"] },
+            { "id": "logs-worker", "label": "Follow worker logs", "role": "logs", "argv": ["logs", "-f", "worker"] },
+            { "id": "attach", "label": "Open a shell inside", "role": "attach", "argv": ["shell"] },
+            { "id": "check", "label": "Check setup", "role": "check", "argv": ["doctor"] }
+          ] } ] }"#,
+    );
+    let pinned = mode != "unpinned";
+    let _ = ui.send(UiUpdate::Tools(Box::new(move |t| {
+        t.config = Some(config);
+        // Any executable stands in for the program: the demo never runs it.
+        if pinned {
+            t.pins.insert("devenv".into(), "/bin/echo".into());
+        } else {
+            t.candidates.insert(
+                "devenv".into(),
+                vec![Candidate {
+                    path: "/Users/demo/go/bin/devenv".into(),
+                    version: Some("devenv 2.4.1".into()),
+                }],
+            );
+        }
+        t.roots.insert(
+            "/w/kraft".into(),
+            Some(("devenv".into(), "/w/kraft".into())),
+        );
+    })));
+}
+
 pub fn run(ui: UnboundedSender<UiUpdate>) {
     let mode = std::env::var("TALARIA_DEMO").unwrap_or_default();
     // Model icons: the makers' logos by default, and one Claude model with an icon of its own.
@@ -164,6 +207,7 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             ..Default::default()
         }));
         let _ = ui.send(UiUpdate::Rex(Box::new(|v| v.set(demo_terminals()))));
+        demo_tools(&ui);
         if std::env::var_os("TALARIA_SHOW_TERMINAL").is_some() {
             crate::backend::start_embedded(ui.clone());
         }

@@ -55,7 +55,11 @@ pub enum UiUpdate {
     Rex(RexApply),
     /// Show one of Talaria's own terminals in the main pane, by block id.
     ShowTerminal(String),
+    /// A change to what Talaria knows of project tools (ADR 0015).
+    Tools(ToolsApply),
 }
+
+pub type ToolsApply = Box<dyn FnOnce(&mut talaria_core::project_tools::ToolsView) + Send>;
 
 pub type RexApply = Box<dyn FnOnce(&mut talaria_core::terminals::RexView) + Send>;
 
@@ -107,6 +111,7 @@ enum PersistMsg {
     View(talaria_core::projects::ViewPrefs),
     RexSession(String, String),
     ModelIcons(talaria_core::model_icons::ModelIcons),
+    ToolPins(std::collections::BTreeMap<String, String>),
     Panes(std::collections::BTreeMap<String, talaria_core::panes::PaneTree>),
 }
 
@@ -432,6 +437,8 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
     let mut rex_sessions = saved.rex_sessions.clone();
     let mut model_icons = saved.model_icons.clone();
     let _ = ui.send(UiUpdate::ModelIcons(model_icons.clone()));
+    let mut tool_pins = saved.tool_pins.clone();
+    load_tools(&ui, &tool_pins);
     let mut terminal_panes = saved.terminal_panes.clone();
     let _ = ui.send(UiUpdate::Panes(terminal_panes.clone()));
     start_rex(ui.clone(), saved.rex_sessions.clone());
@@ -457,6 +464,7 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                         rex_sessions.insert(k, s);
                     }
                     PersistMsg::ModelIcons(icons) => model_icons = icons,
+                    PersistMsg::ToolPins(p) => tool_pins = p,
                     PersistMsg::Panes(p) => terminal_panes = p,
                 }
             }
@@ -466,6 +474,7 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 rex_sessions: rex_sessions.clone(),
                 model_icons: model_icons.clone(),
                 terminal_panes: terminal_panes.clone(),
+                tool_pins: tool_pins.clone(),
                 ..Persisted::default()
             };
             merged.unsent = unsent_by.values().flatten().cloned().collect();
@@ -590,6 +599,25 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 if let Some(tx) = PERSIST.get() {
                     let _ = tx.send(PersistMsg::ModelIcons(icons));
                 }
+                continue;
+            }
+            Action::DetectTools { folders } => {
+                let ui = ui.clone();
+                tokio::spawn(detect_tools(ui, folders));
+                continue;
+            }
+            Action::PinToolProgram { tool, path } => {
+                let ui = ui.clone();
+                tokio::spawn(pin_tool(ui, tool, path));
+                continue;
+            }
+            Action::RunInTerminal {
+                cwd,
+                label,
+                command,
+            } => {
+                let ui = ui.clone();
+                tokio::task::spawn_blocking(move || run_in_terminal(&ui, &cwd, &label, &command));
                 continue;
             }
             Action::InstallHermesInTerminal => {
@@ -898,6 +926,162 @@ fn new_embedded(
 }
 
 /// Opens one of Talaria's own terminals in `dir`, typing `run` into its login shell, and shows it.
+/// Reads the user's `project-tools.json` (none: no tools) and the saved pins. Its text is never
+/// logged or shown.
+fn load_tools(ui: &UnboundedSender<UiUpdate>, pins: &std::collections::BTreeMap<String, String>) {
+    use talaria_core::project_tools::{Config, FILE_NAME};
+    let path = state_dir().join(FILE_NAME);
+    let config = match std::fs::read_to_string(&path) {
+        Ok(text) => Config::parse(&text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+        Err(_) => Err(format!("{FILE_NAME} could not be opened.")),
+    };
+    if let Err(e) = &config {
+        tracing::warn!("project tools: {e}");
+    }
+    let pins = pins
+        .iter()
+        .map(|(k, v)| (k.clone(), std::path::PathBuf::from(v)))
+        .collect();
+    let _ = ui.send(UiUpdate::Tools(Box::new(move |t| {
+        t.config = Some(config);
+        t.pins = pins;
+    })));
+}
+
+/// The config as last loaded, read back from the UI thread.
+async fn tools_view(
+    ui: &UnboundedSender<UiUpdate>,
+) -> Option<talaria_core::project_tools::ToolsView> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let _ = ui.send(UiUpdate::Tools(Box::new(move |t| {
+        let _ = tx.send(t.clone());
+    })));
+    rx.await.ok()
+}
+
+/// Finds which tool each folder uses (marker existence only, below HOME), then asks each found
+/// tool's unpinned program for its version.
+async fn detect_tools(ui: UnboundedSender<UiUpdate>, folders: Vec<String>) {
+    use talaria_core::project_tools::{self as pt, Candidate};
+    let Some(view) = tools_view(&ui).await else {
+        return;
+    };
+    let Some(config) = view.config().cloned() else {
+        return;
+    };
+    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+        return;
+    };
+    let roots: Vec<(String, Option<(String, std::path::PathBuf)>)> = folders
+        .iter()
+        .filter(|f| f.starts_with('/'))
+        .map(|f| {
+            let found = config.tools.iter().find_map(|t| {
+                pt::find_root(&t.marker, std::path::Path::new(f), &home).map(|r| (t.id.clone(), r))
+            });
+            (f.clone(), found)
+        })
+        .collect();
+    let mut wanted: Vec<&pt::Tool> = Vec::new();
+    for (_, found) in &roots {
+        if let Some((id, _)) = found {
+            if view.pinned(id).is_none() && !wanted.iter().any(|t| &t.id == id) {
+                if let Some(t) = config.tool(id) {
+                    wanted.push(t);
+                }
+            }
+        }
+    }
+    let mut candidates = std::collections::BTreeMap::new();
+    for t in wanted {
+        let mut found = Vec::new();
+        for path in pt::candidate_paths(&t.program, &home) {
+            if pt::is_executable(&path) {
+                let version = program_version(&path, &t.program.version).await;
+                found.push(Candidate { path, version });
+            }
+        }
+        candidates.insert(t.id.clone(), found);
+    }
+    let _ = ui.send(UiUpdate::Tools(Box::new(move |t| {
+        t.roots.extend(roots);
+        t.candidates.extend(candidates);
+    })));
+}
+
+/// The first line of a program's version answer: no shell, a fixed PATH, a cleared environment
+/// but HOME, its own process group, five seconds. Never logged.
+async fn program_version(path: &std::path::Path, args: &[String]) -> Option<String> {
+    if args.is_empty() {
+        return None;
+    }
+    let mut cmd = tokio::process::Command::new(path);
+    cmd.args(args)
+        .env_clear()
+        .env(
+            "PATH",
+            "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin",
+        )
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .kill_on_drop(true);
+    if let Some(h) = std::env::var_os("HOME") {
+        cmd.env("HOME", h);
+    }
+    let out = tokio::time::timeout(Duration::from_secs(5), cmd.output())
+        .await
+        .ok()?
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(|l| l.chars().take(80).collect())
+}
+
+/// Pins a tool's program, after checking it is an executable file at an absolute path.
+async fn pin_tool(ui: UnboundedSender<UiUpdate>, tool: String, path: String) {
+    let p = std::path::PathBuf::from(&path);
+    if !p.is_absolute() || !talaria_core::project_tools::is_executable(&p) {
+        let _ = ui.send(UiUpdate::Rex(Box::new(|v| {
+            v.error = Some("That program is not there any more.".into())
+        })));
+        return;
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let _ = ui.send(UiUpdate::Tools(Box::new(move |t| {
+        t.pins.insert(tool, p);
+        let _ = tx.send(
+            t.pins
+                .iter()
+                .map(|(k, v)| (k.clone(), v.to_string_lossy().into_owned()))
+                .collect(),
+        );
+    })));
+    if let (Ok(pins), Some(tx)) = (rx.await, PERSIST.get()) {
+        let _ = tx.send(PersistMsg::ToolPins(pins));
+    }
+}
+
+/// Shows the open terminal with this label in this folder, or opens one typing `command`.
+fn run_in_terminal(ui: &UnboundedSender<UiUpdate>, cwd: &str, label: &str, command: &str) {
+    let path = talaria_terminal::client::default_socket_path();
+    if let Ok(list) = talaria_terminal::client::list(&path) {
+        if let Some(t) = list.iter().find(|t| t.label == label && t.cwd == cwd) {
+            let block = t.group.clone().unwrap_or_else(|| t.id.clone());
+            let _ = ui.send(UiUpdate::ShowTerminal(format!(
+                "{}{block}",
+                talaria_rex::EMBEDDED_PREFIX
+            )));
+            return;
+        }
+    }
+    open_embedded(ui, cwd, label, Some(command));
+}
+
 fn open_embedded(ui: &UnboundedSender<UiUpdate>, dir: &str, label: &str, run: Option<&str>) {
     let fail = |e: String| {
         let _ = ui.send(UiUpdate::Rex(Box::new(move |v| v.error = Some(e))));
@@ -1714,6 +1898,9 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         | Action::RemoveRemote(_)
         | Action::SetView(_)
         | Action::SetModelIcons(_)
+        | Action::DetectTools { .. }
+        | Action::PinToolProgram { .. }
+        | Action::RunInTerminal { .. }
         | Action::ProviderSetup(_)
         | Action::InstallHermesInTerminal
         | Action::NewTerminal { .. }

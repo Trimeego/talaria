@@ -698,7 +698,7 @@ impl Root {
         icon_button(format!("proj-more-btn-{}", p.id), "ellipsis", open)
             .size(px(20.))
             .when(!open, |d| d.invisible().group_hover(group, |s| s.visible()))
-            .tooltip(tip("Name, icon and colour"))
+            .tooltip(tip("Project actions"))
     }
 
     fn project_row(&self, p: &ProjectSummary, cx: &mut Context<Self>) -> AnyElement {
@@ -744,6 +744,13 @@ impl Root {
             .into_any_element()
     }
 
+    /// Whether the profile on screen is on this Mac (a remote profile's folders are not here).
+    fn profile_is_local(&self, cx: &Context<Self>) -> bool {
+        talaria_core::machines::split(&self.model.read(cx).state.profile)
+            .1
+            .is_none()
+    }
+
     fn toggle_project_menu(&mut self, id: &str, cx: &mut Context<Self>) {
         self.project_menu = if self.project_menu.as_deref() == Some(id) {
             None
@@ -751,15 +758,376 @@ impl Root {
             Some(id.to_owned())
         };
         self.confirm_project_delete = None;
+        self.project_appearance = None;
+        // Project tools (ADR 0015): look for one in the project's folders, on this Mac only.
+        if self.project_menu.is_some() && self.profile_is_local(cx) {
+            let folders: Vec<String> = self
+                .model
+                .read(cx)
+                .state
+                .projects
+                .as_ref()
+                .and_then(|ps| ps.iter().find(|p| p.id == id))
+                .map(|p| p.path.iter().chain(p.folders.iter()).cloned().collect())
+                .unwrap_or_default();
+            if !folders.is_empty() {
+                self.model
+                    .read(cx)
+                    .dispatch(Action::DetectTools { folders });
+            }
+        }
         cx.notify();
     }
 
-    /// A project's editor, under its row: Hermes Desktop's icons and colours, Rename, New session
-    /// here, and Remove (asks twice; folders and sessions are kept).
+    /// A project's ⋯ menu, under its row, in sections: Start (New session here, New branch lane),
+    /// the project's tool if it has one (ADR 0015), Open in an editor, its card, then the project
+    /// itself (Rename, Appearance…, Remove). The icon and colour pickers stay behind Appearance…,
+    /// since they are rarely changed.
     fn project_editor(&self, p: &ProjectSummary, cx: &mut Context<Self>) -> AnyElement {
+        use super::row_menu::{panel, Item, Section};
+        let close = |this: &mut Root| {
+            this.project_menu = None;
+            this.project_appearance = None;
+        };
+        let local = self.profile_is_local(cx);
+        let mut sections = Vec::new();
+        if p.is_auto {
+            sections.push(Section::new(
+                None,
+                vec![Item::note(
+                    format!("pauto-{}", p.id),
+                    "A folder Hermes groups by itself; changing it makes it a project.",
+                )],
+            ));
+        }
+
+        // Start something here.
+        let mut start = Vec::new();
+        if let Some(path) = p.path.clone() {
+            start.push(Item::new(
+                format!("pn-{}", p.id),
+                "New session here",
+                cx.listener(move |this, _, _, cx| {
+                    close(this);
+                    this.model.read(cx).dispatch(Action::NewSession {
+                        cwd: Some(path.clone()),
+                    });
+                    cx.notify();
+                }),
+            ));
+        }
+        // A branch lane needs the project's repos (known once it is open) and git on this Mac.
+        let first_repo = local
+            .then(|| self.model.read(cx).state.project_detail.as_ref())
+            .flatten()
+            .filter(|d| d.summary.id == p.id)
+            .and_then(|d| {
+                d.repos
+                    .iter()
+                    .find(|r| r.lanes.iter().any(|l| l.is_git))
+                    .and_then(|r| r.path.clone())
+            });
+        if let Some(repo) = first_repo {
+            let project = p.clone();
+            start.push(Item::new(
+                format!("pl-{}", p.id),
+                "New branch lane…",
+                cx.listener(move |this, _, window, cx| {
+                    close(this);
+                    this.lane_form = Some(super::LaneForm {
+                        project: project.clone(),
+                        repo: repo.clone(),
+                        busy: false,
+                        error: None,
+                    });
+                    this.lane_branch_box.update(cx, |c, cx| {
+                        c.clear(cx);
+                        c.focus(window);
+                    });
+                    cx.notify();
+                }),
+            ));
+        }
+        sections.push(Section::new(None, start));
+
+        // The project's tool (a dev-environment runner, say): this Mac's profiles only.
+        if local {
+            if let Some(section) = self.tool_section(p, cx) {
+                sections.push(section);
+            }
+        }
+
+        // Open the folder in a code editor: only editors installed on this Mac, and only for a
+        // profile on this Mac (a remote profile's folders are not here).
+        let mut open = Vec::new();
+        if let (Some(path), true) = (p.path.clone(), local) {
+            for (editor, app) in talaria_core::code_editors::installed_here() {
+                let path = path.clone();
+                open.push(Item::new(
+                    format!("pe-{}-{}", editor.app, p.id),
+                    format!("Open in {}", editor.label),
+                    cx.listener(move |this, _, _, cx| {
+                        close(this);
+                        let (app, path) = (app.clone(), path.clone());
+                        let task = cx.background_executor().spawn(async move {
+                            std::process::Command::new("/usr/bin/open")
+                                .arg("-a")
+                                .arg(&app)
+                                .arg(&path)
+                                .status()
+                                .is_ok_and(|s| s.success())
+                        });
+                        cx.spawn(async move |this, cx| {
+                            if !task.await {
+                                let text = format!("{} could not open the folder.", editor.label);
+                                let _ = this.update(cx, |this, cx| this.show_toast(text, None, cx));
+                            }
+                        })
+                        .detach();
+                        cx.notify();
+                    }),
+                ));
+            }
+        }
+        sections.push(Section::new(None, open));
+
+        // Clear the card after a busy stretch; the sessions stay inside the project.
+        let on_card: Vec<String> = {
+            let state = &self.model.read(cx).state;
+            talaria_core::projects::card_sessions(p, &state.dismissed_sessions)
+                .into_iter()
+                .map(|s| s.id.clone())
+                .collect()
+        };
+        if !on_card.is_empty() {
+            let id = p.id.clone();
+            let name = p.name.clone();
+            sections.push(Section::new(
+                Some("Card"),
+                vec![Item::new(
+                    format!("pda-{}", p.id),
+                    "Dismiss all from card",
+                    cx.listener(move |this, _, _, cx| {
+                        close(this);
+                        this.model.read(cx).dispatch(Action::DismissAllFromCard {
+                            project_id: id.clone(),
+                        });
+                        this.show_toast(
+                            format!("Cleared {name}'s card"),
+                            Some(Action::KeepOnCard {
+                                session_ids: on_card.clone(),
+                            }),
+                            cx,
+                        );
+                        cx.notify();
+                    }),
+                )],
+            ));
+        }
+
+        // The project itself.
+        let rename_p = p.clone();
+        let mut own = vec![Item::new(
+            format!("pr-{}", p.id),
+            "Rename",
+            cx.listener(move |this, _, window, cx| {
+                this.project_renaming = Some(rename_p.clone());
+                let name = rename_p.name.clone();
+                this.project_name_box.update(cx, |c, cx| {
+                    c.set_text(&name, cx);
+                    c.focus(window);
+                });
+                cx.notify();
+            }),
+        )];
+        let showing_looks = self.project_appearance.as_deref() == Some(p.id.as_str());
+        let looks_id = p.id.clone();
+        own.push(Item::new(
+            format!("pap-{}", p.id),
+            if showing_looks {
+                "Hide appearance"
+            } else {
+                "Appearance…"
+            },
+            cx.listener(move |this, _, _, cx| {
+                this.project_appearance = if this.project_appearance.as_deref() == Some(&looks_id) {
+                    None
+                } else {
+                    Some(looks_id.clone())
+                };
+                cx.notify();
+            }),
+        ));
+        if !p.is_auto {
+            let armed = self.confirm_project_delete.as_deref() == Some(p.id.as_str());
+            let id = p.id.clone();
+            own.push(
+                Item::new(
+                    format!("pd-{}", p.id),
+                    if armed {
+                        "Click again to remove (folders and sessions stay)"
+                    } else {
+                        "Remove project…"
+                    },
+                    cx.listener(move |this, _, _, cx| {
+                        if this.confirm_project_delete.as_deref() == Some(id.as_str()) {
+                            this.confirm_project_delete = None;
+                            close(this);
+                            this.model
+                                .read(cx)
+                                .dispatch(Action::DeleteProject { id: id.clone() });
+                        } else {
+                            this.confirm_project_delete = Some(id.clone());
+                            let armed_for = id.clone();
+                            // The confirmation expires (UI principle: destructive confirms expire).
+                            cx.spawn(async move |this, cx| {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_secs(4))
+                                    .await;
+                                let _ = this.update(cx, |t, cx| {
+                                    if t.confirm_project_delete.as_deref()
+                                        == Some(armed_for.as_str())
+                                    {
+                                        t.confirm_project_delete = None;
+                                        cx.notify();
+                                    }
+                                });
+                            })
+                            .detach();
+                        }
+                        cx.notify();
+                    }),
+                )
+                .danger(),
+            );
+        }
+        let mut project = Section::new(Some("Project"), own);
+        if showing_looks {
+            project.extra = Some(self.appearance_pickers(p).into_any_element());
+        }
+        sections.push(project);
+        panel(0., sections).into_any_element()
+    }
+
+    /// The project's tool section: its actions once its program is pinned, else the copies found
+    /// to choose from and a build. None when the project uses no tool.
+    fn tool_section(
+        &self,
+        p: &ProjectSummary,
+        cx: &mut Context<Self>,
+    ) -> Option<super::row_menu::Section> {
+        use super::row_menu::{Item, Section};
+        use talaria_core::project_tools as pt;
+        let tools = &self.model.read(cx).tools;
+        let folders: Vec<String> = p.path.iter().chain(p.folders.iter()).cloned().collect();
+        let (tool, root) = tools.for_folders(&folders)?;
+        let root = root.to_string_lossy().into_owned();
+        let home = std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_default();
+        let short = |path: &std::path::Path| -> String {
+            match path.strip_prefix(&home) {
+                Ok(rest) => format!("~/{}", rest.display()),
+                Err(_) => path.display().to_string(),
+            }
+        };
+        let close = |this: &mut Root| {
+            this.project_menu = None;
+            this.project_appearance = None;
+        };
+        let mut items = Vec::new();
+        match tools.pinned(&tool.id) {
+            Some(program) => {
+                for a in pt::ordered(&tool.actions) {
+                    let Some(command) = pt::command_line(program, &a.argv) else {
+                        continue;
+                    };
+                    let label = pt::terminal_label(&a.label, &p.name);
+                    let cwd = root.clone();
+                    items.push(Item::new(
+                        format!("pt-{}-{}-{}", tool.id, a.id, p.id),
+                        a.label.clone(),
+                        cx.listener(move |this, _, _, cx| {
+                            close(this);
+                            this.model.read(cx).dispatch(Action::RunInTerminal {
+                                cwd: cwd.clone(),
+                                label: label.clone(),
+                                command: command.clone(),
+                            });
+                            cx.notify();
+                        }),
+                    ));
+                }
+            }
+            None => {
+                match tools.candidates.get(&tool.id) {
+                    None => items.push(Item::note(
+                        format!("pt-{}-looking-{}", tool.id, p.id),
+                        format!("Looking for {}…", tool.program.name),
+                    )),
+                    Some(found) => {
+                        items.push(Item::note(
+                            format!("pt-{}-why-{}", tool.id, p.id),
+                            format!(
+                                "Choose the {} Talaria always calls, for every project:",
+                                tool.program.name
+                            ),
+                        ));
+                        for c in found {
+                            let label = match &c.version {
+                                Some(v) => format!("Use {} ({v})", short(&c.path)),
+                                None => format!("Use {}", short(&c.path)),
+                            };
+                            let (tid, path) =
+                                (tool.id.clone(), c.path.to_string_lossy().into_owned());
+                            items.push(Item::new(
+                                format!("pt-{}-use-{}-{}", tool.id, short(&c.path), p.id),
+                                label,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.model.read(cx).dispatch(Action::PinToolProgram {
+                                        tool: tid.clone(),
+                                        path: path.clone(),
+                                    });
+                                    cx.notify();
+                                }),
+                            ));
+                        }
+                    }
+                }
+                if let Some(build) = &tool.program.build {
+                    let dir = pt::install_dir(&tool.program, &home);
+                    if let Some(command) =
+                        pt::build_line(build, std::path::Path::new(&root), &dir, &home)
+                    {
+                        let label =
+                            pt::terminal_label(&format!("Build {}", tool.program.name), &p.name);
+                        let cwd = root.clone();
+                        items.push(Item::new(
+                            format!("pt-{}-build-{}", tool.id, p.id),
+                            format!("Build and install into {}…", short(&dir)),
+                            cx.listener(move |this, _, _, cx| {
+                                close(this);
+                                this.model.read(cx).dispatch(Action::RunInTerminal {
+                                    cwd: cwd.clone(),
+                                    label: label.clone(),
+                                    command: command.clone(),
+                                });
+                                cx.notify();
+                            }),
+                        ));
+                    }
+                }
+            }
+        }
+        Some(Section::new(Some(&tool.name), items))
+    }
+
+    /// Hermes Desktop's icons and colours for a project.
+    fn appearance_pickers(&self, p: &ProjectSummary) -> gpui::Div {
         let edit = |project: &ProjectSummary, e: talaria_core::projects::ProjectEdit| {
             let (model, project) = (self.model.clone(), project.clone());
             move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                cx.stop_propagation();
                 model.read(cx).dispatch(Action::EditProject {
                     project: project.clone(),
                     edit: e.clone(),
@@ -822,196 +1190,13 @@ impl Root {
                     )),
             );
         }
-        let link = |id: String, label: &str| {
-            div()
-                .id(SharedString::from(id))
-                .cursor_pointer()
-                .text_xs()
-                .text_color(THEME.muted)
-                .hover(|d| d.text_color(THEME.text))
-                .child(label.to_owned())
-        };
-        let rename_p = p.clone();
-        let mut actions = div().flex().flex_wrap().gap_3().child(
-            link(format!("pr-{}", p.id), "Rename").on_click(cx.listener(
-                move |this, _, window, cx| {
-                    this.project_renaming = Some(rename_p.clone());
-                    let name = rename_p.name.clone();
-                    this.project_name_box.update(cx, |c, cx| {
-                        c.set_text(&name, cx);
-                        c.focus(window);
-                    });
-                    cx.notify();
-                },
-            )),
-        );
-        if let Some(path) = p.path.clone() {
-            let model = self.model.clone();
-            actions = actions.child(link(format!("pn-{}", p.id), "New session here").on_click(
-                move |_, _, cx| {
-                    model.read(cx).dispatch(Action::NewSession {
-                        cwd: Some(path.clone()),
-                    })
-                },
-            ));
-        }
-        // Open the folder in a code editor: only editors installed on this Mac, and only for a
-        // profile on this Mac (a remote profile's folders are not here).
-        let local = talaria_core::machines::split(&self.model.read(cx).state.profile)
-            .1
-            .is_none();
-        if let (Some(path), true) = (p.path.clone(), local) {
-            for (editor, app) in talaria_core::code_editors::installed_here() {
-                let path = path.clone();
-                let label = format!("Open in {}", editor.label);
-                actions = actions.child(
-                    link(format!("pe-{}-{}", editor.app, p.id), &label).on_click(cx.listener(
-                        move |_, _, _, cx| {
-                            let (app, path) = (app.clone(), path.clone());
-                            let task = cx.background_executor().spawn(async move {
-                                std::process::Command::new("/usr/bin/open")
-                                    .arg("-a")
-                                    .arg(&app)
-                                    .arg(&path)
-                                    .status()
-                                    .is_ok_and(|s| s.success())
-                            });
-                            cx.spawn(async move |this, cx| {
-                                if !task.await {
-                                    let text =
-                                        format!("{} could not open the folder.", editor.label);
-                                    let _ =
-                                        this.update(cx, |this, cx| this.show_toast(text, None, cx));
-                                }
-                            })
-                            .detach();
-                        },
-                    )),
-                );
-            }
-        }
-        // A branch lane needs the project's repos (known once it is open) and git on this Mac.
-        let first_repo = local
-            .then(|| self.model.read(cx).state.project_detail.as_ref())
-            .flatten()
-            .filter(|d| d.summary.id == p.id)
-            .and_then(|d| {
-                d.repos
-                    .iter()
-                    .find(|r| r.lanes.iter().any(|l| l.is_git))
-                    .and_then(|r| r.path.clone())
-            });
-        if let Some(repo) = first_repo {
-            let project = p.clone();
-            actions = actions.child(link(format!("pl-{}", p.id), "New branch lane…").on_click(
-                cx.listener(move |this, _, window, cx| {
-                    this.project_menu = None;
-                    this.lane_form = Some(super::LaneForm {
-                        project: project.clone(),
-                        repo: repo.clone(),
-                        busy: false,
-                        error: None,
-                    });
-                    this.lane_branch_box.update(cx, |c, cx| {
-                        c.clear(cx);
-                        c.focus(window);
-                    });
-                    cx.notify();
-                }),
-            ));
-        }
-        // Clear the card after a busy stretch; the sessions stay inside the project.
-        let on_card: Vec<String> = {
-            let state = &self.model.read(cx).state;
-            talaria_core::projects::card_sessions(p, &state.dismissed_sessions)
-                .into_iter()
-                .map(|s| s.id.clone())
-                .collect()
-        };
-        if !on_card.is_empty() {
-            let id = p.id.clone();
-            let name = p.name.clone();
-            actions = actions.child(
-                link(format!("pda-{}", p.id), "Dismiss all from card").on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.project_menu = None;
-                        this.model.read(cx).dispatch(Action::DismissAllFromCard {
-                            project_id: id.clone(),
-                        });
-                        this.show_toast(
-                            format!("Cleared {name}'s card"),
-                            Some(Action::KeepOnCard {
-                                session_ids: on_card.clone(),
-                            }),
-                            cx,
-                        );
-                    },
-                )),
-            );
-        }
-        if !p.is_auto {
-            let armed = self.confirm_project_delete.as_deref() == Some(p.id.as_str());
-            let id = p.id.clone();
-            actions = actions.child(
-                link(
-                    format!("pd-{}", p.id),
-                    if armed {
-                        "Click again to remove (folders and sessions stay)"
-                    } else {
-                        "Remove project"
-                    },
-                )
-                .when(armed, |d| d.text_color(THEME.error))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.confirm_project_delete.as_deref() == Some(id.as_str()) {
-                        this.confirm_project_delete = None;
-                        this.project_menu = None;
-                        this.model
-                            .read(cx)
-                            .dispatch(Action::DeleteProject { id: id.clone() });
-                    } else {
-                        this.confirm_project_delete = Some(id.clone());
-                        let armed_for = id.clone();
-                        // The confirmation expires (UI principle: destructive confirms expire).
-                        cx.spawn(async move |this, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_secs(4))
-                                .await;
-                            let _ = this.update(cx, |t, cx| {
-                                if t.confirm_project_delete.as_deref() == Some(armed_for.as_str()) {
-                                    t.confirm_project_delete = None;
-                                    cx.notify();
-                                }
-                            });
-                        })
-                        .detach();
-                    }
-                    cx.notify();
-                })),
-            );
-        }
         div()
-            .mx_2()
-            .mb_1()
-            .px_2()
-            .py_2()
-            .rounded_md()
-            .bg(THEME.panel)
             .flex()
             .flex_col()
             .gap_2()
-            .when(p.is_auto, |d| {
-                d.child(
-                    div()
-                        .text_xs()
-                        .text_color(THEME.muted)
-                        .child("A folder Hermes groups by itself; changing it makes it a project."),
-                )
-            })
+            .pt_1()
             .child(icons)
             .child(colours)
-            .child(actions)
-            .into_any_element()
     }
 
     fn project_error_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

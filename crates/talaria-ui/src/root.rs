@@ -147,6 +147,8 @@ pub struct Root {
     title_menu: Option<sidebar_view::TitleMenu>,
     /// The project whose name and look editor is open, and the one being renamed.
     project_menu: Option<String>,
+    /// The project whose menu shows its icon and colour pickers (Appearance…).
+    project_appearance: Option<String>,
     project_renaming: Option<talaria_core::projects::ProjectSummary>,
     project_name_box: Entity<Composer>,
     lane_form: Option<LaneForm>,
@@ -477,6 +479,9 @@ impl Root {
             // `TALARIA_DEMO_MENU=project` opens the first demo project's editor, for screenshots.
             project_menu: (std::env::var("TALARIA_DEMO_MENU").as_deref() == Ok("project"))
                 .then(|| "p_kraft".to_owned()),
+            // `TALARIA_DEMO_MENU=project` with `TALARIA_DEMO_APPEARANCE=1` also opens Appearance.
+            project_appearance: std::env::var_os("TALARIA_DEMO_APPEARANCE")
+                .map(|_| "p_kraft".to_owned()),
             project_renaming: None,
             lane_form: None,
             provider_key_for: None,

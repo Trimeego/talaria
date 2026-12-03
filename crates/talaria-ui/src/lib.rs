@@ -192,6 +192,24 @@ pub enum Action {
     SetView(talaria_core::projects::ViewPrefs),
     /// The icons chosen for models changed (remembered across launches).
     SetModelIcons(talaria_core::model_icons::ModelIcons),
+    /// Look for project tools (ADR 0015) in these folders, and for copies of the programs of the
+    /// tools found that are not pinned yet.
+    DetectTools {
+        folders: Vec<String>,
+    },
+    /// Call a project tool by this program from now on (remembered across launches).
+    PinToolProgram {
+        tool: String,
+        path: String,
+    },
+    /// Open a titled Talaria terminal in `cwd` and type `command` (built by
+    /// `talaria_core::project_tools`); an open terminal with the same label and folder is shown
+    /// instead.
+    RunInTerminal {
+        cwd: String,
+        label: String,
+        command: String,
+    },
     /// Re-read this profile's projects.
     LoadProjects,
     /// Navigate the sidebar into a project (None: back to all projects) and load its listing.
@@ -335,6 +353,8 @@ pub struct Model {
     pub view: talaria_core::projects::ViewPrefs,
     /// Icons the user chose for models (the app's, for every profile).
     pub model_icons: talaria_core::model_icons::ModelIcons,
+    /// Project tools: the user's config, pinned programs, copies found and roots (ADR 0015).
+    pub tools: talaria_core::project_tools::ToolsView,
     /// This Mac's terminals, Rex's and Talaria's own (shown in projects of local profiles).
     pub rex: talaria_core::terminals::RexView,
     /// The block id of the Talaria terminal in the main pane (shown while no session is selected).
@@ -359,6 +379,7 @@ impl Model {
             ssh_suggestions: Vec::new(),
             view: Default::default(),
             model_icons: Default::default(),
+            tools: Default::default(),
             rex: Default::default(),
             terminal: None,
             panes: Default::default(),

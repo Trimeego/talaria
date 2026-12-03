@@ -205,6 +205,10 @@ fn main() {
                                 m.model_icons = icons;
                                 cx.notify();
                             }
+                            backend::UiUpdate::Tools(apply) => {
+                                apply(&mut m.tools);
+                                cx.notify();
+                            }
                             backend::UiUpdate::Machines(hosts, suggestions) => {
                                 m.set_machines(hosts, suggestions, cx)
                             }

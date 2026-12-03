@@ -1,0 +1,52 @@
+# 0015: Project tools: command-line runners in the project menu
+
+Status: accepted (2026-12-03).
+
+## Context
+
+Some projects are run with a command-line tool of their own: a dev-environment runner that starts the
+project's containers, runs named processes in them, follows their logs and opens a shell inside. The user wants
+those commands in the project's ⋯ menu. The TRD says nothing about it, and the runner is specific to one
+organisation, so nothing about it may be built into Talaria (the repository is public).
+
+## Decision
+
+- **Generic, configured by the user.** Talaria knows "project tools", not any one runner. Everything specific
+  lives in `project-tools.json` beside the state file (`~/Library/Application Support/Talaria/`, user-local,
+  never in the repository): per tool an id, a name, a marker path, the program (file name, places a copy may
+  be, install folder, version arguments, how to build it) and its actions (id, label, role, argv). Roles
+  (start, restart, stop, logs, attach, other, check) only order the menu; Talaria never names a process.
+  `talaria_core::project_tools` parses and checks it (ids and program names plain; markers relative with no
+  `..`; no control characters in any argument, since a newline would submit a typed line early); a broken file
+  gives a plain message, and its text is never shown or logged.
+- **Detection by existence only.** A project uses a tool when the marker exists in one of its folders or a
+  folder above, stopping below the home folder. The marker is never opened: such files sit beside secrets.
+  The backend looks when a project's menu opens, for this Mac's profiles only.
+- **One pinned program.** The program is always called by an absolute path the user chose, never found on
+  PATH (two copies on PATH would make it a matter of luck which runs). Until one is chosen the menu lists the
+  copies found, each with the first line of its version answer (asked without a shell: fixed PATH, cleared
+  environment but HOME, own process group, five seconds, never logged), and offers to build one into the
+  install folder (`~/.local/bin` by default) in a titled terminal. The pin is kept in Talaria's state
+  (`Persisted.tool_pins`), not in the config, so a config can be shared between people.
+- **Every action runs in a titled Talaria terminal** at the folder the marker was found in, typed into the
+  login shell so the user's environment hooks (direnv and the like) apply. Its label is "<action> · <project>";
+  if a terminal with that label and folder is open it is shown instead of opening another. This includes
+  Stop: the design notes had it run in the background, but the runner needs the shell's environment, which a
+  background run with a cleared environment would not have.
+- **The project menu** is rebuilt on the shared sectioned menu (`row_menu::panel`): Start (New session here,
+  New branch lane), the tool, Open in <editor>, Card, Project (Rename, Appearance…, Remove). The icon and colour
+  pickers, rarely used, open under Appearance….
+
+## Deferred
+
+A state dot in the sidebar, "Running from another folder" and "Stop the other and start here" need a
+machine-readable status from the runner (`status --json`); Talaria shows no state until one exists rather than
+guessing from prose. Also later: building into a scratch folder and renaming into place, importing a
+descriptor shipped in the runner's own repository, "Follow both logs" as a split.
+
+## Consequences
+
+Talaria types commands it did not write into a shell, so the config is the user's own file (0600) and every
+argument is single-quoted. Runner commands and their output are never logged. `TALARIA_DEMO_TOOL=1|unpinned`
+with `TALARIA_DEMO=projects TALARIA_DEMO_MENU=project` shows the menu with a made-up tool;
+`TALARIA_DEMO_APPEARANCE=1` opens the pickers.

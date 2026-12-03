@@ -15,6 +15,7 @@ pub(super) struct Item {
     id: String,
     label: String,
     danger: bool,
+    note: bool,
     on_click: OnClick,
 }
 
@@ -28,8 +29,16 @@ impl Item {
             id: id.into(),
             label: label.into(),
             danger: false,
+            note: false,
             on_click: Box::new(on_click),
         }
+    }
+
+    /// A line of muted text in place of an action (a note, or "Looking…").
+    pub(super) fn note(id: impl Into<String>, label: impl Into<String>) -> Self {
+        let mut i = Self::new(id, label, |_, _, _| {});
+        i.note = true;
+        i
     }
 
     /// Drawn in the error colour (Delete, Remove).
@@ -41,16 +50,16 @@ impl Item {
 
 /// A section: an optional heading over its items. Empty sections are left out.
 pub(super) struct Section {
-    pub heading: Option<&'static str>,
+    pub heading: Option<String>,
     pub items: Vec<Item>,
     /// Drawn under the items (the project's appearance pickers).
     pub extra: Option<gpui::AnyElement>,
 }
 
 impl Section {
-    pub(super) fn new(heading: Option<&'static str>, items: Vec<Item>) -> Self {
+    pub(super) fn new(heading: Option<&str>, items: Vec<Item>) -> Self {
         Self {
-            heading,
+            heading: heading.map(str::to_owned),
             items,
             extra: None,
         }
@@ -95,6 +104,15 @@ pub(super) fn panel(indent: f32, sections: Vec<Section>) -> gpui::Div {
                 })
                 .children(s.items.into_iter().map(|i| {
                     let on_click = i.on_click;
+                    if i.note {
+                        return div()
+                            .id(SharedString::from(i.id))
+                            .px_3()
+                            .py(px(3.))
+                            .text_xs()
+                            .text_color(THEME.muted)
+                            .child(i.label);
+                    }
                     div()
                         .id(SharedString::from(i.id))
                         .cursor_pointer()
