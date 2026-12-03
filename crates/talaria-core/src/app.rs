@@ -955,7 +955,17 @@ impl AppState {
     /// responder that the gateway layer must answer.
     pub fn apply(&mut self, msg: Msg) -> Option<talaria_gateway::rpc::ServerRequest> {
         match msg {
-            Msg::State(s) => self.conn = Some(s),
+            Msg::State(s) => {
+                // A lost connection unsubscribes every session; each counts as resumed again only
+                // when its re-attach snapshot arrives, so one whose restore failed reopens when
+                // it is selected rather than sitting frozen.
+                if !matches!(s, ConnState::Connected { .. }) {
+                    for v in self.open.values_mut() {
+                        v.resumed = false;
+                    }
+                }
+                self.conn = Some(s);
+            }
             Msg::Event { frame, .. } => {
                 if let Some(id) = frame.session_id.clone() {
                     let v = self.session_mut(&id);
@@ -994,6 +1004,18 @@ impl AppState {
 #[cfg(test)]
 mod search_hit_tests {
     use super::*;
+
+    #[test]
+    fn a_lost_connection_leaves_sessions_to_be_reopened_until_reattached() {
+        let mut s = AppState::default();
+        s.session_mut("s1").resumed = true;
+        s.apply(Msg::State(ConnState::Reconnecting {
+            attempt: 1,
+            delay: std::time::Duration::from_secs(1),
+            reason: None,
+        }));
+        assert!(!s.open["s1"].resumed, "selecting it now resumes it again");
+    }
 
     #[test]
     fn snippets_mark_their_matches_on_one_line() {
