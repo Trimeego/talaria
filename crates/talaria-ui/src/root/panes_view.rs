@@ -160,7 +160,7 @@ impl Root {
             .as_deref()
             .filter(|z| panes.iter().any(|p| p == z))
         {
-            Some(z) => self.pane_leaf(block, z, false, false, cx)?,
+            Some(z) => self.pane_leaf(block, z, false, true, cx)?,
             None => {
                 let root = tree.root.as_ref()?;
                 self.pane_node(block, root, Vec::new(), &active, multi, cx)?
@@ -222,6 +222,7 @@ impl Root {
             }
             _ => folder,
         };
+        let pane_error = m.rex.pane_error.clone();
         let n = panes.len();
         let zoomed = tree.zoomed.is_some() && n > 1;
         let where_ = zoomed.then(|| {
@@ -300,6 +301,17 @@ impl Root {
                     .font_family(MONO)
                     .child(folder),
             )
+            .when_some(pane_error, |d, e| {
+                d.child(
+                    div()
+                        .flex_shrink()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .text_color(THEME.error)
+                        .child(e),
+                )
+            })
             .when_some(where_, |d, w| {
                 d.child(div().flex_none().text_xs().text_color(THEME.muted).child(w))
             })

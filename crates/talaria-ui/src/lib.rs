@@ -338,6 +338,9 @@ impl Model {
         if !self.rex.embedded_known() {
             return;
         }
+        if self.rex.pane_error.is_some() {
+            self.pending_split = None;
+        }
         let before = self.panes.clone();
         let live: Vec<(String, Vec<String>)> = self
             .rex
@@ -415,6 +418,7 @@ impl Model {
         else {
             return;
         };
+        self.rex.pane_error = None;
         self.pending_split = Some((block.to_owned(), pane.clone(), dir));
         self.dispatch(Action::SplitTerminal { pane, size });
     }
@@ -650,5 +654,69 @@ impl Model {
 
     pub fn needs_you_elsewhere(&self) -> bool {
         self.parked.values().any(AppState::needs_you)
+    }
+}
+
+#[cfg(test)]
+mod pane_tests {
+    use super::*;
+    use talaria_core::panes::{Dir, Node};
+
+    fn listed(m: &mut Model, panes: &[&str]) {
+        let mut t = talaria_rex::Terminal::new("talaria:a", "talaria");
+        t.panes = panes.iter().map(|p| p.to_string()).collect();
+        m.rex.set_embedded(talaria_rex::Terminals { list: vec![t] });
+        m.sync_panes();
+    }
+
+    fn saves(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Dispatch>) -> usize {
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .filter(|d| matches!(d.action, Action::SetPanes(_)))
+            .count()
+    }
+
+    #[test]
+    fn a_split_lands_where_asked_and_an_unchanged_list_saves_nothing() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut m = Model::new(tx);
+        listed(&mut m, &["a"]);
+        assert_eq!(saves(&mut rx), 1, "the new terminal's layout");
+        listed(&mut m, &["a"]);
+        assert_eq!(saves(&mut rx), 0, "nothing changed");
+
+        let size = talaria_terminal::wire::Size {
+            cols: 40,
+            rows: 24,
+            cell_w: 8,
+            cell_h: 16,
+        };
+        m.split_terminal("talaria:a", Dir::Down, size);
+        assert!(std::iter::from_fn(|| rx.try_recv().ok())
+            .any(|d| matches!(d.action, Action::SplitTerminal { ref pane, .. } if pane == "a")));
+        listed(&mut m, &["a", "b"]);
+        let tree = m.pane_tree("talaria:a");
+        assert!(matches!(
+            tree.root,
+            Some(Node::Split { dir: Dir::Down, .. })
+        ));
+        assert_eq!(tree.active(), Some("b"));
+        assert_eq!(saves(&mut rx), 1);
+
+        // A refused split leaves no pending placement for a later, unrelated pane.
+        m.split_terminal("talaria:a", Dir::Down, size);
+        m.rex.pane_error = Some("refused".into());
+        m.sync_panes();
+        listed(&mut m, &["a", "b", "c"]);
+        let rects = m.pane_tree("talaria:a").rects();
+        let c = rects.iter().find(|(id, _)| id == "c").unwrap().1;
+        assert!(
+            c.x > 0.4,
+            "placed right of the active pane, not below it: {c:?}"
+        );
+
+        // The terminal ends: its layout goes.
+        m.rex.set_embedded(Default::default());
+        m.sync_panes();
+        assert!(m.panes.is_empty());
     }
 }

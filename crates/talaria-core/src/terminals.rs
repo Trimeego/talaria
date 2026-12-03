@@ -72,6 +72,8 @@ pub struct RexView {
     pub terminals: Terminals,
     /// Why the last list or terminal action failed.
     pub error: Option<String>,
+    /// Why the last split failed, shown in the terminal's header until the next split.
+    pub pane_error: Option<String>,
     /// The Rex session each project's new terminals open in, by [`session_key`].
     pub sessions: std::collections::BTreeMap<String, String>,
     /// Per terminal, the report time of a `done` the user has seen.

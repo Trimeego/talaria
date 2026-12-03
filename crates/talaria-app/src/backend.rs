@@ -614,7 +614,7 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 tokio::task::spawn_blocking(move || {
                     let path = talaria_terminal::client::default_socket_path();
                     if let Err(e) = talaria_terminal::client::split(&path, &pane, size) {
-                        let _ = ui.send(UiUpdate::Rex(Box::new(move |v| v.error = Some(e))));
+                        let _ = ui.send(UiUpdate::Rex(Box::new(move |v| v.pane_error = Some(e))));
                     }
                 });
                 continue;
@@ -775,6 +775,11 @@ pub fn start_embedded(ui: UnboundedSender<UiUpdate>) {
             match talaria_terminal::client::watch(&path) {
                 Ok(mut rx) => {
                     while let Some(list) = rx.blocking_recv() {
+                        // A host older than panes, with nothing left in it: let it go (it quits after
+                        // 30 quiet seconds), so the next terminal starts a host that can split.
+                        let release = list.is_empty()
+                            && talaria_terminal::client::OLD_HOST
+                                .swap(false, std::sync::atomic::Ordering::Relaxed);
                         let ts = talaria_rex::Terminals {
                             list: talaria_terminal::fold(&list),
                         };
@@ -784,6 +789,11 @@ pub fn start_embedded(ui: UnboundedSender<UiUpdate>) {
                             .is_err()
                         {
                             return;
+                        }
+                        if release {
+                            drop(rx);
+                            std::thread::sleep(Duration::from_secs(35));
+                            break;
                         }
                     }
                 }

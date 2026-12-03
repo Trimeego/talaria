@@ -2544,7 +2544,20 @@ impl gpui::Render for Root {
         // The active pane, keyed `terminal/pane`, so moving between panes moves the keyboard too.
         let shown = self.shown_pane(cx);
         let key = shown.as_ref().map(|(b, p)| format!("{b}/{p}"));
-        if key != self.terminal_focused && std::env::var_os("TALARIA_DEMO").is_none() {
+        let same_terminal = match (&shown, &self.terminal_focused) {
+            (Some((b, _)), Some(k)) => k.starts_with(&format!("{b}/")),
+            _ => false,
+        };
+        // Within one terminal, the keyboard follows the active pane only if a pane had it: a pane
+        // exiting while the composer has the keyboard leaves it there.
+        let terminal_has_keys = self
+            .terminal_views
+            .values()
+            .any(|v| v.read(cx).focus.is_focused(window));
+        if key != self.terminal_focused
+            && (!same_terminal || terminal_has_keys)
+            && std::env::var_os("TALARIA_DEMO").is_none()
+        {
             if let Some(v) = shown.as_ref().and_then(|(_, p)| self.terminal_views.get(p)) {
                 window.focus(&v.read(cx).focus.clone());
                 self.terminal_focused = key;

@@ -147,6 +147,10 @@ pub fn set_appearance(path: &Path, light: bool, colors: Option<(u32, u32)>) -> R
     begin(path, Request::Appearance { light, colors }).map(|_| ())
 }
 
+/// Set when the running host refused a split for being older than panes: once its terminals have all
+/// ended, the app stops watching it for a while, so it idles out and the next terminal starts a new one.
+pub static OLD_HOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Opens a new pane beside terminal `id`, in its folder and group. Returns the pane's id.
 pub fn split(path: &Path, id: &str, size: Size) -> Result<String, String> {
     let request = Request::Split {
@@ -156,7 +160,9 @@ pub fn split(path: &Path, id: &str, size: Size) -> Result<String, String> {
     request.validate()?;
     let (v, _, _) = begin(path, request).map_err(|e| {
         if e.starts_with("bad request") {
-            "This terminal host is older than panes: quit every Talaria terminal, then split again."
+            OLD_HOST.store(true, std::sync::atomic::Ordering::Relaxed);
+            "This terminal host is older than panes. End every Talaria terminal: a new host starts \
+             within a minute, and terminals opened after that can split."
                 .to_owned()
         } else {
             e
