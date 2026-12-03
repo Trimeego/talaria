@@ -18,6 +18,7 @@ icons!(
     "folder",
     "folder-git-2",
     "git-branch",
+    "undo-2",
     "house",
     "terminal",
     "columns-2",

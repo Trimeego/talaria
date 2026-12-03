@@ -65,6 +65,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- A user message's bubble is as tall as its text: Branch and Rewind are icon buttons beside it on hover instead of a hidden line inside it (requested 2026-12-03).
 - A session or terminal that finished while the user looked elsewhere calls for them until looked at: green "Finished · new reply" in the sidebar, counted on the Dock badge and listed in the menu bar (requested 2026-12-03).
 - A user message that wraps over several lines takes its full height; the reply no longer draws over it (reported 2026-12-03; `TALARIA_DEMO=code` shows one).
 - Returning to a session mid-turn no longer rebuilds it from raw stored rows (tool output as JSON, live thinking frozen, rows doubled at the turn's end); stored tool rows use Hermes's display projection (reported 2026-12-03).

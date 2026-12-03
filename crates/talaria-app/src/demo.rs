@@ -627,6 +627,12 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
                 talaria_core::transcript::Delivery::Persisted,
                 None,
             );
+            // A stored message: Branch and Rewind are offered on hover (`TALARIA_DEMO_HOVER=1` shows them).
+            if let Some(talaria_core::transcript::Row::User { message_id, .. }) =
+                s.session_mut("code").transcript.rows.last_mut()
+            {
+                *message_id = Some(1);
+            }
         }));
         let msgs = vec![
             ev("code", "message.start", json!({ "turn_id": "c1" })),

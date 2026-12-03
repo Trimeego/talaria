@@ -1454,13 +1454,20 @@ impl Root {
                 // A column aligned to the end, not a row: in a row the bubble's text is measured at
                 // its unwrapped width, so a wrapped message gets one line of height and the next row
                 // draws over the rest.
+                // Branch and Rewind float beside the bubble on hover: row actions take no layout
+                // space (a hidden line inside the bubble made it taller than its text). The whole row
+                // is the hover group, so the pointer can travel to them.
+                let hover_group = message_id.map(|mid| SharedString::from(format!("umsg-{mid}")));
                 div()
                     .flex()
                     .flex_col()
                     .items_end()
+                    .when_some(hover_group.clone(), |d, g| d.group(g))
                     .child(
                         div()
-                            .max_w(px(620.))
+                            .relative()
+                            // Room is kept beside the bubble for its two hover buttons.
+                            .max_w(self.col_w.map_or(px(620.), |w| (w - px(64.)).min(px(620.))))
                             .px_3()
                             .py_2()
                             .rounded_lg()
@@ -1499,21 +1506,37 @@ impl Root {
                                 let confirming = self.confirm_rewind == Some(mid);
                                 let (mb, sb) = (self.model.clone(), view.session_id.clone());
                                 let sr = view.session_id.clone();
-                                let group = SharedString::from(format!("umsg-{mid}"));
-                                d.group(group.clone()).child(
+                                let group = hover_group.clone().unwrap_or_default();
+                                d.child(
                                     div()
+                                        .absolute()
+                                        .right_full()
+                                        .bottom(px(4.))
+                                        .mr_2()
                                         .flex()
-                                        .gap_3()
-                                        .text_xs()
-                                        .invisible()
-                                        .group_hover(group, |s| s.visible())
+                                        .gap_1()
+                                        // `TALARIA_DEMO_HOVER=1`: shown, for screenshots.
+                                        .when(
+                                            !confirming
+                                                && std::env::var_os("TALARIA_DEMO_HOVER").is_none(),
+                                            |d| d.invisible().group_hover(group, |s| s.visible()),
+                                        )
                                         .child(
                                             div()
                                                 .id(("branch-from", mid as usize))
                                                 .cursor_pointer()
-                                                .text_color(THEME.muted)
-                                                .hover(|s| s.text_color(THEME.text))
-                                                .child("Branch from here")
+                                                .size(px(22.))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded_md()
+                                                .hover(|s| s.bg(THEME.panel))
+                                                .tooltip(sidebar_view::tip("Branch from here"))
+                                                .child(crate::icons::icon(
+                                                    "git-branch",
+                                                    13.,
+                                                    THEME.muted,
+                                                ))
                                                 .on_click(move |_, _, cx| {
                                                     mb.read(cx).dispatch(Action::Branch {
                                                         session_id: sb.clone(),
@@ -1525,17 +1548,26 @@ impl Root {
                                             div()
                                                 .id(("rewind-to", mid as usize))
                                                 .cursor_pointer()
-                                                .text_color(if confirming {
-                                                    THEME.error
-                                                } else {
-                                                    THEME.muted
-                                                })
-                                                .hover(|s| s.text_color(THEME.text))
-                                                .child(if confirming {
+                                                .size(px(22.))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded_md()
+                                                .hover(|s| s.bg(THEME.panel))
+                                                .tooltip(sidebar_view::tip(if confirming {
                                                     "Click again: drops everything after"
                                                 } else {
                                                     "Rewind to here"
-                                                })
+                                                }))
+                                                .child(crate::icons::icon(
+                                                    "undo-2",
+                                                    13.,
+                                                    if confirming {
+                                                        THEME.error
+                                                    } else {
+                                                        THEME.muted
+                                                    },
+                                                ))
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     if this.confirm_rewind == Some(mid) {
                                                         this.confirm_rewind = None;
