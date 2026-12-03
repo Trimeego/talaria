@@ -5,10 +5,6 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Requested
 
-- **Bug: a transcript paragraph drawn one letter per line** (seen 2026-12-02 in `TALARIA_DEMO=project`
-  screenshots, dark palette, about half the launches): a paragraph above the first tool card is laid out at
-  a few pixels wide and overlaps the cards until something redraws. Not reported in the real app yet. Find
-  which element measures it narrow (not `Root::col_w`, which ignores widths under 200 px).
 - **Install Hermes Agent automatically** (requested 2026-12-02): when Talaria finds no Hermes on this Mac,
   offer to install it (the splash's "Hermes is not installed" state becomes an Install button), run Hermes's
   official installer, show its progress, then connect. Only on the user's click, never silently; show what
@@ -49,6 +45,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Bug fixed: a nested list item drawn one letter per line (a flex row inside a flex row measured its text at the narrowest width; list items are now a padded block with the marker in the padding).
 - Providers, part 2: a Custom endpoints section listing the profile's endpoints (in use marked), with Add a custom endpoint… and Change… running Hermes's own setup in a Talaria terminal (requested 2026-12-02).
 - Layouts, stage 2: the Layout menu's One pane, Conversation and terminal side by side, and Conversation over terminal; a docked Talaria terminal keeps the conversation on screen, and a session picked takes the keyboard back (requested with the projects work).
 - Providers screen, part 1: Settings → Providers (and ⌘K): connected providers (in use, Disconnect), the rest with Add key… (a masked field; the key goes to Hermes's `model.save_key` only), Sign in… or Set up… (Hermes's own `hermes auth add` / `hermes model` in a Talaria terminal), and a filter (requested 2026-12-02).

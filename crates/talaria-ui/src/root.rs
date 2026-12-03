@@ -1263,18 +1263,21 @@ impl Root {
                                     Some(s) => format!("{}.", s + i as u64),
                                     None => "•".to_owned(),
                                 };
+                                // Not a flex row of marker and text: nested in another row, the
+                                // inner text was measured at its narrowest and drawn a letter per
+                                // line. The text is a plain block; the marker sits in its padding.
                                 div()
-                                    .flex()
-                                    .gap_2()
-                                    .child(div().text_color(THEME.muted).child(marker))
+                                    .relative()
+                                    .pl(px(22.))
                                     .child(
                                         div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .flex()
-                                            .flex_col()
-                                            .child(Self::blocks(item, &id)),
+                                            .absolute()
+                                            .left_0()
+                                            .top_0()
+                                            .text_color(THEME.muted)
+                                            .child(marker),
                                     )
+                                    .child(Self::blocks(item, &id))
                             }),
                         )
                     }
