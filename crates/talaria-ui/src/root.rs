@@ -1440,9 +1440,13 @@ impl Root {
                 let model = self.model.clone();
                 let session_id = view.session_id.clone();
                 let input_id = input_id.clone();
+                // A column aligned to the end, not a row: in a row the bubble's text is measured at
+                // its unwrapped width, so a wrapped message gets one line of height and the next row
+                // draws over the rest.
                 div()
                     .flex()
-                    .justify_end()
+                    .flex_col()
+                    .items_end()
                     .child(
                         div()
                             .max_w(px(620.))

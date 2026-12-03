@@ -65,6 +65,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- A user message that wraps over several lines takes its full height; the reply no longer draws over it (reported 2026-12-03; `TALARIA_DEMO=code` shows one).
 - Returning to a session mid-turn no longer rebuilds it from raw stored rows (tool output as JSON, live thinking frozen, rows doubled at the turn's end); stored tool rows use Hermes's display projection (reported 2026-12-03).
 - End a terminal from its sidebar row's ⋯ menu; an ended terminal's pane (or dock) closes (requested 2026-12-03, ADR 0012 amendment).
 
