@@ -117,7 +117,7 @@ impl Root {
             "New custom endpoint"
         };
         let key_hint = if sheet.had_key {
-            "A key is saved. Leave this empty to keep it."
+            "A key is saved. Leave this empty to keep it; a new address needs the key again (Hermes drops a saved key when the address moves)."
         } else {
             "Leave empty if the server needs none. Hermes keeps it in the profile's .env; Talaria keeps no copy."
         };

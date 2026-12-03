@@ -760,6 +760,7 @@ impl Root {
             let k = format!("mcpcat:{}", e.name);
             let busy = manage.busy.contains(&k);
             let note = manage.notes.get(&k).cloned();
+            let info = manage.info.get(&k).cloned();
             let open = adding.as_deref() == Some(e.name.as_str());
             let root = cx.entity();
             let e_open = e.clone();
@@ -856,8 +857,11 @@ impl Root {
                 }
                 if e.auth_type == "oauth" {
                     detail = detail.child(muted(
-                        "Signs in through your browser the first time it connects.",
+                        "Signs in through a browser the first time it connects, on the Mac Hermes runs on.",
                     ));
+                }
+                if !e.post_install.trim().is_empty() {
+                    detail = detail.child(muted(format!("Hermes says: {}", e.post_install.trim())));
                 }
                 for (name, field) in &fields {
                     let required = e
@@ -908,9 +912,13 @@ impl Root {
                 ));
                 row = row.child(detail);
             }
-            row = row.when_some(note, |d, n| {
-                d.child(div().text_sm().text_color(THEME.error).child(n))
-            });
+            row = row
+                .when_some(info, |d, n| {
+                    d.child(div().text_sm().text_color(THEME.ok).child(n))
+                })
+                .when_some(note, |d, n| {
+                    d.child(div().text_sm().text_color(THEME.error).child(n))
+                });
             list = list.child(row);
         }
         div()
@@ -1744,6 +1752,7 @@ impl Root {
                 .child(muted(
                     "The model providers this profile can use. Keys are kept by Hermes in the profile's .env. Most account sign-ins happen here: you enter a code on the provider's page. The rest run Hermes's own steps in a terminal, as do AWS, Google Cloud and local models, whose setup also makes what you pick the profile's default model.",
                 ))
+                .when_some(manage.notes.get("prov:catalog").cloned(), |d, n| d.child(muted(n)))
                 .when_some(manage.sign_in.clone(), |d, si| d.child(sign_in_card(si, model.clone())))
                 .when_some(changed, |d, note| {
                     d.child(

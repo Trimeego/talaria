@@ -1085,7 +1085,20 @@ impl Root {
         match tools.pinned(&tool.id) {
             Some(program) => {
                 let direnv = pt::find_direnv();
+                let busy = matches!(
+                    tools.runs.get(std::path::Path::new(&root)),
+                    Some(pt::Run::Running { .. })
+                );
+                if busy {
+                    items.push(Item::note(
+                        format!("pt-{}-busy-{}", tool.id, p.id),
+                        "Working in the background; its state shows under the project.",
+                    ));
+                }
                 for a in pt::ordered(&tool.actions) {
+                    if busy && a.background {
+                        continue;
+                    }
                     let Some(command) = pt::command_line(program, &a.argv) else {
                         continue;
                     };
@@ -1227,8 +1240,29 @@ impl Root {
             match run {
                 Run::Running { label } => line.child(
                     div()
-                        .text_color(THEME.working)
-                        .child(format!("{label}: working…")),
+                        .flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_color(THEME.working)
+                                .child(format!("{label}: working…")),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("ptr-stop-{}", p.id)))
+                                .cursor_pointer()
+                                .text_color(THEME.link)
+                                .child("Stop")
+                                .on_click({
+                                    let (model, root) = (model.clone(), root.clone());
+                                    move |_, _, cx| {
+                                        model
+                                            .read(cx)
+                                            .dispatch(Action::DismissToolRun(root.clone()))
+                                    }
+                                }),
+                        ),
                 ),
                 Run::Done { label } => line.child(
                     div()
@@ -2511,6 +2545,9 @@ impl Root {
                 }
             }
             if section == Section::Results {
+                if let Some(e) = self.model.read(cx).state.search_hits_error() {
+                    list = list.child(muted_line(&e));
+                }
                 let hits = self.model.read(cx).state.search_hits();
                 if !hits.is_empty() {
                     list = list.child(

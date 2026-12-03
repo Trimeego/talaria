@@ -630,6 +630,7 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 continue;
             }
             Action::DismissToolRun(root) => {
+                stop_tool_run(&root);
                 let _ = ui.send(UiUpdate::Tools(Box::new(move |t| {
                     t.runs.remove(std::path::Path::new(&root));
                 })));
@@ -1090,8 +1091,40 @@ async fn pin_tool(ui: UnboundedSender<UiUpdate>, tool: String, path: String) {
     }
 }
 
+/// The process group of each background run, by its root (for Stop).
+static TOOL_RUNS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, u32>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Ends a background run's whole process group.
+fn stop_tool_run(root: &str) {
+    let pid = TOOL_RUNS.lock().ok().and_then(|mut m| m.remove(root));
+    if let Some(pid) = pid {
+        let _ = std::process::Command::new("/bin/kill")
+            .args(["-TERM", &format!("-{pid}")])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+    }
+}
+
+/// The last non-empty line a stream printed, reading it to its end without keeping the rest.
+async fn last_line_of(stream: Option<impl tokio::io::AsyncRead + Unpin>) -> Option<String> {
+    use tokio::io::AsyncBufReadExt;
+    let mut lines = tokio::io::BufReader::new(stream?).lines();
+    let mut last = None;
+    while let Ok(Some(l)) = lines.next_line().await {
+        let t = l.trim();
+        if !t.is_empty() {
+            last = Some(t.chars().take(200).collect::<String>());
+        }
+    }
+    last
+}
+
 /// Runs a project tool's action in a login shell with no terminal, its state under the project.
-/// Output stays in memory (the last line is shown on failure) and is never logged.
+/// One run per root at a time; Stop ends its process group. Only the last line of its output is
+/// kept (shown on failure), never logged.
 async fn run_in_background(
     ui: UnboundedSender<UiUpdate>,
     root: String,
@@ -1101,6 +1134,9 @@ async fn run_in_background(
     command: String,
 ) {
     use talaria_core::project_tools::Run;
+    if TOOL_RUNS.lock().is_ok_and(|m| m.contains_key(&root)) {
+        return;
+    }
     let key = std::path::PathBuf::from(&root);
     let set = |run: Run| {
         let key = key.clone();
@@ -1108,9 +1144,6 @@ async fn run_in_background(
             t.runs.insert(key, run);
         })));
     };
-    set(Run::Running {
-        label: label.clone(),
-    });
     let shell = std::env::var("SHELL")
         .ok()
         .filter(|s| s.starts_with('/'))
@@ -1123,35 +1156,41 @@ async fn run_in_background(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .process_group(0);
-    let out = cmd.output().await;
-    drop(line);
-    // The last line it wrote to stderr, else to stdout.
-    let last = |o: &std::process::Output| -> String {
-        let last_of = |b: &[u8]| {
-            String::from_utf8_lossy(b)
-                .lines()
-                .map(str::trim)
-                .rfind(|l| !l.is_empty())
-                .map(|l| l.chars().take(200).collect::<String>())
-        };
-        last_of(&o.stderr)
-            .or_else(|| last_of(&o.stdout))
-            .unwrap_or_default()
+    let failed = |last_line: String| Run::Failed {
+        label: label.clone(),
+        last_line,
+        terminal_label: terminal_label.clone(),
+        command: command.clone(),
     };
-    match out {
-        Ok(o) if o.status.success() => set(Run::Done { label }),
-        Ok(o) => set(Run::Failed {
-            label,
-            last_line: last(&o),
-            terminal_label,
-            command,
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(_) => return set(failed("It could not be started.".into())),
+    };
+    drop(line);
+    if let (Some(pid), Ok(mut m)) = (child.id(), TOOL_RUNS.lock()) {
+        m.insert(root.clone(), pid);
+    }
+    set(Run::Running {
+        label: label.clone(),
+    });
+    let (out, err) = (child.stdout.take(), child.stderr.take());
+    let (out_last, err_last, status) =
+        tokio::join!(last_line_of(out), last_line_of(err), child.wait());
+    // Stopped by the user: Stop already took it off the list.
+    let stopped = TOOL_RUNS
+        .lock()
+        .is_ok_and(|mut m| m.remove(&root).is_none());
+    match status {
+        _ if stopped => {
+            let key = key.clone();
+            let _ = ui.send(UiUpdate::Tools(Box::new(move |t| {
+                t.runs.remove(&key);
+            })));
+        }
+        Ok(s) if s.success() => set(Run::Done {
+            label: label.clone(),
         }),
-        Err(_) => set(Run::Failed {
-            label,
-            last_line: "It could not be started.".into(),
-            terminal_label,
-            command,
-        }),
+        _ => set(failed(err_last.or(out_last).unwrap_or_default())),
     }
 }
 
@@ -1821,14 +1860,22 @@ async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
             // Which sign-ins Talaria can run itself; without the catalog they stay Hermes's own.
             let flows = rest_call(ui, sup, "GET", "/api/providers/oauth", None)
                 .await
-                .map(|v| manage::sign_in_flows(&v))
-                .unwrap_or_default();
+                .map(|v| manage::sign_in_flows(&v));
+            let flows_note = flows
+                .as_ref()
+                .err()
+                .map(|e| format!("Account sign-ins inside Talaria are unavailable: {e}"));
+            let flows = flows.unwrap_or_default();
             let endpoints = rest_call(ui, sup, "GET", "/api/providers/custom-endpoints", None)
                 .await
                 .map(|v| talaria_core::custom_endpoints::endpoints_from(&v));
             let _ = ui.send(UiUpdate::new(move |s| {
                 s.manage.providers = r.map_or_else(manage::Load::Failed, manage::Load::Ready);
                 s.manage.sign_in_flows = flows;
+                match flows_note {
+                    Some(n) => s.manage.notes.insert("prov:catalog".into(), n),
+                    None => s.manage.notes.remove("prov:catalog"),
+                };
                 s.manage.endpoints =
                     endpoints.map_or_else(manage::Load::Failed, manage::Load::Ready);
             }));
@@ -2773,9 +2820,10 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             match r {
                 Ok(v) => {
                     let line = cat::install_outcome(&v, &entry);
+                    // On the catalog row: a background install has no server row yet.
                     let _ = ui.send(UiUpdate::new(move |s| {
                         s.manage.notes.remove(&k);
-                        s.manage.info.insert(format!("mcp:{}", entry.name), line);
+                        s.manage.info.insert(k, line);
                     }));
                     load_panel(sup, &ui, Panel::Mcp).await;
                 }
@@ -2843,13 +2891,14 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             );
             let messages = rest_call(&ui, sup, "GET", &path, None);
             let (titles, messages) = tokio::join!(titles, messages);
-            let hits = messages.ok().map(|v| talaria_core::app::hits_from(&v));
+            let hits = messages.map(|v| talaria_core::app::hits_from(&v));
             let _ = ui.send(UiUpdate::new(move |s| {
                 if let Some(rows) = titles {
                     s.set_search_results(&q, &rows);
                 }
-                if let Some(h) = hits {
-                    s.set_search_hits(&q, h);
+                match hits {
+                    Ok(h) => s.set_search_hits(&q, h),
+                    Err(e) => s.set_search_hits_failed(&q, e),
                 }
             }));
         }
@@ -2958,5 +3007,72 @@ async fn answer(
             s.session_mut(&prompt.session_id)
                 .answer_failed(&prompt.prompt_id)
         }));
+    }
+}
+
+#[cfg(test)]
+mod tool_run_tests {
+    use super::*;
+    use talaria_core::project_tools::{Run, ToolsView};
+
+    /// Applies every Tools update sent so far.
+    fn drain(rx: &mut tokio::sync::mpsc::UnboundedReceiver<UiUpdate>, view: &mut ToolsView) {
+        while let Ok(u) = rx.try_recv() {
+            if let UiUpdate::Tools(apply) = u {
+                apply(view);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_run_keeps_its_last_error_line_and_a_stopped_one_disappears() {
+        let root = std::env::temp_dir().to_string_lossy().into_owned();
+        let key = std::path::PathBuf::from(&root);
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut view = ToolsView::default();
+        let line =
+            "for i in $(seq 1 5000); do echo out $i; done; echo 'needs a confirmation' >&2; exit 3";
+        run_in_background(
+            tx.clone(),
+            root.clone(),
+            "Start".into(),
+            line.into(),
+            "t".into(),
+            "c".into(),
+        )
+        .await;
+        drain(&mut rx, &mut view);
+        match view.runs.get(&key) {
+            Some(Run::Failed { last_line, .. }) => assert_eq!(last_line, "needs a confirmation"),
+            other => panic!("{other:?}"),
+        }
+        // A second run at the same root is refused while one runs; Stop ends it.
+        let long = tokio::spawn(run_in_background(
+            tx.clone(),
+            root.clone(),
+            "Start".into(),
+            "echo started; sleep 30".into(),
+            "t".into(),
+            "c".into(),
+        ));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        drain(&mut rx, &mut view);
+        assert!(matches!(view.runs.get(&key), Some(Run::Running { .. })));
+        run_in_background(
+            tx.clone(),
+            root.clone(),
+            "Again".into(),
+            "exit 0".into(),
+            "t".into(),
+            "c".into(),
+        )
+        .await;
+        stop_tool_run(&root);
+        tokio::time::timeout(Duration::from_secs(5), long)
+            .await
+            .expect("stopped")
+            .unwrap();
+        drain(&mut rx, &mut view);
+        assert!(!view.runs.contains_key(&key), "{:?}", view.runs.get(&key));
     }
 }

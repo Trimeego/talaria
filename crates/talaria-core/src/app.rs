@@ -112,6 +112,8 @@ pub struct Search {
     /// Matches inside conversations (Hermes's full-text search, `GET /api/sessions/search`), and
     /// the query they answer.
     pub hits: Option<(String, Vec<Hit>)>,
+    /// Why the search inside conversations failed, for the query it was asked for.
+    pub hits_error: Option<(String, String)>,
 }
 
 /// A conversation whose messages match a search: its newest matching snippet. Transcript text:
@@ -723,6 +725,7 @@ impl AppState {
                     query: q.to_owned(),
                     results: None,
                     hits: None,
+                    hits_error: None,
                 });
                 true
             }
@@ -744,6 +747,22 @@ impl AppState {
         if let Some(s) = self.search.as_mut().filter(|s| s.query == query) {
             s.hits = Some((query.to_owned(), hits));
         }
+    }
+
+    /// Records that the search inside conversations failed for this query.
+    pub fn set_search_hits_failed(&mut self, query: &str, error: String) {
+        if let Some(s) = self.search.as_mut().filter(|s| s.query == query) {
+            s.hits_error = Some((query.to_owned(), error));
+        }
+    }
+
+    /// Why the search inside conversations failed, for the query typed now.
+    pub fn search_hits_error(&self) -> Option<String> {
+        let s = self.search.as_ref()?;
+        s.hits_error
+            .as_ref()
+            .filter(|(q, _)| *q == s.query)
+            .map(|(_, e)| format!("Searching inside conversations failed: {e}"))
     }
 
     /// The conversations matching the search in their messages but not already listed by title.
