@@ -144,6 +144,20 @@ impl Composer {
         cx.notify();
     }
 
+    /// Adds `text` at the end (a space between, when needed) as the user's own edit: the draft is
+    /// saved, and the cursor goes to the end.
+    pub fn append(&mut self, text: &str, cx: &mut Context<Self>) {
+        let now = self.ed.text();
+        let sep = if now.is_empty() || now.ends_with(char::is_whitespace) {
+            ""
+        } else {
+            " "
+        };
+        let joined = format!("{now}{sep}{text}");
+        self.ed.reset(&joined);
+        self.touched(cx);
+    }
+
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.set_text("", cx);
     }

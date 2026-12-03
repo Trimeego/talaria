@@ -440,6 +440,8 @@ impl Root {
     ) -> Option<AnyElement> {
         let view = self.pane_view(pane, cx)?;
         let (b2, p2) = (block.to_owned(), pane.to_owned());
+        let (b3, p3, v3) = (block.to_owned(), pane.to_owned(), view.clone());
+        let dragging = cx.has_active_drag();
         Some(
             div()
                 .id(SharedString::from(format!("pane-{pane}")))
@@ -464,6 +466,32 @@ impl Root {
                             }),
                     )
                 })
+                // Files from Finder: an overlay only while something is dragged, so it never covers
+                // the terminal otherwise. An overlay rather than a border: a border would change the
+                // size the terminal fits to, and resize it mid-drag.
+                .when(dragging, |d| {
+                    d.child(
+                        div()
+                            .id(SharedString::from(format!("pane-drop-{pane}")))
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .size_full()
+                            .drag_over::<gpui::ExternalPaths>(|s, _, _, _| {
+                                s.bg(gpui::Rgba {
+                                    a: 0.06,
+                                    ..THEME.text
+                                })
+                                .border_2()
+                                .border_color(THEME.muted)
+                            })
+                            .on_drop(cx.listener(
+                                move |this, paths: &gpui::ExternalPaths, window, cx| {
+                                    this.drop_paths(&b3, &p3, &v3, paths, window, cx)
+                                },
+                            )),
+                    )
+                })
                 .when(!active, |d| {
                     d.capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
                         let p = p2.clone();
@@ -474,5 +502,44 @@ impl Root {
                 })
                 .into_any_element(),
         )
+    }
+
+    /// Files dropped on a pane: their escaped paths are pasted into its program, as Terminal.app
+    /// does, and the pane becomes the active one with the keyboard. Option quotes each path instead.
+    /// Paths are terminal input: never logged; a notice names only how many were left out.
+    fn drop_paths(
+        &mut self,
+        block: &str,
+        pane: &str,
+        view: &Entity<TerminalView>,
+        paths: &gpui::ExternalPaths,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        use talaria_terminal::drop::{drop_text, Quoting};
+        let quoting = if window.modifiers().alt {
+            Quoting::Single
+        } else {
+            Quoting::Backslash
+        };
+        let d = drop_text(paths.paths(), quoting);
+        if !d.text.is_empty() {
+            let p = pane.to_owned();
+            self.model.update(cx, |m, cx| {
+                m.update_panes(block, true, |t| t.activate(&p), cx)
+            });
+            // A demo window never takes focus (it would take the user's typing).
+            if std::env::var_os("TALARIA_DEMO").is_none() {
+                window.focus(&view.read(cx).focus);
+            }
+            view.update(cx, |v, cx| v.paste_text(&d.text, cx));
+        }
+        if d.skipped > 0 {
+            let text = match d.skipped {
+                1 => "1 file was not added: its name has control characters.".to_owned(),
+                n => format!("{n} files were not added: their names have control characters."),
+            };
+            self.show_toast(text, None, cx);
+        }
     }
 }

@@ -9,6 +9,7 @@
 
 pub mod client;
 pub mod colors;
+pub mod drop;
 pub mod host;
 pub mod wire;
 

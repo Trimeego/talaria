@@ -1180,3 +1180,72 @@ mod tests {
         );
     }
 }
+
+/// Files dropped on the message box: images to attach, the text naming the other files (each path
+/// in backticks when it holds whitespace, joined by spaces), and how many were left out (a name
+/// with control characters). Paths are message input: never logged.
+#[derive(Clone, PartialEq, Eq, Default)]
+pub struct ComposerDrop {
+    pub images: Vec<String>,
+    pub text: String,
+    pub skipped: usize,
+}
+
+impl std::fmt::Debug for ComposerDrop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ComposerDrop")
+            .field("images", &self.images.len())
+            .field("text", &format_args!("<{} bytes>", self.text.len()))
+            .field("skipped", &self.skipped)
+            .finish()
+    }
+}
+
+/// Whether `path` names an image the gateway can take as an attachment.
+pub fn is_image_path(path: &str) -> bool {
+    let ext = path.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    matches!(
+        ext.as_deref(),
+        Some("png" | "jpg" | "jpeg" | "gif" | "webp")
+    )
+}
+
+/// Sorts dropped files for the message box (`ComposerDrop`).
+pub fn composer_drop<P: AsRef<std::path::Path>>(paths: &[P]) -> ComposerDrop {
+    let mut out = ComposerDrop::default();
+    let mut named = Vec::new();
+    for p in paths {
+        let s = p.as_ref().to_string_lossy().into_owned();
+        if s.is_empty() || s.chars().any(char::is_control) {
+            out.skipped += 1;
+        } else if is_image_path(&s) {
+            out.images.push(s);
+        } else if s.chars().any(char::is_whitespace) || s.contains('`') {
+            named.push(format!("`{}`", s.replace('`', "")));
+        } else {
+            named.push(s);
+        }
+    }
+    out.text = named.join(" ");
+    out
+}
+
+#[cfg(test)]
+mod drop_tests {
+    use super::*;
+
+    #[test]
+    fn images_attach_and_other_files_are_named() {
+        let d = composer_drop(&[
+            "/Users/test/shot.PNG",
+            "/Users/test/My Files/notes.md",
+            "/tmp/main.rs",
+            "/tmp/bad\nname.txt",
+        ]);
+        assert_eq!(d.images, ["/Users/test/shot.PNG"]);
+        assert_eq!(d.text, "`/Users/test/My Files/notes.md` /tmp/main.rs");
+        assert_eq!(d.skipped, 1);
+        assert!(!format!("{d:?}").contains("notes"));
+        assert!(!is_image_path("/tmp/png"));
+    }
+}

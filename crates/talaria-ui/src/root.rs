@@ -1033,6 +1033,52 @@ impl Root {
         row
     }
 
+    /// Files dropped on the message box (`session::composer_drop`): images are attached; other files
+    /// are named at the end of the message, for an agent on this Mac to read. A remote profile's
+    /// agent cannot read this Mac's files, so there only images are taken.
+    fn drop_on_composer(
+        &mut self,
+        session_id: &str,
+        paths: &gpui::ExternalPaths,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let d = talaria_core::session::composer_drop(paths.paths());
+        for path in d.images {
+            self.model.read(cx).dispatch(Action::AttachImage {
+                session_id: session_id.to_owned(),
+                path,
+            });
+        }
+        let remote = talaria_core::machines::split(&self.model.read(cx).state.profile)
+            .1
+            .is_some();
+        let mut notes = Vec::new();
+        if !d.text.is_empty() {
+            if remote {
+                notes.push(
+                    "Only images can be added here: this profile runs on another machine."
+                        .to_owned(),
+                );
+            } else {
+                self.composer
+                    .update(cx, |c, cx| c.append(&format!("{} ", d.text), cx));
+            }
+        }
+        if d.skipped > 0 {
+            notes.push(match d.skipped {
+                1 => "1 file was not added: its name has control characters.".to_owned(),
+                n => format!("{n} files were not added: their names have control characters."),
+            });
+        }
+        if std::env::var_os("TALARIA_DEMO").is_none() {
+            self.composer.read(cx).focus(window);
+        }
+        if !notes.is_empty() {
+            self.show_toast(notes.join(" "), None, cx);
+        }
+    }
+
     fn pick_image(&mut self, session_id: &str, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
@@ -2491,15 +2537,40 @@ impl Root {
                         .child(column().gap_2().children(prompts)),
                 )
             })
-            .child(
-                div().flex_none().flex().flex_col().px_4().py_3().child(
-                    column()
-                        .gap_2()
-                        .child(self.attachment_row(&attach_session, &attachments, attach_error, cx))
-                        .when_some(slash_menu, |d, m| d.child(m))
-                        .child(self.composer.clone()),
-                ),
-            )
+            .child({
+                let drop_session = attach_session.clone();
+                div()
+                    .id("composer-drop")
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .px_4()
+                    .py_3()
+                    // Files from Finder: images attach, other files are named in the message.
+                    .drag_over::<gpui::ExternalPaths>(|s, _, _, _| {
+                        s.bg(gpui::Rgba {
+                            a: 0.06,
+                            ..THEME.text
+                        })
+                    })
+                    .on_drop(
+                        cx.listener(move |this, paths: &gpui::ExternalPaths, window, cx| {
+                            this.drop_on_composer(&drop_session, paths, window, cx)
+                        }),
+                    )
+                    .child(
+                        column()
+                            .gap_2()
+                            .child(self.attachment_row(
+                                &attach_session,
+                                &attachments,
+                                attach_error,
+                                cx,
+                            ))
+                            .when_some(slash_menu, |d, m| d.child(m))
+                            .child(self.composer.clone()),
+                    )
+            })
             .when_some(toast, |d, t| d.child(self.toast_view(t, cx)))
             .into_any_element()
     }

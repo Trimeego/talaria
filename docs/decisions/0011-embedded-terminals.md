@@ -90,3 +90,23 @@ nothing else in Talaria needs it, and the user later made Talaria's own terminal
 - Building now needs Zig 0.17. Without it, the libghostty build script fails with a clear message.
 - Nothing a terminal shows is logged, and nothing is written to disk. Scrollback lives in memory, in the host
   and the app.
+
+## Drops (2026-12-03)
+
+- Files dragged from Finder onto a pane type their paths into its program, as Terminal.app and Ghostty do:
+  each path backslash-escaped (Ghostty's character set), joined by spaces, with a trailing space; Option held
+  while dropping single-quotes each path instead. The text goes through the same paste as ⌘V
+  (`talaria_terminal::drop::frame_paste`), so a program that asked for bracketed paste (Claude Code) sees a
+  paste. The pane becomes the active one and takes the keyboard (not in a demo window).
+- A name with a control character is left out and a notice says how many, never which: a newline is legal in
+  a macOS file name and would run what follows in an unbracketed shell. Quoting it `$'…'` was rejected: only
+  some shells read that, and programs that are not shells (Claude Code) would receive it literally.
+- The drop target is an overlay drawn only while something is dragged; a border would change the size the
+  terminal fits to. The view ignores mouse moves and releases during any drag, so a file dragged across vim or
+  tmux sends them no mouse reports.
+- Dropped paths are terminal input: never logged (`DropText`'s Debug redacts them).
+- Only real files and folders drop: gpui registers `NSFilenamesPboardType` alone, so promised files
+  (screenshot thumbnails, Photos, Mail) do not. Rex terminals take drops in Rex's own window.
+- The message box takes drops too (`session::composer_drop`): images are attached (as the paperclip does),
+  other files are named at the end of the message (in backticks when the path has spaces); a remote profile
+  takes only images, since its agent cannot read this Mac's files.

@@ -5,8 +5,24 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Requested
 
-- **Offer a Hermes update** when Hermes is older than the contract Talaria was built against (the second half
-  of the install request): `hermes update`, in a Talaria terminal or through the same stage protocol.
+- **Offer a Hermes update, only to versions validated against Talaria** (requested 2026-12-03; replaces "offer a
+  Hermes update when older than the contract"). A nightly CI job notices each new hermes-agent tag and checks it
+  twice: a contract diff against the methods and params Talaria actually calls (generated tables plus the raw
+  `call_raw` names), and the live tests run against that tag installed in a throwaway HERMES_HOME (the contract
+  alone is not enough: v0.23.5 lists methods the shared gateway refuses). Results go into a `compat.json`
+  (version → validated / breaking / untested, minimum Talaria), signed with the Sparkle key and published on a
+  fixed GitHub release; a breaking result opens an issue. The app compares the installed Hermes with it and
+  offers "Update Hermes to vX" (newest validated, in a Talaria terminal), or says a Talaria update comes first;
+  a Talaria that needs a newer Hermes asks for that. To settle first: whether `hermes update` can target a
+  version, installing a tag non-interactively on the runner, supporting the current and previous Hermes
+  version, and a smoke test calling every raw method once. Write an ADR when it starts.
+- **Code review from the project menu** (requested 2026-12-03; research in the session notes): pick a branch,
+  commit or PR (`gh`), and run the review as an ordinary Hermes session in the project (title "Review: …", a
+  hidden system seed with a review rubric adapted from MIT sources such as PR-Agent's prompts, then one visible
+  prompt naming the range), in a throwaway detached worktree when the code is not checked out. Posting to the
+  PR is an opt-in follow-up through Hermes's approvals. Runner-up: PR-Agent's plain-diff CLI (`--stdin`, MIT)
+  as a tool call. Not via cron: the gateway's `cron.manage` takes no workdir. Open questions: post to the PR?,
+  worktree vs project folder, GitLab/Bitbucket, review model, recurring reviews, plain or structured findings.
 - **Providers: Switch back** after a setup changed the profile's default: remember the provider and model
   in use, then send `config.set model "<model> --provider <slug> --global"` from a live session (Hermes
   refuses a global model change without one).
@@ -41,6 +57,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Drag and drop (requested 2026-12-03, ADR 0011 "Drops"): files from Finder onto a terminal pane type their escaped paths into the program, as Terminal.app does (Option single-quotes them), through the bracketed paste, so Claude Code receives them; the pane takes the keyboard; names with control characters are left out with a count. Onto the message box: images attach, other files are named in the message.
 - Project cards keep sessions until dismissed (requested 2026-12-03, ADR 0010 amendment): a card lists every session the user has not dismissed (no longer only the three newest); Dismiss with Undo, Keep on card inside the project, Dismiss all from card; new activity brings a session back; Recents is unchanged. New sessions from ⌘N, +, the palette and Quick Entry start in the project you are in, so they no longer land in Home.
 - In-app updates (ADR 0008): Sparkle 2 is embedded and signed inside out by `xtask bundle` and loaded at run time; "Check for Updates…" in the app menu; `cargo xtask release [--publish]` signs the notarized zip for Sparkle, writes the appcast and creates the GitHub release. Tried end to end with a local feed.
 - Empty sessions (requested 2026-12-03): sessions with no messages leave Recents and search (the open one, and one with a draft, attachment or unsent message, stay); a session Talaria made and the user left without writing in is deleted, once Hermes confirms it is still empty. Empty sessions from other clients are only hidden.

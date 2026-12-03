@@ -506,17 +506,14 @@ impl TerminalView {
         let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else {
             return;
         };
-        // No escape characters from the clipboard: a pasted ESC[201~ could end bracketed paste early.
-        let clean: String = text.chars().filter(|c| *c != '\u{1b}').collect();
+        self.paste_text(&text, cx);
+    }
+
+    /// Pastes `text` into the program: bracketed when it asked for that, escape characters removed
+    /// (`talaria_terminal::drop::frame_paste`). ⌘V and dropped files both come here.
+    pub fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
         let bracketed = self.term.mode(Mode::BRACKETED_PASTE).unwrap_or(false);
-        let mut out = Vec::new();
-        if bracketed {
-            out.extend_from_slice(b"\x1b[200~");
-            out.extend_from_slice(clean.as_bytes());
-            out.extend_from_slice(b"\x1b[201~");
-        } else {
-            out.extend_from_slice(clean.replace("\r\n", "\r").replace('\n', "\r").as_bytes());
-        }
+        let out = talaria_terminal::drop::frame_paste(text, bracketed);
         let _ = self.term.scroll_viewport(ScrollViewport::Bottom);
         self.send(&out);
         cx.notify();
@@ -615,6 +612,10 @@ impl TerminalView {
     }
 
     fn on_move(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        // A file (or divider) dragged across the pane comes as left-button moves: not the program's.
+        if cx.has_active_drag() {
+            return;
+        }
         let pos = self.local(ev.position);
         if self.mouse_to_program(&ev.modifiers) {
             let pressed = ev.pressed_button.is_some();
@@ -646,6 +647,9 @@ impl TerminalView {
     }
 
     fn on_up(&mut self, ev: &MouseUpEvent, cx: &mut Context<Self>) {
+        if cx.has_active_drag() {
+            return;
+        }
         let pos = self.local(ev.position);
         if self.mouse_to_program(&ev.modifiers) {
             self.encode_mouse(
