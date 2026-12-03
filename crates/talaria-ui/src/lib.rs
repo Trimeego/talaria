@@ -37,6 +37,8 @@ impl std::fmt::Debug for Secret {
 #[derive(Debug, Clone)]
 pub enum Action {
     RefreshList,
+    /// Saves this profile's state now (a reply was seen by bringing the window forward).
+    SaveState,
     Select(String),
     /// A new session; `cwd` is a folder the user chose (or [`Model::new_session_cwd`]), else the
     /// gateway picks its default.
@@ -814,7 +816,9 @@ impl Model {
             return;
         }
         self.window_active = active;
-        self.state.set_watching(active);
+        if self.state.set_watching(active) {
+            self.dispatch(Action::SaveState);
+        }
         self.see_shown_terminal();
         cx.emit(Changed);
         cx.notify();

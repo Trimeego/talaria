@@ -982,7 +982,7 @@ impl AppState {
     /// longer listed.
     fn note_replies(&mut self, rows: &[SessionRow]) {
         let looked = std::mem::take(&mut self.looked_since_list);
-        for r in rows {
+        for r in rows.iter().filter(|r| !r.session_id.is_empty()) {
             let id = &r.session_id;
             if self.looking_at(id) || looked.contains(id) {
                 self.reply_counts.insert(id.clone(), r.message_count);

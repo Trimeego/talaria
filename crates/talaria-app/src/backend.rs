@@ -2295,6 +2295,7 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         | Action::SetPanes(_)
         | Action::FocusTerminal(_) => {}
         Action::RefreshList => refresh_list(sup, &ui).await,
+        Action::SaveState => persist(&ui),
         Action::LoadProjects => refresh_projects(sup, &ui).await,
         Action::CreateProject { folder } => {
             let call = talaria_core::projects::create_call(&folder);
@@ -2641,6 +2642,9 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         }
         Action::ShowPanel(panel) => {
             let _ = ui.send(UiUpdate::new(move |s| s.show_panel(panel)));
+            if panel.is_none() {
+                persist(&ui); // back at the conversation: its reply is seen
+            }
             if let Some(p) = panel {
                 load_panel(sup, &ui, p).await;
             }
