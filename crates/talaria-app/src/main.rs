@@ -217,6 +217,7 @@ fn main() {
                             backend::UiUpdate::Rex(apply) => {
                                 apply(&mut m.rex);
                                 m.sync_panes();
+                                m.see_shown_terminal();
                                 // For screenshots: show the first of Talaria's own terminals on launch.
                                 if m.terminal.is_none()
                                     && std::env::var_os("TALARIA_SHOW_TERMINAL").is_some()

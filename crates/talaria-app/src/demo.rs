@@ -229,6 +229,19 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             ..Default::default()
         }));
         let _ = ui.send(UiUpdate::Rex(Box::new(|v| v.set(demo_terminals()))));
+        // `TALARIA_DEMO_UNSEEN=1`: a Claude Code terminal finishes after launch, not looked at.
+        if std::env::var_os("TALARIA_DEMO_UNSEEN").is_some() {
+            let _ = ui.send(UiUpdate::Rex(Box::new(|v| {
+                let mut ts = demo_terminals();
+                let mut t = talaria_rex::Terminal::new("block:review", "session:kraft");
+                t.title = "claude".into();
+                t.cwd = Some("/w/kraft/docs".into());
+                t.set_records(&json!({ "records": [{ "id": "", "state": "done",
+                    "effective_app": "claude-code", "updated_at": "3" }] }));
+                ts.list.push(t);
+                v.set(ts);
+            })));
+        }
         // `TALARIA_DEMO_MENU=terminal`: one of Talaria's own terminals, its ⋯ menu open.
         if std::env::var("TALARIA_DEMO_MENU").as_deref() == Ok("terminal") {
             let _ = ui.send(UiUpdate::Rex(Box::new(|v| {
@@ -349,6 +362,10 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             demo_manage(s);
         }
         demo_projects(s);
+        // `TALARIA_DEMO_UNSEEN=1`: turns that finished while the user looked elsewhere.
+        if std::env::var_os("TALARIA_DEMO_UNSEEN").is_some() {
+            s.unseen.extend(["refac".to_owned(), "k3".to_owned()]);
+        }
         // `TALARIA_DEMO=confirm`: a model pick Hermes wants confirmed, worded as its guard words it.
         if std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "confirm") {
             s.session_mut("ask").model_confirm = Some(talaria_core::session::ModelConfirm {

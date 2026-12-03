@@ -19,13 +19,21 @@ pub struct Waiting {
     pub text: String,
 }
 
-/// A session doing something, for the menu-bar list.
+/// A session doing something, for the menu-bar list. `Activity::Idle` here means it finished a
+/// turn the user has not looked at yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Busy {
     pub profile: String,
     pub session_id: String,
     pub title: String,
     pub activity: Activity,
+}
+
+impl Busy {
+    /// Finished a turn the user has not looked at.
+    pub fn unseen(&self) -> bool {
+        self.activity == Activity::Idle
+    }
 }
 
 fn title_of(st: &AppState, id: &str) -> String {
@@ -70,12 +78,14 @@ pub fn waiting<'a>(states: impl IntoIterator<Item = &'a AppState>) -> Vec<Waitin
     out
 }
 
-/// Sessions working or failed (not waiting: those are in `waiting`), for the menu-bar list.
+/// Sessions working, failed, or finished with a reply the user has not seen (as `Idle`); not
+/// waiting: those are in `waiting`. For the menu-bar list and the badge.
 pub fn busy<'a>(states: impl IntoIterator<Item = &'a AppState>) -> Vec<Busy> {
     let mut out = Vec::new();
     for st in states {
         for (id, title, a) in st.status_items() {
-            if matches!(a, Activity::Working | Activity::Error) {
+            let unseen = a == Activity::Idle && st.unseen_reply(&id);
+            if matches!(a, Activity::Working | Activity::Error) || unseen {
                 out.push(Busy {
                     profile: st.profile.clone(),
                     session_id: id,
@@ -93,13 +103,19 @@ pub fn busy<'a>(states: impl IntoIterator<Item = &'a AppState>) -> Vec<Busy> {
     out
 }
 
-/// The badge text: how many sessions and Rex terminals wait on the user, or nothing.
-pub fn badge(waiting: &[Waiting], terminals: &[TerminalItem]) -> Option<String> {
+/// The badge text: how many sessions and terminals wait on the user or finished with something
+/// they have not seen, or nothing.
+pub fn badge(waiting: &[Waiting], busy: &[Busy], terminals: &[TerminalItem]) -> Option<String> {
     let sessions: HashSet<(&str, &str)> = waiting
         .iter()
         .map(|w| (w.profile.as_str(), w.session_id.as_str()))
+        .chain(
+            busy.iter()
+                .filter(|b| b.unseen())
+                .map(|b| (b.profile.as_str(), b.session_id.as_str())),
+        )
         .collect();
-    let n = sessions.len() + terminals.iter().filter(|t| t.waiting()).count();
+    let n = sessions.len() + terminals.iter().filter(|t| t.calls()).count();
     (n > 0).then(|| n.to_string())
 }
 
@@ -122,6 +138,11 @@ impl TerminalItem {
             self.activity,
             crate::terminals::TerminalActivity::NeedsYou(_)
         )
+    }
+
+    /// Waiting on the user, or finished with something they have not seen: counted on the badge.
+    pub fn calls(&self) -> bool {
+        self.waiting() || self.activity == crate::terminals::TerminalActivity::Finished
     }
 }
 
@@ -235,7 +256,7 @@ mod tests {
         let w = waiting([&a, &b]);
         assert_eq!(w.len(), 3);
         assert_eq!(
-            badge(&w, &[]).as_deref(),
+            badge(&w, &[], &[]).as_deref(),
             Some("2"),
             "two sessions, three prompts"
         );
@@ -249,7 +270,39 @@ mod tests {
         let fresh = seen.new_since(&waiting([&a, &b]));
         assert_eq!(fresh.len(), 1);
         assert_eq!(fresh[0].prompt_id, "q2");
-        assert_eq!(badge(&[], &[]), None);
+        assert_eq!(badge(&[], &[], &[]), None);
+    }
+
+    #[test]
+    fn unseen_replies_and_finished_terminals_count_on_the_badge() {
+        let mut a = AppState::for_profile("default");
+        a.unseen.insert("s1".into());
+        a.session_mut("s1").title = Some("Refactor".into());
+        ask(&mut a, "s2", "p1", "rm -rf build");
+        let b = busy([&a]);
+        assert_eq!(b.len(), 1);
+        assert!(b[0].unseen() && b[0].title == "Refactor");
+        let mut rex = crate::terminals::RexView::default();
+        rex.set(talaria_rex::Terminals::default()); // primed: later finishes are news
+        let mut t = talaria_rex::Terminal::new("block:1", "session:1");
+        t.set_records(&json!({ "records": [{ "id": "", "state": "done",
+            "effective_app": "claude-code", "updated_at": "1" }] }));
+        rex.set(talaria_rex::Terminals { list: vec![t] });
+        let items = terminals(&rex, &[], "default");
+        assert_eq!(
+            items[0].activity,
+            crate::terminals::TerminalActivity::Finished
+        );
+        assert_eq!(
+            badge(&waiting([&a]), &b, &items).as_deref(),
+            Some("3"),
+            "a question, an unseen reply and a finished terminal"
+        );
+        rex.mark_seen("block:1");
+        assert_eq!(
+            badge(&waiting([&a]), &b, &terminals(&rex, &[], "default")).as_deref(),
+            Some("2")
+        );
     }
 
     #[test]
@@ -280,7 +333,7 @@ mod tests {
             items.iter().all(|i| !i.label.contains("Deploy")),
             "never the message"
         );
-        assert_eq!(badge(&[], &items).as_deref(), Some("1"));
+        assert_eq!(badge(&[], &[], &items).as_deref(), Some("1"));
 
         let mut seen = TerminalsSeen::default();
         assert_eq!(seen.new_since(&items).len(), 1);

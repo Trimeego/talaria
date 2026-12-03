@@ -354,6 +354,18 @@ pub struct AppState {
     pub dismissed_sessions: crate::projects::Dismissed,
     /// Whether long-idle sessions were dismissed once, when dismissals first applied to this profile.
     pub cards_seeded: bool,
+    /// Sessions whose finished turn the user has not looked at yet (saved per profile). Shown as
+    /// "New reply" and counted on the badge until the session is looked at.
+    pub unseen: std::collections::BTreeSet<String>,
+    /// Each listed session's message count when last checked (saved): one that grew while nobody
+    /// looked (a turn that ended while Talaria was closed, or in a session it does not follow)
+    /// becomes unseen once it stops running.
+    pub reply_counts: std::collections::BTreeMap<String, i64>,
+    /// The window is in front showing this profile (set by the window). With no management screen
+    /// covering it, the selected conversation counts as looked at.
+    pub watching: bool,
+    /// Sessions looked at since the last list: their next counts are already seen.
+    looked_since_list: std::collections::HashSet<String>,
     /// The management screens (scheduled tasks, Inbox, skills, tools, MCP) for this profile.
     pub manage: crate::manage::Manage,
     /// Installing Hermes on this Mac, when the user asked for it after "not installed".
@@ -412,6 +424,10 @@ impl AppState {
             dismissed_runs: Default::default(),
             dismissed_sessions: Default::default(),
             cards_seeded: false,
+            unseen: Default::default(),
+            reply_counts: Default::default(),
+            watching: false,
+            looked_since_list: Default::default(),
             manage: Default::default(),
             install: Default::default(),
             list_generation: 0,
@@ -602,6 +618,7 @@ impl AppState {
                     .unwrap_or(std::cmp::Ordering::Equal),
             )
         });
+        self.note_replies(&next);
         self.sessions = next;
         true
     }
@@ -653,6 +670,8 @@ impl AppState {
                     dismissed_runs: self.dismissed_runs.clone(),
                     dismissed_sessions: self.dismissed_sessions.clone(),
                     cards_seeded: self.cards_seeded,
+                    unseen: self.unseen.clone(),
+                    reply_counts: self.reply_counts.clone(),
                 },
             )]
             .into(),
@@ -918,6 +937,74 @@ impl AppState {
         self.session_mut(session_id);
         self.selected = Some(session_id.to_owned());
         self.show_panel(None); // picking a conversation leaves any management screen
+        self.mark_looked();
+    }
+
+    /// Whether the user is looking at this session now: the window is in front, the session is
+    /// selected and no management screen covers it.
+    pub fn looking_at(&self, session_id: &str) -> bool {
+        self.watching && self.selected.as_deref() == Some(session_id) && self.manage.panel.is_none()
+    }
+
+    /// Whether a session finished a turn the user has not looked at yet. A session working, waiting
+    /// or failed says so instead.
+    pub fn unseen_reply(&self, session_id: &str) -> bool {
+        self.unseen.contains(session_id) && self.activity_by_id(session_id) == Activity::Idle
+    }
+
+    /// The window came to the front (or went behind). Returns whether a session became seen.
+    pub fn set_watching(&mut self, on: bool) -> bool {
+        self.watching = on;
+        self.mark_looked()
+    }
+
+    /// The selected session counts as seen when the user is looking at it. Returns whether it was
+    /// unseen.
+    pub fn mark_looked(&mut self) -> bool {
+        let Some(id) = self.selected.clone().filter(|id| self.looking_at(id)) else {
+            return false;
+        };
+        if let Some(n) = self
+            .sessions
+            .iter()
+            .find(|r| r.session_id == id)
+            .map(|r| r.message_count)
+        {
+            self.reply_counts.insert(id.clone(), n);
+        }
+        self.looked_since_list.insert(id.clone());
+        self.unseen.remove(&id)
+    }
+
+    /// Notes each listed session's message count: one that grew while the user was not looking at
+    /// it, and has stopped running, has a reply they have not seen. A session seen for the first
+    /// time counts as seen (no flood of "New reply" when this first applies). Forgets sessions no
+    /// longer listed.
+    fn note_replies(&mut self, rows: &[SessionRow]) {
+        let looked = std::mem::take(&mut self.looked_since_list);
+        for r in rows {
+            let id = &r.session_id;
+            if self.looking_at(id) || looked.contains(id) {
+                self.reply_counts.insert(id.clone(), r.message_count);
+                self.unseen.remove(id);
+                continue;
+            }
+            if r.running {
+                continue; // what it adds is judged when it stops
+            }
+            if let Some(old) = self.reply_counts.insert(id.clone(), r.message_count) {
+                if r.message_count > old {
+                    self.unseen.insert(id.clone());
+                }
+            }
+        }
+        let listed: std::collections::HashSet<&str> =
+            rows.iter().map(|r| r.session_id.as_str()).collect();
+        self.reply_counts
+            .retain(|id, _| listed.contains(id.as_str()));
+        let open = &self.open;
+        self.unseen
+            .retain(|id| listed.contains(id.as_str()) || open.contains_key(id));
     }
 
     /// Shows a management screen, or the conversation for `None`. Opening the Inbox marks every run
@@ -937,6 +1024,7 @@ impl AppState {
             }
         }
         self.manage.panel = panel;
+        self.mark_looked(); // back at the conversation
     }
 
     /// Scheduled-task runs not yet looked at.
@@ -968,6 +1056,14 @@ impl AppState {
             }
             Msg::Event { frame, .. } => {
                 if let Some(id) = frame.session_id.clone() {
+                    // A turn that ends while the user is not looking leaves a reply to see.
+                    if frame.kind == "message.complete" {
+                        if self.looking_at(&id) {
+                            self.mark_looked();
+                        } else {
+                            self.unseen.insert(id.clone());
+                        }
+                    }
                     let v = self.session_mut(&id);
                     v.apply_event(&frame);
                     let running = v.running;
@@ -1179,6 +1275,100 @@ mod tests {
             .into_iter()
             .flat_map(|(_, v)| v.into_iter().map(|(r, _)| r.session_id))
             .collect()
+    }
+
+    fn listed(a: &mut AppState, rows: &[CanonicalSessionListRow]) {
+        let g = a.begin_list_refresh();
+        a.apply_list(g, rows);
+    }
+
+    fn counted(id: &str, n: i64, running: bool) -> CanonicalSessionListRow {
+        let mut r = row(id, id, 1.0, false);
+        r.message_count = n;
+        r.running = running;
+        r
+    }
+
+    fn complete(a: &mut AppState, id: &str) {
+        let _ = a.apply(Msg::Event {
+            frame: talaria_gateway::rpc::EventFrame {
+                kind: "message.complete".into(),
+                payload: json!({ "text": "done" }),
+                session_id: Some(id.into()),
+                seq: None,
+                replay_epoch: None,
+                authority_epoch: None,
+                execution_generation: Some(1),
+                admission_id: None,
+            },
+            replayed: false,
+        });
+    }
+
+    #[test]
+    fn a_turn_that_ends_out_of_sight_is_unseen_until_looked_at() {
+        let mut a = AppState::new();
+        a.set_watching(true);
+        listed(&mut a, &[counted("s1", 2, false), counted("s2", 2, false)]);
+        assert!(a.unseen.is_empty(), "first sight counts as seen");
+        a.select("s1");
+        complete(&mut a, "s1");
+        assert!(!a.unseen_reply("s1"), "watched as it finished");
+        complete(&mut a, "s2");
+        assert!(a.unseen_reply("s2"), "finished while another was on screen");
+        // The list catching up with the watched turn does not make it unseen.
+        listed(&mut a, &[counted("s1", 4, false), counted("s2", 4, false)]);
+        assert!(!a.unseen_reply("s1") && a.unseen_reply("s2"));
+        a.select("s2");
+        assert!(!a.unseen_reply("s2"));
+        // Its later counts are already seen too.
+        a.select("s1");
+        listed(&mut a, &[counted("s1", 4, false), counted("s2", 4, false)]);
+        assert!(!a.unseen_reply("s2"));
+    }
+
+    #[test]
+    fn a_turn_that_ends_while_the_window_is_behind_waits_for_the_user() {
+        let mut a = AppState::new();
+        a.set_watching(true);
+        listed(&mut a, &[counted("s1", 2, false)]);
+        a.select("s1");
+        a.set_watching(false);
+        complete(&mut a, "s1");
+        assert!(a.unseen_reply("s1"), "the window was behind");
+        assert!(a.set_watching(true), "coming back to it is seeing it");
+        assert!(!a.unseen_reply("s1"));
+        // A management screen covers the conversation.
+        a.show_panel(Some(crate::manage::Panel::Usage));
+        complete(&mut a, "s1");
+        assert!(a.unseen_reply("s1"));
+        a.show_panel(None);
+        assert!(!a.unseen_reply("s1"));
+    }
+
+    #[test]
+    fn growth_in_a_session_nobody_watched_is_unseen_once_it_stops() {
+        let mut a = AppState::new();
+        a.set_watching(true);
+        listed(&mut a, &[counted("cli", 2, false)]);
+        listed(&mut a, &[counted("cli", 3, true)]);
+        assert!(!a.unseen_reply("cli"), "judged when it stops");
+        listed(&mut a, &[counted("cli", 5, false)]);
+        assert!(a.unseen_reply("cli"));
+        // Saved and restored, it is still unseen; a session no longer listed is forgotten.
+        let saved = a.persisted().profiles["default"].clone();
+        assert!(saved.unseen.contains("cli") && saved.reply_counts["cli"] == 5);
+        listed(&mut a, &[]);
+        assert!(a.unseen.is_empty() && a.reply_counts.is_empty());
+    }
+
+    #[test]
+    fn a_waiting_or_failed_session_says_so_rather_than_new_reply() {
+        let mut a = AppState::new();
+        complete(&mut a, "s1");
+        assert!(a.unseen_reply("s1"));
+        a.session_mut("s1").running = true;
+        assert!(!a.unseen_reply("s1"), "working again");
     }
 
     #[test]

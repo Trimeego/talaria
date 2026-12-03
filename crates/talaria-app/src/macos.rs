@@ -212,7 +212,7 @@ pub fn update(waiting: &[Waiting], busy: &[Busy], terminals: &[TerminalItem]) {
     STATE.with(|cell| {
         let mut guard = cell.borrow_mut();
         let Some(s) = guard.as_mut() else { return };
-        let badge = talaria_core::attention::badge(waiting, terminals);
+        let badge = talaria_core::attention::badge(waiting, busy, terminals);
         if badge != s.last_badge {
             if std::env::var_os("TALARIA_DEMO").is_some() {
                 eprintln!("dock badge: {badge:?}");
@@ -292,6 +292,7 @@ fn build_menu(
                 TerminalActivity::NeedsYou(_)
                     | TerminalActivity::Working
                     | TerminalActivity::Failed
+                    | TerminalActivity::Finished
             )
         })
         .collect();
@@ -334,6 +335,12 @@ fn build_menu(
             "Last turn failed",
             Activity::Error,
             TerminalActivity::Failed,
+        ),
+        // In the menu, Idle means finished with a reply not looked at yet (`attention::busy`).
+        (
+            "Finished, not seen yet",
+            Activity::Idle,
+            TerminalActivity::Finished,
         ),
     ] {
         let rows: Vec<&Busy> = busy.iter().filter(|b| b.activity == kind).collect();

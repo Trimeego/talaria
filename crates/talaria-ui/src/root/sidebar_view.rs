@@ -510,11 +510,15 @@ impl Root {
         } else {
             title.to_owned()
         };
-        let loud = matches!(activity, Activity::NeedsInput | Activity::Error);
+        // A finished turn the user has not looked at calls for them too, in green (not the
+        // orange of "needs you").
+        let unseen = self.model.read(cx).state.unseen_reply(id);
+        let loud = unseen || matches!(activity, Activity::NeedsInput | Activity::Error);
         let subtitle = match activity {
             Activity::NeedsInput => "Waiting for your answer".to_owned(),
             Activity::Error => "Last turn failed".to_owned(),
             Activity::Working => "Working…".to_owned(),
+            Activity::Idle if unseen => "Finished · new reply".to_owned(),
             // A preview that only repeats the title (a first message used as the title) says nothing.
             Activity::Idle => preview
                 .filter(|p| p.trim() != title.trim())
@@ -536,7 +540,7 @@ impl Root {
             .items_start()
             .when(selected, |d| d.bg(THEME.panel))
             .hover(|d| d.bg(THEME.panel))
-            .child(session_mark(id, model_icon.as_deref(), activity))
+            .child(session_mark(id, model_icon.as_deref(), activity, unseen))
             .child(
                 div()
                     .flex_1()
@@ -560,6 +564,7 @@ impl Root {
                                     Activity::NeedsInput => THEME.accent,
                                     Activity::Error => THEME.error,
                                     Activity::Working => THEME.working,
+                                    Activity::Idle if unseen => THEME.ok,
                                     Activity::Idle => THEME.muted,
                                 })
                                 .child(subtitle),
@@ -2126,10 +2131,11 @@ impl Root {
             A::NeedsYou(_) => THEME.accent,
             A::Failed => THEME.error,
             A::Working => THEME.working,
-            A::Finished => THEME.text,
+            // Finished something the user has not opened since: a call for them, in green.
+            A::Finished => THEME.ok,
             A::Idle => THEME.muted,
         };
-        let loud = matches!(activity, A::NeedsYou(_) | A::Failed);
+        let loud = matches!(activity, A::NeedsYou(_) | A::Failed | A::Finished);
         // The program's own words are fine here (the project list); never in notifications or menus.
         let mut subtitle = match (&activity, status.msg) {
             (A::Working | A::NeedsYou(_), Some(m)) => m,
@@ -2242,7 +2248,8 @@ impl Root {
                                     A::NeedsYou(_) => THEME.accent,
                                     A::Failed => THEME.error,
                                     A::Working => THEME.working,
-                                    A::Finished | A::Idle => THEME.muted,
+                                    A::Finished => THEME.ok,
+                                    A::Idle => THEME.muted,
                                 })
                                 .child(subtitle),
                         )

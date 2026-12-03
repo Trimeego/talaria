@@ -73,6 +73,12 @@ pub struct ProfileSaved {
     /// Whether old sessions were dismissed once when dismissals first applied (`projects::seed_dismissed`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cards_seeded: bool,
+    /// Sessions with a finished turn not looked at yet (`AppState::unseen`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub unseen: std::collections::BTreeSet<String>,
+    /// Each listed session's message count when last checked (`AppState::reply_counts`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub reply_counts: BTreeMap<String, i64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

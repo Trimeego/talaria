@@ -299,6 +299,8 @@ impl Hub {
                 s.dismissed_runs = ps.dismissed_runs;
                 s.dismissed_sessions = ps.dismissed_sessions;
                 s.cards_seeded = ps.cards_seeded;
+                s.unseen = ps.unseen;
+                s.reply_counts = ps.reply_counts;
             }));
         }
         self.forward(profile, sup.clone(), msgs);
@@ -376,9 +378,14 @@ impl Hub {
                                 }
                             }
                         }
+                        let completed = matches!(&other,
+                            Msg::Event { frame, .. } if frame.kind == "message.complete");
                         let _ = ui.send(UiUpdate::new(move |s| {
                             let _ = s.apply(other);
                         }));
+                        if completed {
+                            persist(&ui); // an unseen reply survives a restart
+                        }
                         if let Some(sid) =
                             started.filter(|s| QUEUED.lock().unwrap().contains_key(s))
                         {
@@ -1385,7 +1392,14 @@ async fn refresh_list(sup: &Supervisor, ui: &Ui) {
         Vec::new()
     });
     let _ = ui.send(UiUpdate::new(move |s| {
+        let before = (s.unseen.clone(), s.reply_counts.clone());
         s.apply_lists(generation, &live, &stored, &hidden);
+        // Unseen replies survive a restart.
+        if (&s.unseen, &s.reply_counts) != (&before.0, &before.1) {
+            if let Some(p) = PERSIST.get() {
+                let _ = p.send(PersistMsg::State(s.profile.clone(), s.persisted()));
+            }
+        }
     }));
     // Projects group the same sessions, so they follow every list refresh.
     refresh_projects(sup, ui).await;
@@ -2381,6 +2395,7 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
                 s.select(&sel);
                 let _ = tx.send(s.open.get(&sel).is_some_and(|v| v.resumed));
             }));
+            persist(&ui); // its reply is seen now
             if rx.await.unwrap_or(false) {
                 refresh_session_usage(sup, &ui, &id).await;
             } else {

@@ -217,7 +217,18 @@ pub fn open_main_window(cx: &mut App, model: Entity<Model>) {
             ..Default::default()
         },
         |window, cx| {
-            let root = cx.new(|cx| Root::new(model, cx));
+            // What the window shows counts as seen only while it is in front.
+            let active = window.is_window_active();
+            model.update(cx, |m, cx| m.set_window_active(active, cx));
+            let root = cx.new(|cx| {
+                cx.observe_window_activation(window, |this: &mut Root, window, cx| {
+                    let active = window.is_window_active();
+                    this.model
+                        .update(cx, |m, cx| m.set_window_active(active, cx));
+                })
+                .detach();
+                Root::new(model, cx)
+            });
             let focus = root.read(cx).composer.clone();
             window.focus(&gpui::Focusable::focus_handle(focus.read(cx), cx));
             root
@@ -3052,10 +3063,14 @@ fn copy_button(
         })
 }
 
-/// A fixed-size status marker so titles stay aligned. Orange is reserved for "needs you".
-fn status_dot(id: &str, activity: Activity) -> gpui::AnyElement {
+/// A fixed-size status marker so titles stay aligned. Orange is reserved for "needs you"; green
+/// marks a finished turn the user has not looked at (`unseen`).
+fn status_dot(id: &str, activity: Activity, unseen: bool) -> gpui::AnyElement {
     use gpui::{Animation, AnimationExt};
     let dot = div().mt(px(5.)).size(px(8.)).rounded_full();
+    if unseen && activity == Activity::Idle {
+        return dot.bg(THEME.ok).into_any_element();
+    }
     match activity {
         Activity::NeedsInput => dot.bg(THEME.accent).into_any_element(),
         Activity::Error => dot.bg(THEME.error).into_any_element(),
@@ -3073,16 +3088,24 @@ fn status_dot(id: &str, activity: Activity) -> gpui::AnyElement {
 
 /// A session's leading mark, in a 12-pixel column like a terminal row's icon so titles line up: its
 /// model's icon tinted by its state (as terminal icons are), or the status dot when it has none.
-fn session_mark(id: &str, model_icon: Option<&str>, activity: Activity) -> gpui::AnyElement {
+fn session_mark(
+    id: &str,
+    model_icon: Option<&str>,
+    activity: Activity,
+    unseen: bool,
+) -> gpui::AnyElement {
     use gpui::{Animation, AnimationExt};
     let col = div().w(px(12.)).flex_none().flex().justify_center();
     let Some(name) = model_icon else {
-        return col.child(status_dot(id, activity)).into_any_element();
+        return col
+            .child(status_dot(id, activity, unseen))
+            .into_any_element();
     };
     let color = match activity {
         Activity::NeedsInput => THEME.accent,
         Activity::Error => THEME.error,
         Activity::Working => THEME.working,
+        Activity::Idle if unseen => THEME.ok,
         Activity::Idle => THEME.muted,
     };
     let mark = col.mt(px(3.)).child(crate::icons::icon(name, 12., color));

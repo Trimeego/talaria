@@ -407,6 +407,8 @@ pub struct Model {
     pub panes: std::collections::BTreeMap<String, talaria_core::panes::PaneTree>,
     /// A split asked for and not yet listed by the host: terminal, pane beside, direction.
     pending_split: Option<(String, String, talaria_core::panes::Dir)>,
+    /// The main window is in front: what it shows counts as seen.
+    window_active: bool,
     actions: UnboundedSender<Dispatch>,
 }
 
@@ -418,6 +420,7 @@ impl Model {
         Self {
             state: AppState::new(),
             parked: HashMap::new(),
+            window_active: false,
             profiles: Vec::new(),
             machines: Vec::new(),
             ssh_suggestions: Vec::new(),
@@ -795,11 +798,36 @@ impl Model {
             .parked
             .remove(name)
             .unwrap_or_else(|| AppState::for_profile(name));
-        let old = std::mem::replace(&mut self.state, next);
+        let mut old = std::mem::replace(&mut self.state, next);
+        old.set_watching(false);
+        self.state.set_watching(self.window_active);
         self.parked.insert(old.profile.clone(), old);
         self.dispatch_to(name, Action::ConnectProfile);
         cx.emit(Changed);
         cx.notify();
+    }
+
+    /// The main window came to the front or went behind. In front, the conversation and the
+    /// terminal it shows count as seen.
+    pub fn set_window_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        if self.window_active == active {
+            return;
+        }
+        self.window_active = active;
+        self.state.set_watching(active);
+        self.see_shown_terminal();
+        cx.emit(Changed);
+        cx.notify();
+    }
+
+    /// A terminal on screen while the window is in front has nothing unseen.
+    pub fn see_shown_terminal(&mut self) {
+        if !self.window_active {
+            return;
+        }
+        if let Some(b) = self.shown_terminal().map(str::to_owned) {
+            self.rex.mark_seen(&b);
+        }
     }
 
     /// The state of one profile, on screen or parked.

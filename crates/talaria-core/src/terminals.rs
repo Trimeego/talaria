@@ -32,7 +32,7 @@ impl TerminalActivity {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Idle => "",
-            Self::Finished => "Finished",
+            Self::Finished => "Finished · not seen yet",
             Self::Working => "Working…",
             Self::NeedsYou(Some(Wait::Permission)) => "Needs your approval",
             Self::NeedsYou(Some(Wait::Auth)) => "Needs you to sign in",
