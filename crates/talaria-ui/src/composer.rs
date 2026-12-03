@@ -27,6 +27,8 @@ pub struct Composer {
     menu: bool,
     /// A secret (an API key): drawn as one `*` per byte (so positions line up), never copied or cut.
     secret: bool,
+    /// Return adds a line instead of submitting (a scheduled task's prompt).
+    multiline: bool,
 }
 
 pub enum ComposerEvent {
@@ -104,7 +106,14 @@ impl Composer {
             goal_x: None,
             menu: false,
             secret: false,
+            multiline: false,
         }
+    }
+
+    /// A field where Return adds a line.
+    pub fn multiline(mut self) -> Self {
+        self.multiline = true;
+        self
     }
 
     /// A field for a secret: masked on screen and kept off the clipboard.
@@ -316,6 +325,10 @@ impl Composer {
         }
         if self.menu {
             return cx.emit(ComposerEvent::MenuAccept);
+        }
+        if self.multiline {
+            self.ed.insert("\n");
+            return self.touched(cx);
         }
         let t = self.ed.text().trim().to_owned();
         if !t.is_empty() {

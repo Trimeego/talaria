@@ -4,6 +4,7 @@
 pub mod app;
 pub mod attention;
 pub mod code_editors;
+pub mod cron_tasks;
 pub use talaria_gateway::attach::is_plain_profile_name;
 pub mod editor;
 pub mod hermes_install;

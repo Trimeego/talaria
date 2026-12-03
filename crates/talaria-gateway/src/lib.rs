@@ -5,6 +5,7 @@ pub mod connection;
 pub mod connector;
 pub mod cursor;
 pub mod error;
+pub mod hermes_cli;
 pub mod mutate;
 pub mod plugin;
 pub mod prompt;

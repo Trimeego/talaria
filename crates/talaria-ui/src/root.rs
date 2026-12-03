@@ -44,6 +44,7 @@ struct Toast {
     undo: Option<Action>,
 }
 
+mod cron_sheet;
 mod install_view;
 mod manage_view;
 mod palette_view;
@@ -127,6 +128,10 @@ pub struct Root {
     machine_note: Option<String>,
     cron_schedule: Entity<Composer>,
     cron_prompt: Entity<Composer>,
+    cron_folder: Entity<Composer>,
+    /// The slide-in panel for a new or changed scheduled task, when open.
+    cron_sheet: Option<cron_sheet::CronSheet>,
+    demo_sheet_done: bool,
     /// A management row ("cron:<id>", "mcp:<name>") whose Remove awaits a second click.
     confirm_remove: Option<String>,
     /// The Model icons screen's open picker: `f:<family>` or `m:<model>`.
@@ -225,7 +230,14 @@ impl Root {
         let machine_hermes = cx.new(|cx| Composer::new(cx, "hermes (on the login PATH)"));
         let machine_home = cx.new(|cx| Composer::new(cx, "default (~/.hermes)"));
         let cron_schedule = cx.new(|cx| Composer::new(cx, "weekdays at 9am"));
-        let cron_prompt = cx.new(|cx| Composer::new(cx, "Summarize my unread email"));
+        let cron_prompt = cx.new(|cx| {
+            Composer::new(
+                cx,
+                "What the task should do. It runs in a fresh session and cannot ask questions, so say everything it needs.",
+            )
+            .multiline()
+        });
+        let cron_folder = cx.new(|cx| Composer::new(cx, "/Users/you/code/project (optional)"));
         let mut subs = vec![cx.observe(&model, |this, model, cx| {
             // Switching sessions: keep what was typed for the old one, show the new one's draft.
             let selected = model.read(cx).state.selected.clone();
@@ -432,10 +444,10 @@ impl Root {
                 }
             }));
         }
-        for field in [&cron_name, &cron_schedule, &cron_prompt] {
+        for field in [&cron_name, &cron_schedule, &cron_folder] {
             subs.push(cx.subscribe(field, |this, _, ev: &ComposerEvent, cx| {
                 if matches!(ev, ComposerEvent::Submit(_)) {
-                    this.add_cron(cx);
+                    this.save_cron(cx);
                 }
             }));
         }
@@ -510,6 +522,9 @@ impl Root {
             machine_note: None,
             cron_schedule,
             cron_prompt,
+            cron_folder,
+            cron_sheet: None,
+            demo_sheet_done: false,
             confirm_remove: None,
             model_icon_pick: std::env::var("TALARIA_DEMO_PICK").ok(),
             // `TALARIA_DEMO=palette` opens it, for looking at it.
@@ -939,6 +954,32 @@ impl Root {
             busy: false,
             error: Some("main is already checked out in kraft.".into()),
         });
+    }
+
+    /// `TALARIA_DEMO_SHEET=new|presets|models|edit` (with `TALARIA_DEMO=manage`): the scheduled
+    /// task panel open, for screenshots.
+    fn demo_cron_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(mode) = std::env::var("TALARIA_DEMO_SHEET") else {
+            return;
+        };
+        if self.demo_sheet_done || std::env::var_os("TALARIA_DEMO").is_none() {
+            return;
+        }
+        let job = match &self.model.read(cx).state.manage.cron {
+            talaria_core::manage::Load::Ready(jobs) => jobs.first().cloned(),
+            _ => return,
+        };
+        self.demo_sheet_done = true;
+        self.open_cron_sheet(job.as_ref().filter(|_| mode == "edit"), window, cx);
+        match mode.as_str() {
+            "presets" => self.cron_sheet_demo_picker(true, cx),
+            "models" => {
+                self.apply_cron_preset_demo(cx);
+                self.cron_sheet_demo_picker(false, cx)
+            }
+            "new" => self.apply_cron_preset_demo(cx),
+            _ => {}
+        }
     }
 
     /// Shows a message for a few seconds; a newer one replaces it.
@@ -2745,6 +2786,7 @@ impl gpui::Render for Root {
             self.sel_session = selected_now;
         }
         self.demo_lane(cx);
+        self.demo_cron_sheet(window, cx);
         self.apply_appearance(window, cx);
         // A terminal just put on screen takes the keyboard (never in a demo window, which must not
         // take the user's keys).

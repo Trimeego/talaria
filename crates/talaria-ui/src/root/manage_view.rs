@@ -87,6 +87,12 @@ impl Root {
         {
             self.manage_scroll.scroll_to_bottom();
         }
+        let sheet = if panel == Panel::Scheduled {
+            self.cron_sheet_view(cx)
+        } else {
+            None
+        };
+        let m_new = cx.entity();
         div()
             .flex_1()
             .flex()
@@ -94,6 +100,9 @@ impl Root {
             .min_w_0()
             // Without this the screen grows to its content instead of scrolling inside the window.
             .min_h_0()
+            // The scheduled-task panel slides in over the screen's right side.
+            .relative()
+            .overflow_hidden()
             .child(
                 div()
                     .flex_none()
@@ -111,6 +120,24 @@ impl Root {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(panel.label()),
                     )
+                    .when(panel == Panel::Scheduled, |d| {
+                        d.child(
+                            div()
+                                .id("cron-new")
+                                .cursor_pointer()
+                                .px_2()
+                                .rounded_md()
+                                .text_size(px(18.))
+                                .text_color(THEME.link)
+                                .hover(|d| d.bg(THEME.panel))
+                                .child("+")
+                                .on_click(move |_, window, cx| {
+                                    m_new.update(cx, |this, cx| {
+                                        this.open_cron_sheet(None, window, cx)
+                                    })
+                                }),
+                        )
+                    })
                     // Model icons are the app's own: nothing to reload.
                     .when(panel != Panel::ModelIcons, |d| {
                         d.child(link("manage-reload", "Reload", THEME.muted).on_click(
@@ -141,6 +168,7 @@ impl Root {
                         .child(body)
                     }),
             )
+            .children(sheet)
             .into_any_element()
     }
 
@@ -195,42 +223,16 @@ impl Root {
 
     fn scheduled_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let manage = self.model.read(cx).state.manage.clone();
-        let adding = manage.busy.contains("cron:new");
-        let add_note = manage.notes.get("cron:new").cloned();
-        let form = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .p_3()
-            .rounded_md()
-            .bg(THEME.panel)
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("New scheduled task"))
-            .child(field("Name", self.cron_name.clone()))
-            .child(field("When", self.cron_schedule.clone()))
-            .child(muted(
-                "For example: every 2h, weekdays at 9am, every monday 9am, 0 9 * * * (cron), or in 30m (once).",
-            ))
-            .child(field("Prompt", self.cron_prompt.clone()))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(
-                        link("cron-add", if adding { "Adding…" } else { "Add task" }, THEME.link)
-                            .on_click(cx.listener(|this, _, _, cx| this.add_cron(cx))),
-                    )
-                    .when_some(add_note, |d, n| {
-                        d.child(div().text_sm().text_color(THEME.error).child(n))
-                    }),
-            )
-            .child(muted(
-                "Results stay in Talaria (the Inbox). Delivery to chat apps is set up in Hermes.",
-            ));
+        let local = self.profile_is_local(cx);
         let confirm = self.confirm_remove.clone();
+        let add_note = manage.notes.get("cron:new").cloned();
+        let add_info = manage.info.get("cron:new").cloned();
         let list = loaded(&manage.cron, "scheduled tasks", |jobs| {
             if jobs.is_empty() {
-                return muted("No scheduled tasks in this profile.").into_any_element();
+                return muted(
+                    "No scheduled tasks in this profile yet. Add one with + above, or start from a preset.",
+                )
+                .into_any_element();
             }
             div()
                 .flex()
@@ -239,27 +241,32 @@ impl Root {
                 .children(jobs.iter().map(|j| {
                     let key = format!("cron:{}", j.job_id);
                     let busy = manage.busy.contains(&key);
+                    let running = manage.busy.contains(&format!("{key}:run"));
                     let note = manage.notes.get(&key).cloned();
+                    let info = manage.info.get(&key).cloned();
                     let state = manage::job_state(j);
                     let state_color = match state.as_str() {
                         "Last run failed" => THEME.error,
                         "Running" => THEME.working,
                         _ => THEME.muted,
                     };
-                    let mut when = format!("When: {}", j.schedule);
+                    let mut when = j.schedule.clone();
                     if let Some(n) = j.next_run_at.as_deref().filter(|_| j.enabled) {
                         when.push_str(&format!(" · next {}", manage::short_time(n)));
                     }
                     if let Some(l) = j.last_run_at.as_deref() {
                         when.push_str(&format!(" · last {}", manage::short_time(l)));
                     }
+                    let model = j.model.clone().filter(|m| !m.is_empty());
                     let error = j
                         .last_error
                         .clone()
                         .or_else(|| j.last_fire_error.clone())
                         .or_else(|| j.last_delivery_error.clone());
-                    let (m1, m2) = (self.model.clone(), cx.entity());
-                    let (id1, id2) = (j.job_id.clone(), j.job_id.clone());
+                    let (m1, m2, m3) = (self.model.clone(), cx.entity(), self.model.clone());
+                    let (id1, id2, id3) = (j.job_id.clone(), j.job_id.clone(), j.job_id.clone());
+                    let editing = j.clone();
+                    let root = cx.entity();
                     let enabled = j.enabled;
                     let confirming = confirm.as_deref() == Some(key.as_str());
                     row_box()
@@ -271,13 +278,48 @@ impl Root {
                                 .child(
                                     div()
                                         .flex_1()
+                                        .min_w_0()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(j.name.clone()),
                                 )
                                 .child(div().text_xs().text_color(state_color).child(state))
                                 .when(busy, |d| d.child(muted("Working…")))
                                 .when(!busy, |d| {
-                                    d.child(
+                                    d.when(local, |d| {
+                                        d.child(
+                                            link(
+                                                format!("cron-run-{id3}"),
+                                                if running { "Running…" } else { "Run now" },
+                                                if running { THEME.muted } else { THEME.link },
+                                            )
+                                            .when(
+                                                !running,
+                                                |l| {
+                                                    l.on_click(move |_, _, cx| {
+                                                        m3.read(cx).dispatch(Action::CronRun {
+                                                            job_id: id3.clone(),
+                                                        })
+                                                    })
+                                                },
+                                            ),
+                                        )
+                                        .child(
+                                            link(
+                                                format!("cron-edit-{}", j.job_id),
+                                                "Edit",
+                                                THEME.link,
+                                            )
+                                            .on_click(
+                                                move |_, window, cx| {
+                                                    let job = editing.clone();
+                                                    root.update(cx, |this, cx| {
+                                                        this.open_cron_sheet(Some(&job), window, cx)
+                                                    });
+                                                },
+                                            ),
+                                        )
+                                    })
+                                    .child(
                                         link(
                                             format!("cron-toggle-{id1}"),
                                             if enabled { "Pause" } else { "Resume" },
@@ -327,11 +369,15 @@ impl Root {
                                 }),
                         )
                         .child(muted(when))
+                        .when_some(model, |d, m| d.child(muted(format!("Model: {m}"))))
                         .when(!j.prompt_preview.is_empty(), |d| {
-                            d.child(muted(format!("Prompt: {}", j.prompt_preview)))
+                            d.child(muted(j.prompt_preview.replace('\n', " ")))
                         })
                         .when_some(error, |d, e| {
                             d.child(div().text_sm().text_color(THEME.error).child(e))
+                        })
+                        .when_some(info, |d, n| {
+                            d.child(div().text_sm().text_color(THEME.working).child(n))
                         })
                         .when_some(note, |d, n| {
                             d.child(div().text_sm().text_color(THEME.error).child(n))
@@ -343,9 +389,17 @@ impl Root {
         div()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_3()
+            .when_some(add_note, |d, n| {
+                d.child(div().text_sm().text_color(THEME.error).child(n))
+            })
+            .when_some(add_info.filter(|_| self.cron_sheet.is_none()), |d, n| {
+                d.child(muted(n))
+            })
             .child(list)
-            .child(form)
+            .child(muted(
+                "Results stay in Talaria (the Inbox). Delivery to chat apps is set up in Hermes.",
+            ))
             .into_any_element()
     }
 
@@ -1595,31 +1649,6 @@ impl Root {
     }
 
     /// Reads the three form fields and adds the task when all are filled.
-    pub(super) fn add_cron(&mut self, cx: &mut Context<Self>) {
-        let name = self.cron_name.read(cx).text().trim().to_owned();
-        let schedule = self.cron_schedule.read(cx).text().trim().to_owned();
-        let prompt = self.cron_prompt.read(cx).text().trim().to_owned();
-        if name.is_empty() || schedule.is_empty() || prompt.is_empty() {
-            self.model.update(cx, |m, cx| {
-                m.update_state(cx, |s| {
-                    s.manage.notes.insert(
-                        "cron:new".into(),
-                        "Fill in a name, when, and a prompt.".into(),
-                    );
-                })
-            });
-            return;
-        }
-        self.model.read(cx).dispatch(Action::CronAdd {
-            name,
-            schedule,
-            prompt,
-        });
-        for f in [&self.cron_name, &self.cron_schedule, &self.cron_prompt] {
-            f.update(cx, |c, cx| c.clear(cx));
-        }
-    }
-
     /// A skill's command in the message box of the open conversation, or a new conversation.
     fn use_skill(&mut self, name: &str, cx: &mut Context<Self>) {
         let text = format!("/{name} ");

@@ -113,11 +113,27 @@ pub enum Action {
         action: String,
         job_id: String,
     },
+    /// A new scheduled task (`cron.manage add`), then its model and folder (`hermes cron edit`,
+    /// this Mac's profiles only; ADR 0013).
     CronAdd {
         name: String,
         schedule: String,
         prompt: String,
+        /// (provider, model); None runs on the profile's default model.
+        model: Option<(String, String)>,
+        workdir: Option<String>,
     },
+    /// Change a task with `hermes cron edit` (this Mac's profiles only).
+    CronEdit {
+        job_id: String,
+        edit: talaria_core::cron_tasks::JobEdit,
+    },
+    /// Run a task now with `hermes cron run` (this Mac's profiles only).
+    CronRun {
+        job_id: String,
+    },
+    /// The models a task can pin (`model.options`, configured providers only).
+    LoadCronModels,
     /// Turn a toolset on or off for the profile.
     SetToolset {
         name: String,

@@ -46,6 +46,10 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
   - two checkouts sharing one environment: "Running from another folder", with "Stop the other and start here";
   - state in the sidebar (a quiet dot) needs a machine-readable status from the runner (`status --json`); until
     the runner has one, show only what Talaria started.
+- **Project menu: less clutter** (requested 2026-12-03): the icon and colour pickers (rarely used) go behind
+  one button; the rest is regrouped with room for more project actions (code review, dev-environment runners).
+- **Scheduled tasks over SSH:** model, folder, edit and Run now for remote profiles, by running `hermes cron`
+  over the remote's ssh connection (ADR 0013).
 ## Next up
 
 - **Performance pass (requested 2026-12-03), continued:** switching views lagged and got worse over time. Fixed
@@ -71,6 +75,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Scheduled tasks screen redone (requested 2026-12-03, ADR 0013): a plain list with + at the top right; a panel slides in to add or change a task, with a multi-line prompt, a catalog of presets, the model it runs on and its folder; Run now and Edit on each row. Model, folder, edits and Run now use `hermes cron edit|run` (this Mac's profiles).
 - Bug fixed (reported 2026-12-03): the Inbox, Skills, MCP servers and the other management screens did not scroll, so anything below the first view could not be reached (the screen grew to its content instead of scrolling: it lacked `min_h_0`, and its column was measured at the unclamped width). `TALARIA_DEMO_END=1` shows a screen scrolled to its end.
 - Transcript text can be selected and copied (requested 2026-12-03; a UI principle): drag across any reply, reasoning, message, notice or tool output, through as many pieces as wanted; double-click takes a word; ⌘C copies (list markers kept), ⌘A selects the whole transcript; a plain click clears. Returning to a session goes back to where it was scrolled, unless it was followed at the end.
 - Drag and drop (requested 2026-12-03, ADR 0011 "Drops"): files from Finder onto a terminal pane type their escaped paths into the program, as Terminal.app does (Option single-quotes them), through the bracketed paste, so Claude Code receives them; the pane takes the keyboard; names with control characters are left out with a count. Onto the message box: images attach, other files are named in the message.

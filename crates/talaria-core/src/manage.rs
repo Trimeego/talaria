@@ -4,8 +4,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
+pub use talaria_protocol::types::CronJobRow;
 use talaria_protocol::types::{
-    CronJobRow, McpRuntimeStatus, McpServerRuntimeRow, McpServerSummary, ToolsetRow,
+    McpRuntimeStatus, McpServerRuntimeRow, McpServerSummary, ToolsetRow,
 };
 
 use crate::app::SessionRow;
@@ -147,6 +148,10 @@ pub struct Manage {
     pub busy: BTreeSet<String>,
     /// A line of outcome under a row (an MCP test result, a refused change), by the same key.
     pub notes: BTreeMap<String, String>,
+    /// A line of good news under a row (a task started or finished running), by the same key.
+    pub info: BTreeMap<String, String>,
+    /// The models a scheduled task can pin, from `model.options`.
+    pub cron_models: Option<crate::app::ModelOptions>,
     /// The Inbox's previous "seen" time while the Inbox is open, so runs that were new on arrival keep
     /// their marker for the visit.
     pub inbox_prev: Option<f64>,

@@ -339,6 +339,7 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
                 ),
             ],
         });
+        s.manage.cron_models = s.model_options.clone();
     }));
 
     // A failed session and a working one, so the sidebar shows their markers.

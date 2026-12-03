@@ -1449,6 +1449,7 @@ fn busy(ui: &Ui, key: &str, on: bool) {
     let _ = ui.send(UiUpdate::new(move |s| {
         if on {
             s.manage.notes.remove(&key);
+            s.manage.info.remove(&key);
             s.manage.busy.insert(key);
         } else {
             s.manage.busy.remove(&key);
@@ -1462,6 +1463,44 @@ fn note(ui: &Ui, key: &str, line: Option<String>) {
     let _ = ui.send(UiUpdate::new(move |s| {
         s.manage.notes.insert(key, line);
     }));
+}
+
+/// A `hermes cron` command (ADR 0013).
+enum CronCli {
+    Edit(String, talaria_core::cron_tasks::JobEdit),
+    Run(String),
+}
+
+/// Runs a `hermes cron` command for the profile on screen, which must be on this Mac. Its output is
+/// never logged.
+async fn cron_cli(ui: &Ui, op: CronCli) -> Result<(), String> {
+    use talaria_core::cron_tasks;
+    use talaria_gateway::hermes_cli;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let _ = ui.send(UiUpdate::new(move |s| {
+        let _ = tx.send(s.profile.clone());
+    }));
+    let key = rx.await.map_err(|_| "Talaria is closing.".to_owned())?;
+    let (profile, machine) = talaria_core::machines::split(&key);
+    if machine.is_some() {
+        return Err("Only for profiles on this Mac.".into());
+    }
+    let (args, timeout) = match &op {
+        CronCli::Edit(id, e) => (
+            cron_tasks::edit_args(profile, id, e),
+            Some(Duration::from_secs(60)),
+        ),
+        // A run takes as long as the agent's turn, and must not be cut off.
+        CronCli::Run(id) => (cron_tasks::run_args(profile, id), None),
+    };
+    let args = args.map_err(|e| e.to_string())?;
+    let hermes = hermes_cli::locate()
+        .await
+        .ok_or_else(|| hermes_cli::CliError::NotFound.to_string())?;
+    hermes_cli::run(&hermes, &args, timeout)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// Fetches what a management screen lists. The Inbox is the session list's scheduled runs.
@@ -2037,8 +2076,11 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             name,
             schedule,
             prompt,
+            model,
+            workdir,
         } => {
             busy(&ui, "cron:new", true);
+            // The prompt goes to the gateway as JSON; only plain tokens go to the command line.
             let r = manage_call(
                 sup,
                 "cron.manage",
@@ -2048,9 +2090,93 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
                 }),
             )
             .await;
-            note(&ui, "cron:new", r.err());
+            match r {
+                Err(e) => note(&ui, "cron:new", Some(e)),
+                Ok(v) => {
+                    let edit = talaria_core::cron_tasks::JobEdit {
+                        model,
+                        workdir,
+                        ..Default::default()
+                    };
+                    let _ = ui.send(UiUpdate::new(|s| {
+                        s.manage.info.insert("cron:new".into(), "Added.".into());
+                    }));
+                    if !edit.is_empty() {
+                        let id = talaria_core::cron_tasks::added_job_id(&v);
+                        let r = match id {
+                            Some(id) => cron_cli(&ui, CronCli::Edit(id.clone(), edit))
+                                .await
+                                .map_err(|e| (format!("cron:{id}"), e)),
+                            None => Err((
+                                "cron:new".into(),
+                                "Hermes did not say which task it made.".into(),
+                            )),
+                        };
+                        // The task exists on the default model: say so on its row, do not undo it.
+                        if let Err((key, e)) = r {
+                            note(
+                                &ui,
+                                &key,
+                                Some(format!("Added, but its model or folder was not set: {e}")),
+                            );
+                        }
+                    }
+                }
+            }
             busy(&ui, "cron:new", false);
             load_panel(sup, &ui, Panel::Scheduled).await;
+        }
+        Action::CronEdit { job_id, edit } => {
+            let key = format!("cron:{job_id}");
+            busy(&ui, &key, true);
+            let r = cron_cli(&ui, CronCli::Edit(job_id.clone(), edit)).await;
+            note(&ui, &key, r.err());
+            busy(&ui, &key, false);
+            load_panel(sup, &ui, Panel::Scheduled).await;
+        }
+        Action::CronRun { job_id } => {
+            let key = format!("cron:{job_id}");
+            let info = |line: &'static str| {
+                let key = key.clone();
+                let _ = ui.send(UiUpdate::new(move |s| {
+                    s.manage.info.insert(key, line.into());
+                }));
+            };
+            let _ = ui.send(UiUpdate::new({
+                let key = key.clone();
+                move |s| {
+                    s.manage.notes.remove(&key);
+                    s.manage.busy.insert(format!("{key}:run"));
+                }
+            }));
+            info("Running now… its result arrives in the Inbox.");
+            let r = cron_cli(&ui, CronCli::Run(job_id.clone())).await;
+            let _ = ui.send(UiUpdate::new({
+                let key = key.clone();
+                move |s| {
+                    s.manage.busy.remove(&format!("{key}:run"));
+                    s.manage.info.remove(&key);
+                }
+            }));
+            match r {
+                Ok(()) => info("Ran just now; the result is in the Inbox."),
+                Err(e) => note(&ui, &key, Some(e)),
+            }
+            load_panel(sup, &ui, Panel::Scheduled).await;
+            refresh_list(sup, &ui).await;
+        }
+        Action::LoadCronModels => {
+            let params = talaria_protocol::types::ModelOptionsParams::default();
+            match sup
+                .call::<talaria_protocol::methods::ModelOptions>(&params)
+                .await
+            {
+                Ok(r) => {
+                    let o = talaria_core::app::ModelOptions::from_result(&r);
+                    let _ = ui.send(UiUpdate::new(move |s| s.manage.cron_models = Some(o)));
+                }
+                Err(e) => tracing::warn!("model.options for tasks: {e}"),
+            }
         }
         Action::SetToolset { name, enabled } => {
             let key = format!("toolset:{name}");
