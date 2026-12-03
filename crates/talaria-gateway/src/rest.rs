@@ -359,6 +359,18 @@ impl Rest {
         path: &str,
         body: Option<&Value>,
     ) -> Result<Value, RestError> {
+        self.send_within(method, path, body, REQUEST_TIMEOUT).await
+    }
+
+    /// `send` with its own time limit: some routes answer only when their work is done (a
+    /// scheduled task's `trigger` holds the request for the whole run).
+    pub async fn send_within(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+        limit: Duration,
+    ) -> Result<Value, RestError> {
         if !path.starts_with("/api/") || path.contains("profile=") {
             return Err(RestError::Transport("not an API path".into()));
         }
@@ -366,10 +378,9 @@ impl Rest {
         let path = format!("{path}{sep}profile={}", self.profile);
         for attempt in 0..2 {
             let ticket = self.tickets.ticket().await?;
-            let r =
-                tokio::time::timeout(REQUEST_TIMEOUT, self.request(method, &path, body, ticket))
-                    .await
-                    .map_err(|_| RestError::Timeout)?;
+            let r = tokio::time::timeout(limit, self.request(method, &path, body, ticket))
+                .await
+                .map_err(|_| RestError::Timeout)?;
             // A ticket process can outlive its gateway: a 401 means nothing ran, so one retry
             // with a fresh process is safe for any method.
             if attempt == 0 && matches!(r, Err(RestError::Status(401, _))) {

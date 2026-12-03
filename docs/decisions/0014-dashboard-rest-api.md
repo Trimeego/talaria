@@ -36,8 +36,10 @@ it runs over ssh as well as locally.
   - Create is one `POST` carrying model and folder.
   - Edit is a `PUT` with `updates`. An empty string clears the model, provider or folder.
   - Pause, resume and remove go through their own routes.
-  - Run now is `trigger`: it answers at once and the run shows in the list. A running task offers Stop
-    (`cancel`).
+  - Run now is `trigger`, which holds the request until the run ends (up to four hours here; a longer run
+    carries on in Hermes). The row shows it running until then, and also whenever the list reports a
+    `live_execution` (a run started elsewhere). A running task offers Stop (`cancel`), which ends the run and
+    the waiting `trigger`.
   - This works for SSH remotes too.
   - `hermes_cli` keeps only `locate`. The command-line path, the add-then-edit step and the prompt-preview
     guard are gone.

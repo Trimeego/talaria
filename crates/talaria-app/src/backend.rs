@@ -2137,25 +2137,53 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             load_panel(sup, &ui, Panel::Scheduled).await;
         }
         Action::CronRun { job_id } => {
-            // Hermes starts the run and answers at once; the list shows it running.
+            // Hermes answers `trigger` when the run is over: the row shows it running (with Stop)
+            // until then. A long run outlasting the wait carries on in Hermes.
             let key = format!("cron:{job_id}");
-            busy(&ui, &key, true);
-            let r = match talaria_core::cron_tasks::job_path(&job_id, "/trigger") {
-                Ok(path) => rest_call(&ui, sup, "POST", &path, None).await.map(|_| ()),
-                Err(e) => Err(e.to_string()),
+            let run_key = format!("{key}:run");
+            let set_running = |on: bool| {
+                let (key, run_key) = (key.clone(), run_key.clone());
+                let _ = ui.send(UiUpdate::new(move |s| {
+                    s.manage.notes.remove(&key);
+                    s.manage.info.remove(&key);
+                    if on {
+                        s.manage.busy.insert(run_key);
+                    } else {
+                        s.manage.busy.remove(&run_key);
+                    }
+                }));
             };
-            busy(&ui, &key, false);
+            set_running(true);
+            let r = match (
+                talaria_core::cron_tasks::job_path(&job_id, "/trigger"),
+                rest(&ui, sup),
+            ) {
+                (Ok(path), Ok(rest)) => rest
+                    .send_within("POST", &path, None, Duration::from_secs(4 * 3600))
+                    .await
+                    .map(|_| ())
+                    .map_err(|e| match e {
+                        talaria_gateway::rest::RestError::Timeout => {
+                            "Still running in Hermes; its result arrives in the Inbox.".to_owned()
+                        }
+                        e => e.to_string(),
+                    }),
+                (Err(e), _) => Err(e.to_string()),
+                (_, Err(e)) => Err(e),
+            };
+            set_running(false);
             match r {
                 Ok(()) => {
                     let _ = ui.send(UiUpdate::new(move |s| {
                         s.manage
                             .info
-                            .insert(key, "Started; its result arrives in the Inbox.".into());
+                            .insert(key, "Ran just now; the result is in the Inbox.".into());
                     }));
                 }
                 Err(e) => note(&ui, &key, Some(e)),
             }
             load_panel(sup, &ui, Panel::Scheduled).await;
+            refresh_list(sup, &ui).await;
         }
         Action::LoadCronModels => {
             let params = talaria_protocol::types::ModelOptionsParams::default();

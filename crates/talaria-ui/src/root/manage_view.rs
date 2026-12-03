@@ -240,7 +240,7 @@ impl Root {
                 .children(jobs.iter().map(|j| {
                     let key = format!("cron:{}", j.id);
                     let busy = manage.busy.contains(&key);
-                    let running = j.running;
+                    let running = j.running || manage.busy.contains(&format!("{key}:run"));
                     let note = manage.notes.get(&key).cloned();
                     let info = manage.info.get(&key).cloned();
                     let state = j.state();
@@ -287,7 +287,11 @@ impl Root {
                                         d.child(
                                             link(
                                                 format!("cron-run-{id3}"),
-                                                if running { "Stop" } else { "Run now" },
+                                                if running {
+                                                    "Running… Stop"
+                                                } else {
+                                                    "Run now"
+                                                },
                                                 THEME.link,
                                             )
                                             .on_click(
