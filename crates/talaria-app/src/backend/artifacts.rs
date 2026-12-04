@@ -216,6 +216,10 @@ pub(super) async fn refresh(sup: &Supervisor, ui: &Ui) -> bool {
                 };
                 let before = pins(s);
                 let change = s.artifacts.apply(since, changes);
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0.0, |d| d.as_secs_f64());
+                let seeded = s.seed_artifact_cards(now);
                 if change == OpenChange::Gone {
                     s.artifacts.open = None;
                 }
@@ -225,7 +229,7 @@ pub(super) async fn refresh(sup: &Supervisor, ui: &Ui) -> bool {
                     .iter()
                     .map(|(i, v, d, _)| (i.clone(), *v, *d))
                     .collect();
-                let _ = tx.send((change, open, before != after, pinned));
+                let _ = tx.send((change, open, before != after || seeded, pinned));
             }));
             if let Ok((change, open, pins_changed, pinned)) = rx.await {
                 if pins_changed {

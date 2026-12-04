@@ -169,16 +169,20 @@ impl Root {
                         close(this);
                         let ids = vec![sid.clone()];
                         if dismissed {
-                            this.model
-                                .read(cx)
-                                .dispatch(Action::KeepOnCard { session_ids: ids });
+                            this.model.read(cx).dispatch(Action::KeepOnCard {
+                                session_ids: ids,
+                                artifact_ids: Vec::new(),
+                            });
                         } else {
                             this.model.read(cx).dispatch(Action::DismissFromCard {
                                 session_id: sid.clone(),
                             });
                             this.show_toast(
                                 format!("Took “{name}” off the card"),
-                                Some(Action::KeepOnCard { session_ids: ids }),
+                                Some(Action::KeepOnCard {
+                                    session_ids: ids,
+                                    artifact_ids: Vec::new(),
+                                }),
                                 cx,
                             );
                         }

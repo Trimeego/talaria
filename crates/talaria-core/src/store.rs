@@ -73,6 +73,9 @@ pub struct ProfileSaved {
     /// Artifacts taken off their project's card, with their page version then (`artifacts::Dismissed`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dismissed_artifacts: BTreeMap<String, i64>,
+    /// Whether old artifacts were dismissed once when artifacts first went on cards.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub artifacts_seeded: bool,
     /// Whether old sessions were dismissed once when dismissals first applied (`projects::seed_dismissed`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cards_seeded: bool,

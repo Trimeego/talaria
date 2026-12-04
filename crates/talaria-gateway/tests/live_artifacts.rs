@@ -521,10 +521,15 @@ async fn the_github_install_updates_unattended() {
     const SOURCE: &str =
         "https://github.com/Trimeego/talaria/tree/main/hermes-plugin/talaria-artifacts";
     let home = home();
-    let _ = std::process::Command::new("hermes")
-        .args(["plugins", "remove", "talaria-artifacts"])
-        .env("HERMES_HOME", &home)
-        .output();
+    // `TALARIA_TEST_KEEP_INSTALL=1`: update the copy already installed (one rolled back by hand to an
+    // older plugin and revision, as an existing user has) instead of installing first.
+    let keep = std::env::var_os("TALARIA_TEST_KEEP_INSTALL").is_some();
+    if !keep {
+        let _ = std::process::Command::new("hermes")
+            .args(["plugins", "remove", "talaria-artifacts"])
+            .env("HERMES_HOME", &home)
+            .output();
+    }
     let attacher = LocalAttacher {
         env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
         timeout: Duration::from_secs(90),
@@ -540,8 +545,10 @@ async fn the_github_install_updates_unattended() {
         Arc::new(Tickets::local(None).unwrap()),
     )
     .unwrap();
-    let installed = rest
-        .send_within(
+    let installed = if keep {
+        json!({ "ok": true })
+    } else {
+        rest.send_within(
             "POST",
             "/api/dashboard/agent-plugins/install",
             // `TALARIA_TEST_FROM_REF=<commit>`: start from an older plugin, as an existing user has.
@@ -552,7 +559,8 @@ async fn the_github_install_updates_unattended() {
             Duration::from_secs(240),
         )
         .await
-        .expect("install");
+        .expect("install")
+    };
     assert_eq!(
         installed["ok"],
         json!(true),

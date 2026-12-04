@@ -183,6 +183,26 @@ pub fn sort_overview(all: &mut [ProjectSummary], order: ProjectOrder) {
     });
 }
 
+/// The one project a folder belongs to: the project or folder group with the deepest folder holding
+/// it, else Home. A folder at or above a home folder never owns anything (as for terminals), so what is
+/// made in the home folder is Home's. One owner, so an item is drawn on one card only.
+pub fn folder_owner<'a>(cwd: &str, projects: &[&'a ProjectSummary]) -> &'a str {
+    let mut best: Option<(&'a str, usize)> = None;
+    if !cwd.is_empty() {
+        for p in projects.iter().filter(|p| !p.is_home) {
+            for f in p.folders.iter().filter(|f| !crate::terminals::too_broad(f)) {
+                if talaria_rex::is_under(cwd, f) {
+                    let depth = f.trim_end_matches('/').len();
+                    if best.is_none_or(|(_, d)| depth > d) {
+                        best = Some((p.id.as_str(), depth));
+                    }
+                }
+            }
+        }
+    }
+    best.map_or(NO_PROJECT, |(id, _)| id)
+}
+
 /// Hermes's Home group, made by Talaria when Hermes leaves it out (it does while Home has no sessions):
 /// every profile has a scratch area for sessions with no project folder.
 pub fn empty_home() -> ProjectSummary {
@@ -193,7 +213,7 @@ pub fn empty_home() -> ProjectSummary {
         color: None,
         path: None,
         folders: Vec::new(),
-        is_auto: true,
+        is_auto: false,
         is_home: true,
         session_count: 0,
         last_active: 0.0,
@@ -308,6 +328,9 @@ pub fn new_session_folder(
     selected_cwd: Option<&str>,
 ) -> Option<String> {
     let real = |p: &&ProjectSummary| !p.is_home;
+    if entered == Some(NO_PROJECT) {
+        return None; // Home is the scratch area: no folder, whatever is selected
+    }
     if let Some(id) = entered {
         if let Some(p) = projects.iter().filter(real).find(|p| p.id == id) {
             return p.path.clone().or_else(|| p.folders.first().cloned());
@@ -920,6 +943,11 @@ mod tests {
         );
         // Home is not a folder to start in.
         assert_eq!(new_session_folder(&list, Some(NO_PROJECT), None), None);
+        assert_eq!(
+            new_session_folder(&list, Some(NO_PROJECT), Some("/w/p-extra/src")),
+            None,
+            "inside Home a new session has no folder, whatever is selected"
+        );
         // Otherwise the selected session's folder, when a project owns it.
         assert_eq!(
             new_session_folder(&list, None, Some("/w/p-extra/src")).as_deref(),

@@ -336,20 +336,7 @@ pub fn is_dismissed(a: &Artifact, dismissed: &Dismissed) -> bool {
 /// (as for terminals), so what is made in the home folder is Home's: the user keeps generic items
 /// there. Exactly one owner, so it is drawn on one card only.
 pub fn owner<'a>(a: &Artifact, projects: &[&'a crate::projects::ProjectSummary]) -> &'a str {
-    let mut best: Option<(&'a str, usize)> = None;
-    if !a.cwd.is_empty() {
-        for p in projects.iter().filter(|p| !p.is_home) {
-            for f in p.folders.iter().filter(|f| !crate::terminals::too_broad(f)) {
-                if talaria_rex::is_under(&a.cwd, f) {
-                    let depth = f.trim_end_matches('/').len();
-                    if best.is_none_or(|(_, d)| depth > d) {
-                        best = Some((p.id.as_str(), depth));
-                    }
-                }
-            }
-        }
-    }
-    best.map_or(crate::projects::NO_PROJECT, |(id, _)| id)
+    crate::projects::folder_owner(&a.cwd, projects)
 }
 
 #[cfg(test)]

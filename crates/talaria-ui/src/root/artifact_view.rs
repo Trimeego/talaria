@@ -713,14 +713,21 @@ impl Root {
 
     /// The Artifacts focus: every artifact of the profile, newest first, dismissed ones included.
     pub(super) fn artifacts_list(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        let mut list: Vec<artifacts::Artifact> = self.model.read(cx).state.artifacts.list.clone();
+        let st = &self.model.read(cx).state.artifacts;
+        let missing = matches!(st.plugin, artifacts::Plugin::Missing);
+        let mut list: Vec<artifacts::Artifact> = st.list.clone();
         if list.is_empty() {
             return vec![div()
                 .px_3()
                 .py_2()
                 .text_sm()
                 .text_color(THEME.muted)
-                .child("No artifacts yet. Ask a session for a dashboard, report or page to keep.")
+                .child(if missing {
+                    "This profile's Hermes cannot make artifacts yet: install the plugin from \
+                     Settings → Artifacts."
+                } else {
+                    "No artifacts yet. Ask a session for a dashboard, report or page to keep."
+                })
                 .into_any_element()];
         }
         list.sort_by(|a, b| b.changed().total_cmp(&a.changed()));

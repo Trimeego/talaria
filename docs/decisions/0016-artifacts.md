@@ -152,7 +152,11 @@ The user groups work by client project and keeps generic items in the home folde
   one offers "Keep on card".
 - **The sidebar's Artifacts focus** lists every artifact of the profile, newest first, with its project,
   dismissed ones included. Pinning still adds one to the Pinned section.
-- **Fixed:** before, an artifact matched every project whose folder held where it was made. Made in a
-  client folder under a folder group for the home folder, it was drawn on two cards with one element id,
-  and gpui gave the two rows one click state, so clicking either did nothing. Rows now carry their place
-  and project in their ids.
+- **The click that did nothing (most likely cause, not yet confirmed by a click):** an artifact matched
+  every project whose folder held where it was made, so one made in a client folder under a folder group
+  for the home folder was drawn on two cards with one element id, and two gpui rows with one id share a
+  click state. Each artifact now has one owner, and rows carry their place and project in their ids.
+  Scheduled-task cards had the same shape and follow the same rule (`projects::folder_owner`).
+- When artifacts first go on cards, those unchanged for over seven days start dismissed, once per profile
+  (`AppState::seed_artifact_cards`), as sessions did. "Dismiss all from card" clears artifacts too, and its
+  Undo brings both back.

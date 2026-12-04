@@ -304,6 +304,7 @@ impl Hub {
                 s.dismissed_runs = ps.dismissed_runs;
                 s.dismissed_sessions = ps.dismissed_sessions;
                 s.dismissed_artifacts = ps.dismissed_artifacts;
+                s.artifacts_seeded = ps.artifacts_seeded;
                 s.cards_seeded = ps.cards_seeded;
                 s.hidden_groups = ps.hidden_groups;
                 s.unseen = ps.unseen;
@@ -2723,10 +2724,16 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             let _ = ui.send(UiUpdate::new(move |s| s.dismiss_from_card(&session_id)));
             persist(&ui);
         }
-        Action::KeepOnCard { session_ids } => {
+        Action::KeepOnCard {
+            session_ids,
+            artifact_ids,
+        } => {
             let _ = ui.send(UiUpdate::new(move |s| {
                 for id in &session_ids {
                     s.keep_on_card(id);
+                }
+                for id in &artifact_ids {
+                    s.dismissed_artifacts.remove(id);
                 }
             }));
             persist(&ui);
@@ -2734,6 +2741,7 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         Action::DismissAllFromCard { project_id } => {
             let _ = ui.send(UiUpdate::new(move |s| {
                 s.dismiss_all_from_card(&project_id);
+                s.dismiss_artifacts_on_card(&project_id);
             }));
             persist(&ui);
         }

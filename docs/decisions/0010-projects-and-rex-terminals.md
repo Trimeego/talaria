@@ -138,7 +138,8 @@ The user's calls:
 - **Home is always there.** Every profile has a scratch area for sessions with no backing folder (early,
   exploratory work). Hermes leaves its Home group out while it has no sessions, so Talaria adds an empty
   one (`projects::empty_home`, and an empty listing when entered). Home's + starts a session with no
-  folder (Hermes files it under Home); Home offers no terminals.
+  folder, as does ⌘N while inside Home (Hermes files it under Home once it has a message, so a new one
+  shows on the card after its first reply); Home offers no terminals.
 - **The overview's order is the user's choice** (`ViewPrefs.project_order`, the sort button in the
   Projects header): A–Z (case ignored; projects, then folder groups) or most recently active (projects
   and folder groups together). Home leads in both. Before this the order was fixed: projects A–Z, then

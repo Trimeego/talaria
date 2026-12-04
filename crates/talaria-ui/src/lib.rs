@@ -322,6 +322,7 @@ pub enum Action {
     /// Put dismissed sessions back on their project's card (also Undo for a dismissal).
     KeepOnCard {
         session_ids: Vec<String>,
+        artifact_ids: Vec<String>,
     },
     /// Take every session off one project's card.
     DismissAllFromCard {

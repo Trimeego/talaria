@@ -354,6 +354,8 @@ pub struct AppState {
     pub dismissed_sessions: crate::projects::Dismissed,
     /// Artifacts the user took off their project's card (`artifacts::on_card`).
     pub dismissed_artifacts: crate::artifacts::Dismissed,
+    /// Whether long-unchanged artifacts were dismissed once, when artifacts first went on cards.
+    pub artifacts_seeded: bool,
     /// Whether long-idle sessions were dismissed once, when dismissals first applied to this profile.
     pub cards_seeded: bool,
     /// Folder groups the user hid from the Projects view (saved per profile).
@@ -433,6 +435,7 @@ impl AppState {
             dismissed_runs: Default::default(),
             dismissed_sessions: Default::default(),
             dismissed_artifacts: Default::default(),
+            artifacts_seeded: false,
             cards_seeded: false,
             hidden_groups: Default::default(),
             hidden_projects: Vec::new(),
@@ -514,6 +517,35 @@ impl AppState {
         if let Some(v) = self.artifacts.get(id).map(|a| a.version) {
             self.dismissed_artifacts.insert(id.to_owned(), v);
         }
+    }
+
+    /// Once per profile, when artifacts first go on project cards: those unchanged for over seven days
+    /// start dismissed (still listed inside their project and under Artifacts), so a long list does not
+    /// flood the cards. True when it ran.
+    pub fn seed_artifact_cards(&mut self, now: f64) -> bool {
+        if self.artifacts_seeded {
+            return false;
+        }
+        for a in &self.artifacts.list {
+            if now - a.changed() > 7.0 * 86_400.0 {
+                self.dismissed_artifacts.insert(a.id.clone(), a.version);
+            }
+        }
+        self.artifacts_seeded = true;
+        true
+    }
+
+    /// Takes every artifact off one project's card. Returns the ids (for Undo).
+    pub fn dismiss_artifacts_on_card(&mut self, project_id: &str) -> Vec<String> {
+        let shown: Vec<(String, i64)> = self
+            .artifacts
+            .on_card(project_id, &self.all_projects(), &self.dismissed_artifacts)
+            .into_iter()
+            .map(|a| (a.id.clone(), a.version))
+            .collect();
+        let ids = shown.iter().map(|(id, _)| id.clone()).collect();
+        self.dismissed_artifacts.extend(shown);
+        ids
     }
 
     /// The projects artifacts are matched against: the overview's and the hidden folder groups.
@@ -743,6 +775,7 @@ impl AppState {
                     dismissed_runs: self.dismissed_runs.clone(),
                     dismissed_sessions: self.dismissed_sessions.clone(),
                     dismissed_artifacts: self.dismissed_artifacts.clone(),
+                    artifacts_seeded: self.artifacts_seeded,
                     cards_seeded: self.cards_seeded,
                     hidden_groups: self.hidden_groups.clone(),
                     unseen: self.unseen.clone(),
@@ -1873,5 +1906,44 @@ mod tests {
             "back in its place"
         );
         assert!(a.hidden_groups.is_empty() && a.hidden_projects.is_empty());
+    }
+
+    #[test]
+    fn old_artifacts_start_off_the_cards_once() {
+        use crate::artifacts::Changes;
+        let mut a = AppState::new();
+        let art = |id: &str, at: f64| crate::artifacts::Artifact {
+            id: id.into(),
+            title: String::new(),
+            kind: crate::artifacts::Kind::Html,
+            version: 1,
+            data_version: 0,
+            created: at,
+            updated: at,
+            data_updated: None,
+            cwd: String::new(),
+            session_id: String::new(),
+            source: "cli".into(),
+            pinned: false,
+            deleted: false,
+            revision: 1,
+        };
+        let now = 100.0 * 86_400.0;
+        a.artifacts.apply(
+            0,
+            Changes {
+                plugin_version: None,
+                revision: 1,
+                artifacts: vec![art("old", now - 30.0 * 86_400.0), art("new", now - 60.0)],
+            },
+        );
+        assert!(a.seed_artifact_cards(now));
+        assert!(a.dismissed_artifacts.contains_key("old"));
+        assert!(!a.dismissed_artifacts.contains_key("new"));
+        a.dismissed_artifacts.clear();
+        assert!(!a.seed_artifact_cards(now), "only once");
+        assert!(a.dismissed_artifacts.is_empty());
+        let saved = a.persisted().profiles[&a.profile].clone();
+        assert!(saved.artifacts_seeded);
     }
 }

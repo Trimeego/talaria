@@ -995,14 +995,22 @@ impl Root {
         sections.push(Section::new(None, open));
 
         // Clear the card after a busy stretch; the sessions stay inside the project.
-        let on_card: Vec<String> = {
+        let (on_card, arts_on_card): (Vec<String>, Vec<String>) = {
             let state = &self.model.read(cx).state;
-            talaria_core::projects::card_sessions(p, &state.dismissed_sessions)
-                .into_iter()
-                .map(|s| s.id.clone())
-                .collect()
+            (
+                talaria_core::projects::card_sessions(p, &state.dismissed_sessions)
+                    .into_iter()
+                    .map(|s| s.id.clone())
+                    .collect(),
+                state
+                    .artifacts
+                    .on_card(&p.id, &state.all_projects(), &state.dismissed_artifacts)
+                    .into_iter()
+                    .map(|a| a.id.clone())
+                    .collect(),
+            )
         };
-        if !on_card.is_empty() {
+        if !on_card.is_empty() || !arts_on_card.is_empty() {
             let id = p.id.clone();
             let name = p.name.clone();
             sections.push(Section::new(
@@ -1019,6 +1027,7 @@ impl Root {
                             format!("Cleared {name}'s card"),
                             Some(Action::KeepOnCard {
                                 session_ids: on_card.clone(),
+                                artifact_ids: arts_on_card.clone(),
                             }),
                             cx,
                         );
@@ -1565,7 +1574,7 @@ impl Root {
             if self.project_menu.as_deref() == Some(p.id.as_str()) {
                 out.push(self.project_editor(p, cx));
             }
-            out.extend(self.job_cards(&p.folders, cx));
+            out.extend(self.job_cards(p, cx));
             // Every artifact made in the project, pinned or not, until dismissed (ADR 0016 amendment).
             let on_card: Vec<_> = {
                 let st = &self.model.read(cx).state;
@@ -1807,7 +1816,7 @@ impl Root {
             {
                 out.push(self.lane_form_view(detail.as_ref(), cx));
             }
-            out.extend(self.job_cards(&p.folders, cx));
+            out.extend(self.job_cards(p, cx));
             // All of the project's artifacts; dismissed ones say so and can go back on the card.
             let mine: Vec<(talaria_core::artifacts::Artifact, bool)> = {
                 let st = &self.model.read(cx).state;
@@ -2185,11 +2194,18 @@ impl Root {
     /// The latest run of each scheduled job working in these folders: its name and when it ran, marked
     /// for attention until dismissed (`talaria_core::job_cards`). No result text (the user's call):
     /// clicking opens the run with its result; × hides it until the next run.
-    fn job_cards(&self, folders: &[String], cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn job_cards(&self, p: &ProjectSummary, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let state = &self.model.read(cx).state;
+        let projects = state.all_projects();
+        // Only on the project that owns the run's folder (one card, even in nested projects).
+        let pid = p.id.clone();
         let cards: Vec<SessionRow> =
-            talaria_core::job_cards::cards(&state.scheduled, folders, &state.dismissed_runs)
+            talaria_core::job_cards::cards(&state.scheduled, &p.folders, &state.dismissed_runs)
                 .into_iter()
+                .filter(|r| {
+                    talaria_core::projects::folder_owner(r.cwd.as_deref().unwrap_or(""), &projects)
+                        == p.id
+                })
                 .cloned()
                 .collect();
         cards
@@ -2205,7 +2221,7 @@ impl Root {
                 let (open, dismiss) = (self.model.clone(), self.model.clone());
                 let dismiss_id = id.clone();
                 div()
-                    .id(SharedString::from(format!("jc-{id}")))
+                    .id(SharedString::from(format!("jc-{pid}-{id}")))
                     .cursor_pointer()
                     .mx_2()
                     .my_1()
@@ -2241,7 +2257,7 @@ impl Root {
                             })
                             .child(
                                 div()
-                                    .id(SharedString::from(format!("jc-x-{id}")))
+                                    .id(SharedString::from(format!("jc-x-{pid}-{id}")))
                                     .flex_none()
                                     .px_1()
                                     .rounded_sm()
