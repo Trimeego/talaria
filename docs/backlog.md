@@ -34,12 +34,6 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
   other and start here" once the runner has a machine-readable status (`status --json`); build into a scratch
   folder and rename into place; import a descriptor shipped in the runner's repo; "Follow both logs" as a split;
   a way to change the pinned program (today: edit Talaria's state).
-- **Artifacts** (requested 2026-12-03; research and pitch in the session notes): sessions on any model, and
-  Claude Code, make Markdown, PDF and interactive HTML artifacts; pin one in Talaria so it is always there;
-  scheduled tasks refresh them (dashboards); reach goal, a bridge giving an artifact controlled access to
-  Talaria and Hermes data. Leading design: a Hermes plugin keeps versioned artifacts Hermes-side (model tools,
-  a CLI, REST routes), dashboards as template plus data, a locked-down WKWebView speaking the MCP Apps bridge
-  dialect. Write an ADR when it starts.
 ## Next up
 
 - **Performance pass (requested 2026-12-03), continued:** switching views lagged and got worse over time. Fixed
@@ -51,6 +45,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Later
 
+- Artifacts, next phases (ADR 0016 "Later"): a consented bridge from a page to Talaria and Hermes data in the MCP Apps dialect, and export as an MCP App.
 - Universal binary (Apple Silicon and Intel) for releases.
 - Signing and notarizing in CI (GitHub Actions secrets). CI today only runs fmt, codegen drift, clippy and tests
   (green since 2026-12-02); releases are still built locally with `cargo xtask release`.
@@ -65,6 +60,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Artifacts (ADR 0016): sessions on any model, Claude Code and scripts make Markdown, PDF and HTML artifacts through the `talaria-artifacts` Hermes plugin; they open in a locked-down web view, pin to the sidebar and project cards, and scheduled tasks refresh a dashboard's data (requested 2026-12-03).
 - A notification banner when a session (or terminal) finishes while Talaria is behind; it names the session, never the reply, and a click opens it (requested 2026-12-03).
 - A user message's bubble is as tall as its text: Branch and Rewind are icon buttons beside it on hover instead of a hidden line inside it (requested 2026-12-03).
 - A session or terminal that finished while the user looked elsewhere calls for them until looked at: green "Finished · new reply" in the sidebar, counted on the Dock badge and listed in the menu bar (requested 2026-12-03).

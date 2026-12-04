@@ -7,6 +7,8 @@ mod quick;
 mod root;
 mod terminal_view;
 mod theme;
+#[cfg(target_os = "macos")]
+pub mod web_view;
 
 use std::collections::HashMap;
 
@@ -231,6 +233,26 @@ pub enum Action {
     SetUsagePeriod(u32),
     /// Clear a background run's line under its project.
     DismissToolRun(String),
+    /// Re-read this profile's artifacts (changes since the last read).
+    RefreshArtifacts,
+    /// Fetch an artifact for the main pane: its newest version, or `version`.
+    OpenArtifact {
+        id: String,
+        version: Option<i64>,
+    },
+    PinArtifact {
+        id: String,
+        pinned: bool,
+    },
+    RenameArtifact {
+        id: String,
+        title: String,
+    },
+    DeleteArtifact(String),
+    /// Write the artifact to a temporary file and open it in the default browser (out of the sandbox).
+    OpenArtifactInBrowser(String),
+    /// Install and enable the talaria-artifacts plugin in a Talaria terminal (this Mac's profiles).
+    InstallArtifactsPlugin,
     /// Re-read this profile's projects.
     LoadProjects,
     /// Navigate the sidebar into a project (None: back to all projects) and load its listing.
@@ -400,6 +422,8 @@ pub struct Model {
     pub rex: talaria_core::terminals::RexView,
     /// The block id of the Talaria terminal in the main pane (shown while no session is selected).
     pub terminal: Option<String>,
+    /// The artifact in the main pane (ADR 0016), shown while no session is selected.
+    pub artifact: Option<String>,
     /// The session open before a terminal took the main pane: it comes back when the terminal ends.
     return_to: Option<String>,
     /// A docked layout's terminal ended, so its empty place is closed until the layout changes or
@@ -431,6 +455,7 @@ impl Model {
             tools: Default::default(),
             rex: Default::default(),
             terminal: None,
+            artifact: None,
             return_to: None,
             dock_closed: false,
             panes: Default::default(),
@@ -543,6 +568,7 @@ impl Model {
         self.terminal = Some(block_id.to_owned());
         self.dock_closed = false;
         if !self.view.panes.docks() {
+            self.artifact = None;
             if let Some(s) = self.state.selected.clone() {
                 self.return_to = Some(s);
             }
@@ -585,8 +611,47 @@ impl Model {
     /// The terminal on screen, if one is: the docked one, or the one in the main pane.
     pub fn shown_terminal(&self) -> Option<&str> {
         let shown = self.view.panes.docks()
-            || (self.state.selected.is_none() && self.state.manage.panel.is_none());
+            || (self.state.selected.is_none()
+                && self.state.manage.panel.is_none()
+                && self.artifact.is_none());
         self.terminal.as_deref().filter(|_| shown)
+    }
+
+    /// Shows an artifact in the main pane (the docked terminal stays) and fetches it.
+    pub fn show_artifact(&mut self, id: &str, version: Option<i64>, cx: &mut Context<Self>) {
+        if self.artifact.as_deref() != Some(id) || self.state.selected.is_some() {
+            if let Some(s) = self.state.selected.clone() {
+                self.return_to = Some(s);
+            }
+        }
+        self.artifact = Some(id.to_owned());
+        self.state.selected = None;
+        self.state.manage.panel = None;
+        self.discard_abandoned();
+        self.state.artifacts.open(id, version);
+        self.dispatch(Action::OpenArtifact {
+            id: id.to_owned(),
+            version,
+        });
+        cx.emit(Changed);
+        cx.notify();
+    }
+
+    /// Closes the artifact pane, bringing back the session open before it.
+    pub fn close_artifact(&mut self, cx: &mut Context<Self>) {
+        self.artifact = None;
+        self.state.artifacts.open = None;
+        if let Some(id) = self.return_to.take() {
+            self.dispatch(Action::Select(id));
+        }
+        cx.emit(Changed);
+        cx.notify();
+    }
+
+    /// The artifact on screen: none while a session or management screen is.
+    pub fn shown_artifact(&self) -> Option<&str> {
+        let shown = self.state.selected.is_none() && self.state.manage.panel.is_none();
+        self.artifact.as_deref().filter(|_| shown)
     }
 
     /// Opens a terminal in a project's folder: in Rex when `rex` and Rex is on this Mac, otherwise

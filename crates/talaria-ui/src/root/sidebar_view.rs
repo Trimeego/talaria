@@ -1493,6 +1493,17 @@ impl Root {
                 out.push(self.project_editor(p, cx));
             }
             out.extend(self.job_cards(&p.folders, cx));
+            let pinned: Vec<_> = self
+                .model
+                .read(cx)
+                .state
+                .artifacts
+                .pinned_in(&p.folders)
+                .cloned()
+                .collect();
+            for a in &pinned {
+                out.push(self.artifact_line(a, 14., cx));
+            }
             let dismissed = self.model.read(cx).state.dismissed_sessions.clone();
             let shown = talaria_core::projects::card_sessions(p, &dismissed);
             for s in &shown {
@@ -2651,6 +2662,9 @@ impl Root {
                 .collect()
         };
         let has_needs_you = sections.iter().any(|(s, _)| *s == Section::NeedsYou);
+        let mut pinned_artifacts: Vec<talaria_core::artifacts::Artifact> =
+            m.state.artifacts.pinned().cloned().collect();
+        pinned_artifacts.sort_by(|a, b| b.changed().total_cmp(&a.changed()));
         if !has_needs_you && !waiting_terminals.is_empty() {
             list = list.child(
                 div()
@@ -2691,6 +2705,12 @@ impl Root {
             for (r, activity) in rows {
                 list = list.child(self.session_line(Line::row(&r, activity), cx));
             }
+            if section == Section::Pinned && !searching {
+                for a in &pinned_artifacts {
+                    list = list.child(self.artifact_line(a, 0., cx));
+                }
+                pinned_artifacts.clear();
+            }
             if section == Section::NeedsYou {
                 for t in &waiting_terminals {
                     list = list.child(self.terminal_line(t, 0., None, cx));
@@ -2713,6 +2733,19 @@ impl Root {
                         list = list.child(self.search_hit_line(h));
                     }
                 }
+            }
+        }
+        // Pinned artifacts (ADR 0016), under pinned sessions or in a section of their own.
+        if !searching && !pinned_artifacts.is_empty() {
+            list = list.child(
+                div()
+                    .px_3()
+                    .pt_3()
+                    .pb_1()
+                    .child(section_label("PINNED".to_owned())),
+            );
+            for a in &pinned_artifacts {
+                list = list.child(self.artifact_line(a, 0., cx));
             }
         }
         // A search shows what it found in place of the focus block.
@@ -2774,7 +2807,7 @@ fn muted_line(text: &str) -> AnyElement {
 }
 
 /// How long ago a time (seconds since 1970) was: "just now", "12m ago", "3h ago", "2d ago".
-fn ago(at: f64) -> String {
+pub(super) fn ago(at: f64) -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());

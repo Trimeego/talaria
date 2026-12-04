@@ -71,6 +71,7 @@ impl Root {
             Panel::ModelIcons => self.model_icons_view(cx),
             Panel::Providers => self.providers_view(cx),
             Panel::Usage => self.usage_view(cx),
+            Panel::Artifacts => self.artifacts_view(cx),
         };
         // The column's width is given exactly, from the scroll area's width last frame: a
         // `w_full().max_w(..)` column in a scroll container is measured at the unclamped width, so

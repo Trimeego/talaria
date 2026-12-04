@@ -79,6 +79,9 @@ pub struct ProfileSaved {
     /// Each listed session's message count when last checked (`AppState::reply_counts`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub reply_counts: BTreeMap<String, i64>,
+    /// The pinned artifacts as last read, so the sidebar lists them while Hermes is away (ADR 0016).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pinned_artifacts: Vec<crate::artifacts::Artifact>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

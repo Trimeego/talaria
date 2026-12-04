@@ -1,0 +1,290 @@
+//! The talaria-artifacts Hermes plugin against a real gateway (ADR 0016), in a throwaway home.
+//!
+//! Prepare once: `HERMES_HOME=<tmp> hermes pm repair`, copy `hermes-plugin/talaria-artifacts` into
+//! `<tmp>/plugins/`, `HERMES_HOME=<tmp> hermes plugins enable talaria-artifacts`, and point the home's
+//! model at the stub (`provider: custom`, `base_url: http://127.0.0.1:18766/v1`). Then:
+//! `TALARIA_TEST_HERMES_HOME=<tmp> cargo test -p talaria-gateway --test live_artifacts -- --ignored`
+
+use std::{
+    path::PathBuf,
+    process::Stdio,
+    time::{Duration, Instant},
+};
+
+use serde_json::{json, Value};
+use talaria_gateway::{
+    artifacts,
+    attach::LocalAttacher,
+    connector::WsConnector,
+    prompt::PromptIntent,
+    supervisor::{ConnState, Msg, Supervisor, SupervisorConfig},
+};
+use talaria_protocol::{methods::SessionCreate, types::CanonicalCreateParams};
+
+const PORT: u16 = 18766;
+
+fn home() -> PathBuf {
+    let home = std::env::var_os("TALARIA_TEST_HERMES_HOME")
+        .map(PathBuf::from)
+        .expect("set TALARIA_TEST_HERMES_HOME to a prepared temp HERMES_HOME");
+    assert!(
+        !home.starts_with(std::env::var("HOME").unwrap() + "/.hermes"),
+        "refusing to use the real Hermes home"
+    );
+    let cfg = std::fs::read_to_string(home.join("config.yaml")).unwrap_or_default();
+    assert!(
+        cfg.contains(&format!("127.0.0.1:{PORT}")) && cfg.contains("talaria-artifacts"),
+        "the home needs the stub model on port {PORT} and the plugin enabled (see the file's header)"
+    );
+    home
+}
+
+fn hermes(home: &PathBuf, args: &[&str]) -> String {
+    let out = std::process::Command::new("hermes")
+        .args(args)
+        .env("HERMES_HOME", home)
+        .output()
+        .expect("hermes");
+    assert!(out.status.success(), "hermes {args:?} failed");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+async fn wait_connected(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Msg>) {
+    loop {
+        match tokio::time::timeout(Duration::from_secs(120), rx.recv()).await {
+            Ok(Some(Msg::State(ConnState::Connected { .. }))) => return,
+            Ok(Some(Msg::State(ConnState::Failed { message, .. }))) => {
+                panic!("connect failed: {message}")
+            }
+            Ok(Some(_)) => {}
+            _ => panic!("timed out connecting"),
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs hermes, python3 and a prepared temp HERMES_HOME with the plugin"]
+async fn a_session_makes_an_artifact_and_talaria_reads_it_back() {
+    let home = home();
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/stub_llm.py");
+    let _stub = tokio::process::Command::new("python3")
+        .arg(script)
+        .arg(PORT.to_string())
+        .arg("artifacts")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("stub model");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    // A big page made from the command line, as a script or Claude Code would.
+    let big = std::env::temp_dir().join(format!("talaria-big-{}.html", std::process::id()));
+    let filler = "<p>0123456789abcdef</p>\n".repeat(5 * 1024 * 1024 / 24);
+    std::fs::write(&big, format!("<!doctype html><title>big</title>{filler}")).unwrap();
+    let line = hermes(
+        &home,
+        &[
+            "artifacts",
+            "create",
+            "--title",
+            "Big page",
+            "--file",
+            big.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    let _ = std::fs::remove_file(&big);
+    let big_id = serde_json::from_str::<Value>(line.trim()).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let attacher = LocalAttacher {
+        env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
+        timeout: Duration::from_secs(90),
+        ..LocalAttacher::default()
+    };
+    let (sup, mut rx) = Supervisor::spawn(WsConnector { attacher }, SupervisorConfig::default());
+    wait_connected(&mut rx).await;
+
+    let listed = artifacts::list(&sup, 0).await.expect("list");
+    assert!(listed.artifacts.iter().any(|a| a.id == big_id));
+    let t = Instant::now();
+    let got = artifacts::get(&sup, &big_id, None).await.expect("get big");
+    let took = t.elapsed();
+    match got.body {
+        artifacts::Body::Text(s) => assert!(s.len() > 5_000_000, "{} bytes", s.len()),
+        other => panic!("expected text, got {other:?}"),
+    }
+    eprintln!("a 5 MB page came back in {took:?}");
+
+    let params: CanonicalCreateParams = serde_json::from_value(json!({})).unwrap();
+    let snap = sup
+        .call::<SessionCreate>(&params)
+        .await
+        .expect("session.create");
+    let sid = snap.session_id.clone();
+    sup.open_session(&sid).await.expect("open");
+    talaria_gateway::prompt::submit(&sup, &PromptIntent::new(&sid, "make me a board")).await;
+    let (mut tool_seen, mut done) = (false, false);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
+    while tokio::time::Instant::now() < deadline && !done {
+        let Ok(Some(msg)) = tokio::time::timeout(Duration::from_secs(60), rx.recv()).await else {
+            panic!("no event for 60 s");
+        };
+        if let Msg::Event { frame, .. } = msg {
+            tool_seen |= frame.payload.to_string().contains("artifact_create");
+            done |= frame.kind == "message.complete";
+        }
+    }
+    assert!(done, "the turn did not finish");
+    assert!(tool_seen, "no artifact_create tool row");
+
+    let after = artifacts::list(&sup, listed.revision)
+        .await
+        .expect("list since");
+    let made = after
+        .artifacts
+        .iter()
+        .find(|a| a.title == "Stub board")
+        .expect("the session's artifact");
+    assert_eq!(made.kind, artifacts::Kind::Html);
+    assert_eq!(made.session_id, sid);
+    let got = artifacts::get(&sup, &made.id, None).await.expect("get");
+    assert_eq!(got.data, Some(json!({ "n": 1 })));
+
+    let pinned = artifacts::set_pinned(&sup, &made.id, true)
+        .await
+        .expect("pin");
+    assert!(pinned.pinned);
+    artifacts::delete(&sup, &big_id).await.expect("delete");
+    let gone = artifacts::list(&sup, after.revision).await.expect("list");
+    assert!(gone.artifacts.iter().any(|a| a.id == big_id && a.deleted));
+}
+
+/// A plugin enabled from the command line reaches a gateway that is already running, so Talaria's
+/// install flow is Hermes's own command in a terminal, then the next list.
+#[tokio::test]
+#[ignore = "needs hermes and a prepared temp HERMES_HOME with the plugin"]
+async fn enabling_the_plugin_while_the_gateway_runs() {
+    let home = home();
+    hermes(&home, &["plugins", "disable", "talaria-artifacts"]);
+    let attacher = LocalAttacher {
+        env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
+        timeout: Duration::from_secs(90),
+        ..LocalAttacher::default()
+    };
+    let (sup, mut rx) = Supervisor::spawn(WsConnector { attacher }, SupervisorConfig::default());
+    wait_connected(&mut rx).await;
+    let off = artifacts::list(&sup, 0).await;
+    eprintln!("disabled at start: {off:?}");
+    hermes(&home, &["plugins", "enable", "talaria-artifacts"]);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let cli = artifacts::list(&sup, 0).await.map(|c| c.revision);
+    eprintln!("after the command line enabled it: {cli:?}");
+    assert!(off == Err(artifacts::ArtifactError::NotInstalled));
+    assert!(
+        cli.is_ok(),
+        "a running gateway did not pick up the enabled plugin"
+    );
+}
+
+/// Phase 3: a scheduled task refreshes an artifact's data. The task is added and run over the
+/// dashboard REST API, as Talaria's Keep Updated… does, and the run calls `artifact_set_data`.
+#[tokio::test]
+#[ignore = "needs hermes, python3 and a prepared temp HERMES_HOME with the plugin"]
+async fn a_scheduled_task_refreshes_an_artifacts_data() {
+    use std::sync::Arc;
+    use talaria_gateway::rest::{Rest, Tickets};
+    let home = home();
+    let page = std::env::temp_dir().join(format!("talaria-board-{}.html", std::process::id()));
+    std::fs::write(&page, "<!doctype html><title>board</title><p id=n></p>").unwrap();
+    let data = std::env::temp_dir().join(format!("talaria-board-{}.json", std::process::id()));
+    std::fs::write(&data, "{\"n\": 0}").unwrap();
+    let line = hermes(
+        &home,
+        &[
+            "artifacts",
+            "create",
+            "--title",
+            "Task board",
+            "--file",
+            page.to_str().unwrap(),
+            "--data",
+            data.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    let _ = (std::fs::remove_file(&page), std::fs::remove_file(&data));
+    let id = serde_json::from_str::<Value>(line.trim()).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/stub_llm.py");
+    let _stub = tokio::process::Command::new("python3")
+        .arg(script)
+        .arg(PORT.to_string())
+        .arg(format!("set-data:{id}"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("stub model");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let attacher = LocalAttacher {
+        env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
+        timeout: Duration::from_secs(90),
+        ..LocalAttacher::default()
+    };
+    // The tickets helper runs `hermes gateway tickets --serve`, which must see the same home.
+    // SAFETY: set before the tickets process starts; the test's threads do not read it.
+    unsafe { std::env::set_var("HERMES_HOME", &home) };
+    let (sup, mut rx) = Supervisor::spawn(WsConnector { attacher }, SupervisorConfig::default());
+    wait_connected(&mut rx).await;
+    let before = artifacts::get(&sup, &id, None).await.expect("get");
+    assert_eq!(before.data, Some(json!({ "n": 0 })));
+
+    let url = sup.gateway_url().expect("gateway url");
+    let rest = Rest::new(&url, "default", Arc::new(Tickets::local(None).unwrap())).unwrap();
+    let body = json!({ "name": "Refresh Task board", "schedule": "0 8 * * *", "deliver": "local",
+                       "prompt": talaria_core_free_prompt(&id) });
+    let made = rest
+        .send("POST", "/api/cron/jobs", Some(&body))
+        .await
+        .expect("add task");
+    let job = made["id"]
+        .as_str()
+        .or_else(|| made["job"]["id"].as_str())
+        .expect("job id")
+        .to_owned();
+    let ran = rest
+        .send_within(
+            "POST",
+            &format!("/api/cron/jobs/{job}/trigger"),
+            None,
+            Duration::from_secs(180),
+        )
+        .await;
+    let _ = rest
+        .send("DELETE", &format!("/api/cron/jobs/{job}"), None)
+        .await;
+    ran.expect("trigger");
+
+    let after = artifacts::get(&sup, &id, None).await.expect("get after");
+    let n = after
+        .data
+        .as_ref()
+        .and_then(|d| d["n"].as_i64())
+        .unwrap_or(0);
+    assert!(n > 0, "the run did not set the data");
+    assert!(after.data_version > before.data_version);
+    artifacts::delete(&sup, &id).await.expect("delete");
+}
+
+/// What Keep Updated… asks for (kept free of talaria-core, which this crate does not depend on).
+fn talaria_core_free_prompt(id: &str) -> String {
+    format!("Refresh the data of artifact {id} with artifact_set_data. Do not change the page.")
+}

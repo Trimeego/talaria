@@ -14,3 +14,5 @@ AuthKey_*
 *sparkle_private*
 *ed25519*
 .secrets/
+__pycache__/
+*.pyc

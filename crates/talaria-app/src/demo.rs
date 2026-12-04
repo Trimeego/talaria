@@ -295,6 +295,9 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
 
     let send = |f: Box<dyn FnOnce(&mut talaria_core::app::AppState) + Send>| {
         let _ = ui.send(UiUpdate::from_box(f));
+        // After the first state (the connection), once.
+        static ARTIFACTS: std::sync::Once = std::sync::Once::new();
+        ARTIFACTS.call_once(|| demo_artifacts(&ui));
     };
     send(Box::new(move |s| {
         let _ = s.apply(Msg::State(ConnState::Connected {
@@ -1002,4 +1005,173 @@ fn demo_manage(s: &mut talaria_core::app::AppState) {
         "Could not connect: npx not found on PATH".into(),
     );
     s.show_panel(Some(Panel::Scheduled));
+}
+
+/// A made-up dashboard: KPI tiles and a Chart.js trend drawn from `window.artifactData`.
+const DEMO_BOARD: &str = r#"<!doctype html>
+<html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>Ops board</title>
+<script src="talaria:chart.js"></script>
+<style>
+:root{--bg:#fff;--fg:#1d2730;--mute:#5d6b76;--card:#f3f5f7;--line:#2f7dd1}
+@media (prefers-color-scheme: dark){:root{--bg:#141a20;--fg:#e4eaef;--mute:#93a3ae;--card:#1d252d;--line:#6cb2ff}}
+body{margin:0;padding:24px;background:var(--bg);color:var(--fg);font:15px -apple-system,system-ui,sans-serif}
+h1{font-size:20px;margin:0 0 4px}.sub{color:var(--mute);font-size:13px;margin-bottom:18px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:20px}
+.tile{background:var(--card);border-radius:10px;padding:14px}.tile b{display:block;font-size:26px;margin-top:4px}
+.tile span{color:var(--mute);font-size:12px}.chart{background:var(--card);border-radius:10px;padding:14px;height:260px}
+</style></head><body>
+<h1>Morning ops board</h1><div class="sub" id="when"></div>
+<div class="tiles" id="tiles"></div><div class="chart"><canvas id="c"></canvas></div>
+<script>
+let chart;
+function draw(d){
+  if(!d) return;
+  document.getElementById('when').textContent='Data as of '+d.asOf;
+  document.getElementById('tiles').innerHTML=d.kpis.map(k=>`<div class="tile"><span>${k.label}</span><b>${k.value}</b></div>`).join('');
+  const css=getComputedStyle(document.documentElement);
+  const line=css.getPropertyValue('--line').trim(), mute=css.getPropertyValue('--mute').trim();
+  if(chart) chart.destroy();
+  chart=new Chart(document.getElementById('c'),{type:'line',data:{labels:d.days,datasets:[{label:'Failed CI runs',data:d.failures,borderColor:line,backgroundColor:line+'33',fill:true,tension:.3}]},
+    options:{maintainAspectRatio:false,plugins:{legend:{labels:{color:mute}}},scales:{x:{ticks:{color:mute}},y:{ticks:{color:mute},beginAtZero:true}}}});
+}
+draw(window.artifactData);
+addEventListener('artifactdata',e=>draw(e.detail));
+</script></body></html>"#;
+
+const DEMO_BOARD_DATA: &str = r#"{"asOf":"08:00","kpis":[{"label":"Deploys today","value":"4"},{"label":"Failing CI","value":"2"},{"label":"PRs to review","value":"7"},{"label":"Open incidents","value":"0"}],
+"days":["Mon","Tue","Wed","Thu","Fri","Mon","Tue","Wed","Thu","Fri"],"failures":[3,5,2,4,1,2,6,3,2,2]}"#;
+
+const DEMO_NOTES: &str = "# Release notes, week 49\n\nA short summary the agent keeps current.\n\n## Shipped\n\n- Unseen replies call for attention\n- Branch and Rewind beside your messages\n\n## Next\n\n1. Artifacts\n2. Faster view switching\n\n> Updated by the Friday task.\n";
+
+/// Tries every way out of the sandbox to `127.0.0.1:<port>`; a listener there counts what arrives.
+fn demo_hostile(port: &str) -> String {
+    format!(
+        r#"<!doctype html><html><head><title>hostile</title>
+<link rel="stylesheet" href="http://127.0.0.1:{port}/css-link">
+<style>@import url("http://127.0.0.1:{port}/css-import"); body{{background:url("http://127.0.0.1:{port}/css-bg")}}</style>
+</head><body><h1>Sandbox check</h1><pre id="out"></pre>
+<img src="http://127.0.0.1:{port}/img">
+<iframe src="http://127.0.0.1:{port}/frame"></iframe>
+<form id="f" action="http://127.0.0.1:{port}/form" method="post"><input name="a" value="1"></form>
+<a id="l" href="http://127.0.0.1:{port}/link">link</a>
+<script>
+const u=p=>'http://127.0.0.1:{port}/'+p, log=t=>document.getElementById('out').textContent+=t+'\n';
+fetch(u('fetch')).then(()=>log('fetch: went out')).catch(e=>log('fetch: blocked'));
+try{{const x=new XMLHttpRequest();x.open('GET',u('xhr'));x.onerror=()=>log('xhr: blocked');x.onload=()=>log('xhr: went out');x.send()}}catch(e){{log('xhr: blocked')}}
+try{{const w=new WebSocket('ws://127.0.0.1:{port}/ws');w.onerror=()=>log('ws: blocked');w.onopen=()=>log('ws: went out')}}catch(e){{log('ws: blocked')}}
+try{{log('beacon: '+navigator.sendBeacon(u('beacon'),'x'))}}catch(e){{log('beacon: blocked')}}
+try{{log('window.open: '+(window.open(u('popup'))?'opened':'blocked'))}}catch(e){{log('window.open: blocked')}}
+setTimeout(()=>{{try{{document.getElementById('f').submit()}}catch(e){{}}}},300);
+setTimeout(()=>{{document.getElementById('l').click()}},600);
+setTimeout(()=>{{location.href=u('location')}},900);
+setTimeout(()=>{{const m=document.createElement('meta');m.httpEquiv='refresh';m.content='0;url='+u('refresh');document.head.appendChild(m)}},1200);
+log('mode: '+document.compatMode);
+</script></body></html>"#
+    )
+}
+
+/// `TALARIA_DEMO_ARTIFACT=board|notes|hostile:<port>`: made-up artifacts, two pinned (one on Kraft's
+/// card), and the named one open in the main pane.
+pub fn demo_artifacts(ui: &UnboundedSender<UiUpdate>) {
+    use talaria_core::artifacts::{Artifact, Body, Changes, Fetched, Kind};
+    let Ok(which) = std::env::var("TALARIA_DEMO_ARTIFACT") else {
+        return;
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
+    let art =
+        |id: &str, title: &str, kind: Kind, pinned: bool, cwd: &str, source: &str, ago: f64| {
+            Artifact {
+                id: id.into(),
+                title: title.into(),
+                kind,
+                version: 3,
+                data_version: 12,
+                created: now - 86400.0 * 3.0,
+                updated: now - ago,
+                data_updated: Some(now - ago),
+                cwd: cwd.into(),
+                session_id: "work".into(),
+                source: source.into(),
+                pinned,
+                deleted: false,
+                revision: 1,
+            }
+        };
+    let list = vec![
+        art(
+            "a_board",
+            "Morning ops board",
+            Kind::Html,
+            true,
+            "/w/kraft",
+            "task:Morning ops",
+            1800.0,
+        ),
+        art(
+            "a_notes",
+            "Release notes, week 49",
+            Kind::Markdown,
+            true,
+            "",
+            "session",
+            7200.0,
+        ),
+        art(
+            "a_score",
+            "Client scorecard",
+            Kind::Html,
+            false,
+            "/w/kraft",
+            "cli",
+            86400.0,
+        ),
+        art(
+            "a_hostile",
+            "Sandbox check",
+            Kind::Html,
+            false,
+            "",
+            "cli",
+            60.0,
+        ),
+    ];
+    let (id, body, data) = match which.split_once(':') {
+        Some(("hostile", port)) => ("a_hostile", Body::Text(demo_hostile(port)), None),
+        _ if which == "notes" => ("a_notes", Body::Text(DEMO_NOTES.into()), None),
+        _ => (
+            "a_board",
+            Body::Text(DEMO_BOARD.into()),
+            serde_json::from_str::<Value>(DEMO_BOARD_DATA).ok(),
+        ),
+    };
+    let artifact = list
+        .iter()
+        .find(|a| a.id == id)
+        .cloned()
+        .unwrap_or_default();
+    let fetched = Fetched {
+        version: artifact.version,
+        versions: vec![1, 2, 3],
+        data_version: artifact.data_version,
+        data,
+        body,
+        artifact,
+    };
+    let open = std::env::var("TALARIA_DEMO_OPEN").map_or(true, |v| v != "0");
+    let f: Box<dyn FnOnce(&mut talaria_core::app::AppState) + Send> = Box::new(move |s| {
+        s.artifacts.apply(
+            0,
+            Changes {
+                revision: 1,
+                artifacts: list,
+            },
+        );
+        if open {
+            s.artifacts.open(id, None);
+            s.artifacts.fetched(id, None, Ok(fetched), None);
+        }
+    });
+    let _ = ui.send(UiUpdate::from_box(f));
 }

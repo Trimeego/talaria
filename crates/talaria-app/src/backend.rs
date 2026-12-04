@@ -36,6 +36,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 type Apply = Box<dyn FnOnce(&mut AppState) + Send>;
 
 /// A change to app state, produced off the UI thread.
+mod artifacts;
+
 pub enum UiUpdate {
     /// A change to one profile's state. Applied to that profile's state whether or not it is on screen.
     State { profile: String, apply: Apply },
@@ -301,6 +303,9 @@ impl Hub {
                 s.cards_seeded = ps.cards_seeded;
                 s.unseen = ps.unseen;
                 s.reply_counts = ps.reply_counts;
+                if s.artifacts.list.is_empty() {
+                    s.artifacts.list = ps.pinned_artifacts;
+                }
             }));
         }
         self.forward(profile, sup.clone(), msgs);
@@ -320,6 +325,7 @@ impl Hub {
         let profile = profile.to_owned();
         // A burst of change signals becomes one list refresh shortly after the first.
         let refresh_pending = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        artifacts::poll(artifacts::weak(&sup), ui.clone());
         tokio::spawn(async move {
             while let Some(msg) = msgs.recv().await {
                 let connected = matches!(&msg, Msg::State(ConnState::Connected { .. }));
@@ -340,6 +346,8 @@ impl Hub {
                         tokio::spawn(async move {
                             if cron {
                                 load_panel(&sup, &ui, Panel::Scheduled).await;
+                                // A scheduled run may have refreshed a dashboard.
+                                artifacts::refresh(&sup, &ui).await;
                             }
                             if pending.swap(true, std::sync::atomic::Ordering::AcqRel) {
                                 return; // a refresh is already on its way
@@ -385,6 +393,9 @@ impl Hub {
                         }));
                         if completed {
                             persist(&ui); // an unseen reply survives a restart
+                                          // The turn may have made or changed an artifact.
+                            let (sup, ui) = (sup.clone(), ui.clone());
+                            tokio::spawn(async move { artifacts::refresh(&sup, &ui).await });
                         }
                         if let Some(sid) =
                             started.filter(|s| QUEUED.lock().unwrap().contains_key(s))
@@ -396,6 +407,10 @@ impl Hub {
                 }
                 if connected {
                     refresh_list(&sup, &ui).await;
+                    {
+                        let (sup, ui) = (sup.clone(), ui.clone());
+                        tokio::spawn(async move { artifacts::refresh(&sup, &ui).await });
+                    }
                     let machine = talaria_core::machines::split(&profile).1.map(str::to_owned);
                     refresh_profiles(&sup, &raw_ui, machine).await;
                     // Resend what a previous run left unconfirmed, once; the gateway dedupes by input_id.
@@ -672,6 +687,25 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
             } => {
                 let ui = ui.clone();
                 tokio::task::spawn_blocking(move || run_in_terminal(&ui, &cwd, &label, &command));
+                continue;
+            }
+            Action::InstallArtifactsPlugin => {
+                let ui = ui.clone();
+                // Hermes's own install runs on the Mac the profile lives on: this one only.
+                let command = (!profile.contains('@'))
+                    .then(|| talaria_core::artifacts::install_command(&profile));
+                tokio::task::spawn_blocking(move || match (command, std::env::var("HOME")) {
+                    (Some(c), Ok(home)) => {
+                        open_embedded(&ui, &home, "Install the artifacts plugin", Some(&c))
+                    }
+                    _ => {
+                        let _ = ui.send(UiUpdate::Rex(Box::new(|v| {
+                            v.error = Some(
+                                "Install the artifacts plugin on the Mac its profile is on.".into(),
+                            )
+                        })));
+                    }
+                });
                 continue;
             }
             Action::InstallHermesInTerminal => {
@@ -1942,12 +1976,15 @@ async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
         Panel::Commands => s.manage.commands.reloading(),
         Panel::Providers => s.manage.providers.reloading(),
         Panel::Usage => s.manage.usage.reloading(),
-        Panel::Inbox | Panel::Machines | Panel::ModelIcons => {}
+        Panel::Inbox | Panel::Machines | Panel::ModelIcons | Panel::Artifacts => {}
     }));
     match panel {
         Panel::Inbox => refresh_list(sup, ui).await,
         Panel::Machines => {} // the remotes list is the app's, sent from the dispatch loop
         Panel::ModelIcons => {} // the app's own choices, already in the UI
+        Panel::Artifacts => {
+            artifacts::refresh(sup, ui).await;
+        }
         Panel::Usage => {
             let (tx, rx) = tokio::sync::oneshot::channel();
             let _ = ui.send(UiUpdate::new(move |s| {
@@ -2296,6 +2333,15 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         | Action::FocusTerminal(_) => {}
         Action::RefreshList => refresh_list(sup, &ui).await,
         Action::SaveState => persist(&ui),
+        Action::InstallArtifactsPlugin => {}
+        Action::RefreshArtifacts => {
+            artifacts::refresh(sup, &ui).await;
+        }
+        Action::OpenArtifact { id, version } => artifacts::fetch(sup, &ui, &id, version).await,
+        Action::PinArtifact { id, pinned } => artifacts::set_pinned(sup, &ui, &id, pinned).await,
+        Action::RenameArtifact { id, title } => artifacts::rename(sup, &ui, &id, &title).await,
+        Action::DeleteArtifact(id) => artifacts::delete(sup, &ui, &id).await,
+        Action::OpenArtifactInBrowser(id) => artifacts::open_in_browser(sup, &ui, &id).await,
         Action::LoadProjects => refresh_projects(sup, &ui).await,
         Action::CreateProject { folder } => {
             let call = talaria_core::projects::create_call(&folder);
