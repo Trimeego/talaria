@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """A scripted OpenAI-compatible chat endpoint for Talaria's integration test.
 
-Usage: stub_llm.py PORT. It answers by what the conversation looks like, so a test can drive a real
+Usage: stub_llm.py PORT [MODE]. With MODE `artifacts` a user message makes the model call
+`artifact_create` (a small HTML page with data), and with `set-data:<id>` it calls `artifact_set_data`
+on that artifact; a tool result then ends the turn. Without MODE it answers by what the conversation looks like, so a test can drive a real
 Hermes gateway through a clarify question, then a dangerous command (which needs approval), then a final answer.
   - last message is the user's            -> call `clarify`
   - last message is the clarify result    -> call `terminal` with a command Hermes treats as dangerous
@@ -13,7 +15,25 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 DANGEROUS = "rm -rf /tmp/talaria-stub-target"
 
 
+MODE = sys.argv[2] if len(sys.argv) > 2 else ""
+PAGE = ("<!doctype html><title>Stub board</title><h1 id=n></h1><script>"
+        "function draw(d){document.getElementById('n').textContent=d.n}"
+        "draw(window.artifactData);addEventListener('artifactdata',e=>draw(e.detail))</script>")
+
+
+def decide_artifacts(messages):
+    last = messages[-1] if messages else {}
+    if last.get("role") == "tool":
+        return {"text": "Saved it."}
+    if MODE.startswith("set-data:"):
+        return {"tool": "artifact_set_data", "args": {"id": MODE.split(":", 1)[1], "data": {"n": int(time.time())}}}
+    return {"tool": "artifact_create", "args": {"title": "Stub board", "kind": "html", "content": PAGE,
+                                                 "data": {"n": 1}}}
+
+
 def decide(messages):
+    if MODE:
+        return decide_artifacts(messages)
     last = messages[-1] if messages else {}
     if last.get("role") == "tool":
         name = last.get("name") or ""

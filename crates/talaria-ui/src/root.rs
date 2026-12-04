@@ -43,6 +43,7 @@ struct Toast {
     undo: Option<Action>,
 }
 
+mod artifact_view;
 mod cron_sheet;
 mod endpoint_sheet;
 
@@ -67,6 +68,21 @@ enum Focus {
 
 pub struct Root {
     model: Entity<Model>,
+    /// The web view for HTML and PDF artifacts, laid over the artifact pane (ADR 0016).
+    web: std::rc::Rc<std::cell::RefCell<crate::web_view::WebPane>>,
+    /// The prepared page (or PDF bytes) for the shown artifact version, made once per version.
+    web_page: Option<(String, std::rc::Rc<str>)>,
+    web_pdf: Option<(String, std::rc::Rc<[u8]>)>,
+    /// The data version the page has.
+    web_data: Option<String>,
+    /// The artifact header's ⋯ menu is open; its Delete was clicked once.
+    artifact_menu: bool,
+    confirm_artifact_delete: bool,
+    artifact_scroll: gpui::ScrollHandle,
+    artifact_col_w: Option<f32>,
+    demo_artifact_done: bool,
+    /// The artifact whose title the rename field is editing (it shares the session's field).
+    artifact_renaming: Option<String>,
     /// The first launch has shown the window; the splash never comes back after that.
     splash_done: bool,
     /// When the window opened, so the splash gives up after [`splash_view::SPLASH_MAX`].
@@ -353,6 +369,19 @@ impl Root {
                 if !matches!(ev, ComposerEvent::Submit(_)) {
                     return;
                 }
+                if let Some(id) = this.artifact_renaming.take() {
+                    if let ComposerEvent::Submit(text) = ev {
+                        let title = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                        if !title.is_empty() {
+                            this.model
+                                .read(cx)
+                                .dispatch(Action::RenameArtifact { id, title });
+                        }
+                    }
+                    rename_box.update(cx, |c, cx| c.clear(cx));
+                    cx.notify();
+                    return;
+                }
                 let Some(session_id) = this.renaming.take() else {
                     return;
                 };
@@ -549,6 +578,16 @@ impl Root {
             search_box,
             renaming: None,
             toast: None,
+            web: Default::default(),
+            web_page: None,
+            web_pdf: None,
+            web_data: None,
+            artifact_menu: false,
+            confirm_artifact_delete: false,
+            artifact_scroll: gpui::ScrollHandle::new(),
+            artifact_col_w: None,
+            demo_artifact_done: false,
+            artifact_renaming: None,
             scroll: ScrollHandle::new(),
             stick: true,
             scroll_marks: Default::default(),
@@ -1724,6 +1763,45 @@ impl Root {
                 let model = self.model.clone();
                 let session_id = view.session_id.clone();
                 let has_detail = args.is_some() || output.is_some() || diff.is_some();
+                // An artifact tool that worked: a card opening what it made (ADR 0016).
+                let made = (!*failed && talaria_core::artifacts::is_artifact_tool(name))
+                    .then(|| {
+                        output
+                            .as_deref()
+                            .and_then(talaria_core::artifacts::tool_result_artifact)
+                    })
+                    .flatten();
+                let artifact_card = made.map(|(id, title)| {
+                    let model = self.model.clone();
+                    div()
+                        .id(SharedString::from(format!("tool-art-{}", key.0)))
+                        .cursor_pointer()
+                        .mt_1()
+                        .px_2()
+                        .py_1p5()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(THEME.border)
+                        .bg(THEME.bg)
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .hover(|d| d.border_color(THEME.focus))
+                        .child(crate::icons::icon("layout-dashboard", 14., THEME.muted))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(THEME.text)
+                                .child(title),
+                        )
+                        .child(div().text_xs().text_color(THEME.link).child("Open"))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            model.update(cx, |m, cx| m.show_artifact(&id, None, cx))
+                        })
+                });
                 div()
                     .px_3()
                     .py_1()
@@ -1776,6 +1854,7 @@ impl Root {
                                 }
                             }),
                     )
+                    .when_some(artifact_card, |d, c| d.child(c))
                     .when(*failed && !open, |d| {
                         d.child(
                             div().text_xs().text_color(THEME.error).child(
@@ -2282,6 +2361,9 @@ impl Root {
             if let Some(pane) = self.terminal_pane(&block, cx) {
                 return pane;
             }
+        }
+        if let Some(id) = self.model.read(cx).shown_artifact().map(str::to_owned) {
+            return self.artifact_pane(&id, cx);
         }
         let model = self.model.clone();
         let state = &model.read(cx).state;
@@ -2792,6 +2874,24 @@ impl gpui::Render for Root {
         }
         self.demo_lane(cx);
         self.demo_cron_sheet(window, cx);
+        // `TALARIA_DEMO_ARTIFACT`: the demo's open artifact takes the main pane (once).
+        if !self.demo_artifact_done && std::env::var_os("TALARIA_DEMO_ARTIFACT").is_some() {
+            let open = self
+                .model
+                .read(cx)
+                .state
+                .artifacts
+                .open
+                .as_ref()
+                .map(|o| o.id.clone());
+            if let Some(id) = open {
+                self.demo_artifact_done = true;
+                self.model.update(cx, |m, _| {
+                    m.artifact = Some(id);
+                    m.state.selected = None;
+                });
+            }
+        }
         // `TALARIA_DEMO_MENU=session`: the first recent session's ⋯ menu open, for screenshots.
         if self.session_menu_open.is_none()
             && !self.demo_sheet_done
@@ -2803,6 +2903,17 @@ impl gpui::Render for Root {
             }
         }
         self.apply_appearance(window, cx);
+        // The artifact web view: gone with its pane, hidden while not wanted (an overlay is open).
+        if self.model.read(cx).artifact.is_none() {
+            self.artifact_renaming = None;
+            self.web.borrow_mut().close();
+            self.web_page = None;
+            self.web_pdf = None;
+            self.web_data = None;
+            self.artifact_menu = false;
+        } else if !self.web_wanted(cx) {
+            self.web.borrow_mut().hide();
+        }
         // A terminal just put on screen takes the keyboard (never in a demo window, which must not
         // take the user's keys).
         self.drop_hidden_pane_views(cx);

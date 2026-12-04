@@ -29,12 +29,15 @@ pub enum Panel {
     Providers,
     /// Tokens and cost over a period, by day, model, background task and tool (a profile's).
     Usage,
+    /// Pages, documents and dashboards sessions made (ADR 0016; a profile's, from its plugin).
+    Artifacts,
 }
 
 impl Panel {
     /// Every screen, as the palette lists them.
-    pub const ALL: [Panel; 10] = [
+    pub const ALL: [Panel; 11] = [
         Panel::Inbox,
+        Panel::Artifacts,
         Panel::Usage,
         Panel::Scheduled,
         Panel::Skills,
@@ -47,8 +50,9 @@ impl Panel {
     ];
 
     /// The screens listed under the sidebar (Commands is reached by `/help` and the palette).
-    pub const NAV: [Panel; 8] = [
+    pub const NAV: [Panel; 9] = [
         Panel::Inbox,
+        Panel::Artifacts,
         Panel::Usage,
         Panel::Scheduled,
         Panel::Skills,
@@ -70,6 +74,7 @@ impl Panel {
             Panel::ModelIcons => "Model icons",
             Panel::Providers => "Providers",
             Panel::Usage => "Usage",
+            Panel::Artifacts => "Artifacts",
         }
     }
 }

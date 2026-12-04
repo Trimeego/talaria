@@ -1,0 +1,412 @@
+//! Artifacts (ADR 0016): what the talaria-artifacts Hermes plugin keeps for a profile, as Talaria
+//! shows it. The plugin's store is the source of truth; Talaria keeps the list it last read, the
+//! pinned ones across restarts (saved per profile) and the artifact open in the main pane.
+//! Titles, content and data are the user's: never log them.
+
+pub use talaria_gateway::artifacts::{Artifact, Body, Changes, Fetched, Kind};
+
+/// Whether this profile's Hermes has the plugin.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Plugin {
+    /// Not asked yet (or not connected).
+    #[default]
+    Unknown,
+    /// Not installed or not enabled for this profile.
+    Missing,
+    Ready,
+    /// It answered with an error (shown in the Artifacts screen).
+    Failed(String),
+}
+
+/// The artifact in the main pane.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Open {
+    pub id: String,
+    /// A version the user stepped back to; `None` follows the newest.
+    pub version: Option<i64>,
+    pub fetched: Option<Fetched>,
+    /// `fetched` is Talaria's saved copy (the profile could not be reached).
+    pub offline: bool,
+    pub loading: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Artifacts {
+    pub plugin: Plugin,
+    /// The store revision the list is current to; the next refresh asks for changes after it.
+    pub revision: i64,
+    /// Live artifacts, most recently changed first.
+    pub list: Vec<Artifact>,
+    pub open: Option<Open>,
+}
+
+/// What a refresh means for the open artifact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenChange {
+    None,
+    /// Its page or its data changed: fetch it again.
+    Refetch,
+    /// It was deleted.
+    Gone,
+}
+
+impl Artifacts {
+    /// Merges a `list` answer: a full list when `since` was 0, else changes and tombstones.
+    pub fn apply(&mut self, since: i64, changes: Changes) -> OpenChange {
+        if since == 0 {
+            self.list.clear();
+        }
+        let mut out = OpenChange::None;
+        for a in changes.artifacts {
+            let is_open = self.open.as_ref().is_some_and(|o| o.id == a.id);
+            let old = self
+                .list
+                .iter()
+                .position(|x| x.id == a.id)
+                .map(|i| self.list.remove(i));
+            if a.deleted {
+                if is_open {
+                    out = OpenChange::Gone;
+                }
+                continue;
+            }
+            if is_open {
+                let shown = self.open.as_ref().and_then(|o| o.fetched.as_ref());
+                let stale = match shown {
+                    Some(f) => {
+                        let follows = self.open.as_ref().is_some_and(|o| o.version.is_none());
+                        (follows && f.version != a.version) || f.data_version != a.data_version
+                    }
+                    None => old.as_ref().is_none_or(|o| o != &a),
+                };
+                if stale {
+                    out = OpenChange::Refetch;
+                }
+            }
+            self.list.push(a);
+        }
+        self.list
+            .sort_by(|a, b| b.changed().total_cmp(&a.changed()));
+        self.revision = changes.revision;
+        self.plugin = Plugin::Ready;
+        out
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Artifact> {
+        self.list.iter().find(|a| a.id == id)
+    }
+
+    /// Pinned artifacts, most recently changed first.
+    pub fn pinned(&self) -> impl Iterator<Item = &Artifact> {
+        self.list.iter().filter(|a| a.pinned)
+    }
+
+    /// Pinned artifacts made inside one of these folders (a project's), for its card.
+    pub fn pinned_in<'a>(&'a self, folders: &'a [String]) -> impl Iterator<Item = &'a Artifact> {
+        self.pinned().filter(|a| {
+            !a.cwd.is_empty() && folders.iter().any(|f| talaria_rex::is_under(&a.cwd, f))
+        })
+    }
+
+    /// Updates one artifact from a pin, rename or other answer.
+    pub fn replace(&mut self, a: Artifact) {
+        if let Some(x) = self.list.iter_mut().find(|x| x.id == a.id) {
+            *x = a;
+        }
+    }
+
+    pub fn remove(&mut self, id: &str) {
+        self.list.retain(|a| a.id != id);
+        if self.open.as_ref().is_some_and(|o| o.id == id) {
+            self.open = None;
+        }
+    }
+
+    /// Starts showing an artifact (loading until `fetched` arrives).
+    pub fn open(&mut self, id: &str, version: Option<i64>) {
+        let keep = self
+            .open
+            .as_ref()
+            .filter(|o| o.id == id)
+            .and_then(|o| o.fetched.clone());
+        self.open = Some(Open {
+            id: id.to_owned(),
+            version,
+            fetched: keep,
+            offline: false,
+            loading: true,
+            error: None,
+        });
+    }
+
+    /// A fetch finished; ignored unless it is for the artifact (and version) still open.
+    pub fn fetched(
+        &mut self,
+        id: &str,
+        version: Option<i64>,
+        got: Result<Fetched, String>,
+        offline: Option<Fetched>,
+    ) {
+        let Some(open) = self
+            .open
+            .as_mut()
+            .filter(|o| o.id == id && o.version == version)
+        else {
+            return;
+        };
+        open.loading = false;
+        match got {
+            Ok(f) => {
+                if let Some(a) = self.list.iter_mut().find(|a| a.id == id) {
+                    *a = f.artifact.clone();
+                }
+                open.fetched = Some(f);
+                open.offline = false;
+                open.error = None;
+            }
+            Err(e) => match offline {
+                Some(f) if open.fetched.is_none() => {
+                    open.fetched = Some(f);
+                    open.offline = true;
+                    open.error = Some(e);
+                }
+                _ => open.error = Some(e),
+            },
+        }
+    }
+}
+
+/// Changes when the page must load again: the artifact or its version.
+pub fn content_key(f: &Fetched) -> String {
+    format!("{}:{}", f.artifact.id, f.version)
+}
+
+/// Changes when the page should get new data.
+pub fn data_key(f: &Fetched) -> String {
+    format!("{}:{}", f.artifact.id, f.data_version)
+}
+
+/// Who made or last refreshed it, in words.
+pub fn source_label(a: &Artifact) -> String {
+    match a.source.as_str() {
+        "cli" => "From the command line".into(),
+        s if s.starts_with("task:") => format!("From the scheduled task {}", &s[5..]),
+        _ if !a.session_id.is_empty() => "Made in a session".into(),
+        _ => "Made by Hermes".into(),
+    }
+}
+
+/// The prompt of a scheduled task that keeps a dashboard current (ADR 0016, "Scheduled refresh").
+pub fn refresh_prompt(a: &Artifact) -> String {
+    format!(
+        "Refresh the Talaria artifact \"{}\" (id {}). Read it with artifact_read to see the data its page \
+         draws, gather the latest values, then call artifact_set_data with the same shape. Do not change \
+         the page itself. Reply with one line saying what changed.",
+        a.title.replace('"', "'"),
+        a.id
+    )
+}
+
+/// The command that installs and enables the plugin for a profile, run in a terminal for the user.
+pub fn install_command(profile: &str) -> String {
+    let p = if profile.is_empty() || profile == "default" {
+        String::new()
+    } else {
+        format!("--profile {profile} ")
+    };
+    format!(
+        "hermes {p}plugins install {INSTALL_SOURCE} && hermes {p}plugins enable talaria-artifacts"
+    )
+}
+
+/// Where `hermes plugins install` finds the plugin: its folder in Talaria's repository.
+pub const INSTALL_SOURCE: &str =
+    "https://github.com/Trimeego/talaria/tree/main/hermes-plugin/talaria-artifacts";
+
+/// Whether a tool row is one of the plugin's, worth a card in the transcript.
+pub fn is_artifact_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "artifact_create" | "artifact_update" | "artifact_set_data"
+    )
+}
+
+/// The id and title an artifact tool's result names, when it succeeded.
+pub fn tool_result_artifact(output: &str) -> Option<(String, String)> {
+    let v: serde_json::Value = serde_json::from_str(output.trim()).ok()?;
+    if v.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
+        return None;
+    }
+    let id = v.get("id")?.as_str()?.to_owned();
+    let title = v
+        .get("title")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("Artifact")
+        .to_owned();
+    Some((id, title))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn a(id: &str, version: i64, data: i64, at: f64) -> Artifact {
+        Artifact {
+            id: id.into(),
+            title: id.into(),
+            version,
+            data_version: data,
+            updated: at,
+            ..Default::default()
+        }
+    }
+
+    fn fetched(x: &Artifact) -> Fetched {
+        Fetched {
+            artifact: x.clone(),
+            version: x.version,
+            versions: vec![x.version],
+            body: Body::Text("<p>".into()),
+            data_version: x.data_version,
+            data: None,
+        }
+    }
+
+    #[test]
+    fn changes_merge_newest_first_and_tombstones_drop_out() {
+        let mut s = Artifacts::default();
+        s.apply(
+            0,
+            Changes {
+                revision: 2,
+                artifacts: vec![a("a", 1, 0, 1.0), a("b", 1, 0, 2.0)],
+            },
+        );
+        assert_eq!(
+            s.list.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(),
+            ["b", "a"]
+        );
+        assert_eq!(s.plugin, Plugin::Ready);
+        let mut gone = a("b", 1, 0, 2.0);
+        gone.deleted = true;
+        s.apply(
+            2,
+            Changes {
+                revision: 4,
+                artifacts: vec![a("a", 2, 0, 3.0), gone],
+            },
+        );
+        assert_eq!(
+            s.list.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(),
+            ["a"]
+        );
+        assert_eq!(s.revision, 4);
+    }
+
+    #[test]
+    fn the_open_artifact_refetches_on_new_data_or_a_new_version_it_follows() {
+        let mut s = Artifacts::default();
+        let x = a("a", 1, 1, 1.0);
+        s.apply(
+            0,
+            Changes {
+                revision: 1,
+                artifacts: vec![x.clone()],
+            },
+        );
+        s.open("a", None);
+        s.fetched("a", None, Ok(fetched(&x)), None);
+        assert_eq!(
+            s.apply(
+                1,
+                Changes {
+                    revision: 2,
+                    artifacts: vec![a("a", 1, 2, 2.0)]
+                }
+            ),
+            OpenChange::Refetch
+        );
+        // Stepped back to version 1: a new version does not move it, new data still does.
+        s.open("a", Some(1));
+        s.fetched("a", Some(1), Ok(fetched(&a("a", 1, 2, 2.0))), None);
+        assert_eq!(
+            s.apply(
+                2,
+                Changes {
+                    revision: 3,
+                    artifacts: vec![a("a", 2, 2, 3.0)]
+                }
+            ),
+            OpenChange::None
+        );
+        let mut gone = a("a", 2, 2, 3.0);
+        gone.deleted = true;
+        assert_eq!(
+            s.apply(
+                3,
+                Changes {
+                    revision: 4,
+                    artifacts: vec![gone]
+                }
+            ),
+            OpenChange::Gone
+        );
+    }
+
+    #[test]
+    fn a_late_fetch_for_another_artifact_is_ignored_and_the_saved_copy_stands_in_offline() {
+        let mut s = Artifacts::default();
+        s.open("a", None);
+        s.open("b", None);
+        s.fetched("a", None, Ok(fetched(&a("a", 1, 0, 1.0))), None);
+        assert!(s.open.as_ref().unwrap().fetched.is_none());
+        s.fetched(
+            "b",
+            None,
+            Err("not connected".into()),
+            Some(fetched(&a("b", 3, 0, 1.0))),
+        );
+        let o = s.open.as_ref().unwrap();
+        assert!(o.offline && o.fetched.as_ref().unwrap().version == 3 && !o.loading);
+    }
+
+    #[test]
+    fn pins_show_on_the_project_whose_folder_made_them() {
+        let mut s = Artifacts::default();
+        let mut p = a("p", 1, 0, 1.0);
+        p.pinned = true;
+        p.cwd = "/w/kraft/sub".into();
+        let mut q = a("q", 1, 0, 2.0);
+        q.pinned = true;
+        s.apply(
+            0,
+            Changes {
+                revision: 1,
+                artifacts: vec![p, q, a("r", 1, 0, 3.0)],
+            },
+        );
+        assert_eq!(s.pinned().count(), 2);
+        let folders = vec!["/w/kraft".to_owned()];
+        assert_eq!(
+            s.pinned_in(&folders)
+                .map(|x| x.id.as_str())
+                .collect::<Vec<_>>(),
+            ["p"]
+        );
+    }
+
+    #[test]
+    fn tool_rows_name_their_artifact_and_commands_name_the_profile() {
+        assert_eq!(
+            tool_result_artifact(r#"{"ok": true, "id": "a_1", "title": "Ops", "version": 2}"#),
+            Some(("a_1".into(), "Ops".into()))
+        );
+        assert_eq!(tool_result_artifact(r#"{"ok": false, "error": "x"}"#), None);
+        assert!(is_artifact_tool("artifact_set_data") && !is_artifact_tool("artifact_list"));
+        assert!(install_command("default").starts_with("hermes plugins install "));
+        assert!(install_command("work")
+            .contains("hermes --profile work plugins enable talaria-artifacts"));
+        assert!(refresh_prompt(&a("a_9", 1, 0, 0.0)).contains("artifact_set_data"));
+    }
+}

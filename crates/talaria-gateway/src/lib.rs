@@ -1,5 +1,6 @@
 //! The only crate that talks to Hermes: attach, WebSocket transport, JSON-RPC client, reconnect and replay.
 
+pub mod artifacts;
 pub mod attach;
 pub mod connection;
 pub mod connector;

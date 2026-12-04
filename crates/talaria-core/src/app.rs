@@ -375,6 +375,8 @@ pub struct AppState {
     pub manage: crate::manage::Manage,
     /// Installing Hermes on this Mac, when the user asked for it after "not installed".
     pub install: crate::hermes_install::Install,
+    /// The artifacts plugin's list for this profile and the artifact open in the main pane (ADR 0016).
+    pub artifacts: crate::artifacts::Artifacts,
     list_generation: u64,
 }
 
@@ -437,6 +439,7 @@ impl AppState {
             looked_since_list: Default::default(),
             manage: Default::default(),
             install: Default::default(),
+            artifacts: Default::default(),
             list_generation: 0,
         }
     }
@@ -717,6 +720,7 @@ impl AppState {
                     hidden_groups: self.hidden_groups.clone(),
                     unseen: self.unseen.clone(),
                     reply_counts: self.reply_counts.clone(),
+                    pinned_artifacts: self.artifacts.pinned().cloned().collect(),
                 },
             )]
             .into(),
