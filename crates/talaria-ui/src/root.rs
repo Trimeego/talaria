@@ -67,6 +67,8 @@ enum Focus {
 
 pub struct Root {
     model: Entity<Model>,
+    /// A redraw is due in a second for a running tool's timer.
+    tool_tick: bool,
     /// The first launch has shown the window; the splash never comes back after that.
     splash_done: bool,
     /// When the window opened, so the splash gives up after [`splash_view::SPLASH_MAX`].
@@ -541,6 +543,7 @@ impl Root {
             search_box,
             renaming: None,
             toast: None,
+            tool_tick: false,
             scroll: ScrollHandle::new(),
             stick: true,
             scroll_marks: Default::default(),
@@ -1075,6 +1078,39 @@ impl Root {
     }
 
     /// Shows a message for a few seconds; a newer one replaces it.
+    /// While the shown session runs a tool, draws again each second so its timer counts up.
+    fn tick_running_tools(&mut self, cx: &mut Context<Self>) {
+        if self.tool_tick {
+            return;
+        }
+        let running = self.model.read(cx).state.selected_view().is_some_and(|v| {
+            v.transcript.rows.iter().any(|r| {
+                matches!(
+                    r,
+                    Row::Tool {
+                        state: ToolState::Running,
+                        started: Some(_),
+                        ..
+                    }
+                )
+            })
+        });
+        if !running {
+            return;
+        }
+        self.tool_tick = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(1))
+                .await;
+            let _ = this.update(cx, |t, cx| {
+                t.tool_tick = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn show_toast(&mut self, text: String, undo: Option<Action>, cx: &mut Context<Self>) {
         let id = self.toast.as_ref().map_or(1, |t| t.id + 1);
         self.toast = Some(Toast { id, text, undo });
@@ -1704,9 +1740,15 @@ impl Root {
                 duration_s,
                 failed,
                 diff,
+                started,
                 ..
             } => {
                 let open = view.expanded.contains(key);
+                // A running tool counts up, so a long wait does not look like a freeze.
+                let running_for = (*state == ToolState::Running)
+                    .then_some(*started)
+                    .flatten()
+                    .map(|t| format_elapsed(t.elapsed().as_secs()));
                 let (icon, color) = match (*failed, *state) {
                     (true, _) => ("✗", THEME.error),
                     (false, ToolState::Running) => ("▸", THEME.working),
@@ -1742,7 +1784,10 @@ impl Root {
                             .when_some(*percent, |d, p| {
                                 d.child(div().text_color(THEME.muted).child(format!("{p}%")))
                             })
-                            .when_some(*duration_s, |d, t| {
+                            .when_some(running_for, |d, t| {
+                                d.child(div().text_xs().text_color(THEME.working).child(t))
+                            })
+                            .when_some(duration_s.filter(|_| *state == ToolState::Done), |d, t| {
                                 d.child(
                                     div()
                                         .text_xs()
@@ -2795,6 +2840,7 @@ impl gpui::Render for Root {
             }
         }
         self.apply_appearance(window, cx);
+        self.tick_running_tools(cx);
         // A terminal just put on screen takes the keyboard (never in a demo window, which must not
         // take the user's keys).
         self.drop_hidden_pane_views(cx);
@@ -3153,6 +3199,15 @@ fn session_mark(
     }
 }
 
+/// A running tool's time so far, in whole seconds so it does not flicker: `7s`, `1m 05s`, `1h 02m`.
+fn format_elapsed(secs: u64) -> String {
+    match secs {
+        0..60 => format!("{secs}s"),
+        60..3600 => format!("{}m {:02}s", secs / 60, secs % 60),
+        _ => format!("{}h {:02}m", secs / 3600, secs % 3600 / 60),
+    }
+}
+
 fn format_duration(secs: f64) -> String {
     if secs < 1.0 {
         format!("{:.0} ms", secs * 1000.0)
@@ -3240,6 +3295,17 @@ fn tidy_path(p: &str) -> String {
             format!("~{}", &p[home.len()..])
         }
         _ => p.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod elapsed_tests {
+    #[test]
+    fn running_time_reads_in_whole_units() {
+        assert_eq!(super::format_elapsed(0), "0s");
+        assert_eq!(super::format_elapsed(59), "59s");
+        assert_eq!(super::format_elapsed(65), "1m 05s");
+        assert_eq!(super::format_elapsed(3725), "1h 02m");
     }
 }
 
