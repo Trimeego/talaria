@@ -141,6 +141,7 @@ impl Composer {
 
     pub fn focus(&self, window: &mut Window) {
         window.focus(&self.focus);
+        crate::web_view::take_keyboard(window);
     }
 
     pub fn text(&self) -> &str {
@@ -204,6 +205,7 @@ impl Composer {
 
     fn on_mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus);
+        crate::web_view::take_keyboard(window);
         let Some(layout) = &self.layout else { return };
         let idx = layout.index_for_point(ev.position, self.ed.text().len());
         match ev.click_count {

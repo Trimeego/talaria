@@ -582,6 +582,7 @@ impl TerminalView {
 
     fn on_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus);
+        crate::web_view::take_keyboard(window);
         let pos = self.local(ev.position);
         if self.mouse_to_program(&ev.modifiers) {
             self.encode_mouse(

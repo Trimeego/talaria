@@ -20,7 +20,8 @@ use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly,
 };
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSView,
+    NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
+    NSView, NSWindow,
 };
 use objc2_foundation::{
     NSData, NSError, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL,
@@ -179,6 +180,35 @@ fn parent_view(window: &Window) -> Option<Retained<NSView>> {
     unsafe { Retained::retain(h.ns_view.as_ptr().cast::<NSView>()) }
 }
 
+/// Gives macOS's keyboard focus back to gpui. A click in the web view takes it, and gpui never asks for it
+/// again (its view is made first responder once, when the window opens): without this, keys only beep.
+/// Call it wherever gpui's own focus moves to something that takes typing.
+pub fn take_keyboard(window: &Window) {
+    let Some(view) = parent_view(window) else {
+        return;
+    };
+    let Some(win) = view.window() else { return };
+    let has = win
+        .firstResponder()
+        .is_some_and(|r| std::ptr::eq(Retained::as_ptr(&r).cast::<NSView>(), &*view));
+    if !has {
+        win.makeFirstResponder(Some(&view));
+    }
+}
+
+/// Before the web view goes out of sight: if the keyboard is in it, gpui's view (its parent) gets it.
+fn release_keyboard(view: &WKWebView) {
+    let Some(win) = view.window() else { return };
+    let inside = win
+        .firstResponder()
+        .and_then(|r| r.downcast::<NSView>().ok())
+        .is_some_and(|v| v.isDescendantOf(view));
+    if inside {
+        let parent = unsafe { view.superview() };
+        win.makeFirstResponder(parent.as_deref().map(|v| &**v));
+    }
+}
+
 impl WebPane {
     /// Shows `content` over `bounds` (window coordinates), creating the view and loading as needed.
     pub fn show(
@@ -311,6 +341,7 @@ impl WebPane {
     /// Hides the view (an overlay is open, or the pane is not shown); it keeps its page.
     pub fn hide(&mut self) {
         if let (Some(view), false) = (&self.view, self.hidden) {
+            release_keyboard(view);
             view.setHidden(true);
             self.hidden = true;
         }
@@ -319,6 +350,7 @@ impl WebPane {
     /// Removes the view and its page.
     pub fn close(&mut self) {
         if let Some(view) = self.view.take() {
+            release_keyboard(&view);
             unsafe {
                 view.setNavigationDelegate(None);
                 view.removeFromSuperview();
@@ -352,6 +384,39 @@ pub fn libraries() -> [talaria_core::artifact_page::Library<'static>; 1] {
 }
 
 impl WebPane {
+    /// Demo check only (`TALARIA_DEMO_WEBCHECK_KEYS=1`): gives the page the keyboard, as a click does, and
+    /// writes to `<dir>/keys.txt` who has it after each way of leaving the page. All should say gpui.
+    pub fn demo_check_keys(&mut self, window: &Window, dir: &std::path::Path) {
+        let (Some(parent), Some(view)) = (parent_view(window), self.view.clone()) else {
+            return;
+        };
+        let Some(win) = parent.window() else { return };
+        let holder = || match win.firstResponder() {
+            Some(r) if std::ptr::eq(Retained::as_ptr(&r).cast::<NSView>(), &*parent) => "gpui",
+            Some(r)
+                if r.downcast_ref::<NSView>()
+                    .is_some_and(|v| v.isDescendantOf(&view)) =>
+            {
+                "the page"
+            }
+            Some(r) if r.downcast_ref::<NSWindow>().is_some() => "the window (keys beep)",
+            _ => "something else",
+        };
+        win.makeFirstResponder(Some(&view));
+        let mut out = format!("clicked in the page: {}\n", holder());
+        take_keyboard(window);
+        out += &format!("then a text field focused: {}\n", holder());
+        win.makeFirstResponder(Some(&view));
+        self.hide();
+        out += &format!("page hidden: {}\n", holder());
+        view.setHidden(false);
+        self.hidden = false;
+        win.makeFirstResponder(Some(&view));
+        self.close();
+        out += &format!("page closed: {}\n", holder());
+        let _ = std::fs::write(dir.join("keys.txt"), out);
+    }
+
     /// Demo check only (`TALARIA_DEMO_WEBCHECK=<dir>` with a demo artifact, never user content): writes
     /// WebKit's snapshot of the page to `<dir>/web.tiff` and the page's text, URL and frame to
     /// `<dir>/web.txt`, so a page can be checked without screen recording.

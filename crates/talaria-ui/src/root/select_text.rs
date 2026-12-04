@@ -201,6 +201,7 @@ impl Root {
         // The keyboard comes to the transcript, so ⌘C copies the selection, not the composer's.
         if std::env::var_os("TALARIA_DEMO").is_none() {
             window.focus(&self.transcript_focus);
+            crate::web_view::take_keyboard(window);
         }
         let mut s = TextSel {
             anchor: hit.clone(),

@@ -490,6 +490,7 @@ impl Root {
             // A demo window never takes focus (it would take the user's typing).
             if std::env::var_os("TALARIA_DEMO").is_none() {
                 window.focus(&view.read(cx).focus);
+                crate::web_view::take_keyboard(window);
             }
             view.update(cx, |v, cx| v.paste_text(&d.text, cx));
         }

@@ -2982,6 +2982,7 @@ impl gpui::Render for Root {
         {
             if let Some(v) = shown.as_ref().and_then(|(_, p)| self.terminal_views.get(p)) {
                 window.focus(&v.read(cx).focus.clone());
+                crate::web_view::take_keyboard(window);
                 self.terminal_focused = key;
             } else if shown.is_none() {
                 self.terminal_focused = None;

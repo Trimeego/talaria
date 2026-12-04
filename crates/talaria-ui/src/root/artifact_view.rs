@@ -409,7 +409,7 @@ impl Root {
                         if state == web_view::State::Preparing {
                             window.refresh();
                         }
-                        if demo_check(&pane) {
+                        if demo_check(&pane, window) {
                             window.refresh();
                         }
                     },
@@ -535,7 +535,7 @@ impl Root {
 
 /// `TALARIA_DEMO_WEBCHECK=<dir>` (with `TALARIA_DEMO_ARTIFACT`): four seconds after the demo page
 /// shows, write what WebKit drew. True while still waiting (keep painting).
-fn demo_check(pane: &Rc<std::cell::RefCell<web_view::WebPane>>) -> bool {
+fn demo_check(pane: &Rc<std::cell::RefCell<web_view::WebPane>>, window: &gpui::Window) -> bool {
     thread_local! {
         static STARTED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
         static DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -560,7 +560,12 @@ fn demo_check(pane: &Rc<std::cell::RefCell<web_view::WebPane>>) -> bool {
         return true;
     }
     DONE.with(|d| d.set(true));
-    pane.borrow().demo_check(std::path::Path::new(&dir));
+    let dir = std::path::Path::new(&dir);
+    if std::env::var_os("TALARIA_DEMO_WEBCHECK_KEYS").is_some() {
+        pane.borrow_mut().demo_check_keys(window, dir);
+    } else {
+        pane.borrow().demo_check(dir);
+    }
     false
 }
 
