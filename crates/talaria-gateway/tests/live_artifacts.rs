@@ -128,6 +128,7 @@ async fn a_session_makes_an_artifact_and_talaria_reads_it_back() {
     sup.open_session(&sid).await.expect("open");
     talaria_gateway::prompt::submit(&sup, &PromptIntent::new(&sid, "make me a board")).await;
     let (mut tool_seen, mut done) = (false, false);
+    let mut completes: Vec<Value> = Vec::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(90);
     while tokio::time::Instant::now() < deadline && !done {
         let Ok(Some(msg)) = tokio::time::timeout(Duration::from_secs(60), rx.recv()).await else {
@@ -135,6 +136,9 @@ async fn a_session_makes_an_artifact_and_talaria_reads_it_back() {
         };
         if let Msg::Event { frame, .. } = msg {
             tool_seen |= frame.payload.to_string().contains("artifact_create");
+            if frame.kind == "tool.complete" {
+                completes.push(frame.payload.clone());
+            }
             done |= frame.kind == "message.complete";
         }
     }
@@ -153,6 +157,60 @@ async fn a_session_makes_an_artifact_and_talaria_reads_it_back() {
     assert_eq!(made.session_id, sid);
     let got = artifacts::get(&sup, &made.id, None).await.expect("get");
     assert_eq!(got.data, Some(json!({ "n": 1 })));
+
+    // The transcript's Open card reads the tool row's output as Talaria does (`result_text`, else
+    // `result`): live, and from the stored rows a resume brings back.
+    assert!(
+        completes.iter().any(|p| {
+            let out = p
+                .get("result_text")
+                .or_else(|| p.get("result"))
+                .cloned()
+                .unwrap_or(Value::Null);
+            names_artifact(&out, &made.id)
+        }),
+        "no tool.complete carried the artifact's id where Talaria reads it"
+    );
+    let resumed = sup
+        .call::<talaria_protocol::methods::SessionResume>(
+            &serde_json::from_value(json!({ "session_id": sid, "display_projection": true }))
+                .unwrap(),
+        )
+        .await
+        .expect("resume");
+    assert!(
+        names_artifact(&serde_json::to_value(&resumed).unwrap(), &made.id),
+        "the stored rows lost the tool's result"
+    );
+
+    // A PDF made from the command line comes back as bytes.
+    let pdf = std::env::temp_dir().join(format!("talaria-doc-{}.pdf", std::process::id()));
+    std::fs::write(
+        &pdf,
+        b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n",
+    )
+    .unwrap();
+    let line = hermes(
+        &home,
+        &[
+            "artifacts",
+            "create",
+            "--title",
+            "Doc",
+            "--file",
+            pdf.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    let _ = std::fs::remove_file(&pdf);
+    let pdf_id = serde_json::from_str::<Value>(line.trim()).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let doc = artifacts::get(&sup, &pdf_id, None).await.expect("get pdf");
+    assert_eq!(doc.artifact.kind, artifacts::Kind::Pdf);
+    assert!(matches!(&doc.body, artifacts::Body::Pdf(b) if b.starts_with(b"%PDF-")));
+    artifacts::delete(&sup, &pdf_id).await.expect("delete pdf");
 
     let pinned = artifacts::set_pinned(&sup, &made.id, true)
         .await
@@ -287,4 +345,19 @@ async fn a_scheduled_task_refreshes_an_artifacts_data() {
 /// What Keep Updated… asks for (kept free of talaria-core, which this crate does not depend on).
 fn talaria_core_free_prompt(id: &str) -> String {
     format!("Refresh the data of artifact {id} with artifact_set_data. Do not change the page.")
+}
+
+/// Whether a value holds the plugin's answer naming `id` (`{"ok": true, "id": …}`), as JSON text or
+/// an object, anywhere inside it.
+fn names_artifact(v: &Value, id: &str) -> bool {
+    match v {
+        Value::String(s) => serde_json::from_str::<Value>(s.trim())
+            .is_ok_and(|inner| inner.is_object() && names_artifact(&inner, id)),
+        Value::Object(o) => {
+            (o.get("ok") == Some(&json!(true)) && o.get("id").and_then(Value::as_str) == Some(id))
+                || o.values().any(|x| names_artifact(x, id))
+        }
+        Value::Array(a) => a.iter().any(|x| names_artifact(x, id)),
+        _ => false,
+    }
 }

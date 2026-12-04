@@ -1034,8 +1034,9 @@ function draw(d){
   chart=new Chart(document.getElementById('c'),{type:'line',data:{labels:d.days,datasets:[{label:'Failed CI runs',data:d.failures,borderColor:line,backgroundColor:line+'33',fill:true,tension:.3}]},
     options:{maintainAspectRatio:false,plugins:{legend:{labels:{color:mute}}},scales:{x:{ticks:{color:mute}},y:{ticks:{color:mute},beginAtZero:true}}}});
 }
+let updates=0;
 draw(window.artifactData);
-addEventListener('artifactdata',e=>draw(e.detail));
+addEventListener('artifactdata',e=>{updates++;draw(e.detail);document.getElementById('when').textContent+=' · live updates '+updates});
 </script></body></html>"#;
 
 const DEMO_BOARD_DATA: &str = r#"{"asOf":"08:00","kpis":[{"label":"Deploys today","value":"4"},{"label":"Failing CI","value":"2"},{"label":"PRs to review","value":"7"},{"label":"Open incidents","value":"0"}],
@@ -1061,6 +1062,9 @@ try{{const x=new XMLHttpRequest();x.open('GET',u('xhr'));x.onerror=()=>log('xhr:
 try{{const w=new WebSocket('ws://127.0.0.1:{port}/ws');w.onerror=()=>log('ws: blocked');w.onopen=()=>log('ws: went out')}}catch(e){{log('ws: blocked')}}
 try{{log('beacon: '+navigator.sendBeacon(u('beacon'),'x'))}}catch(e){{log('beacon: blocked')}}
 try{{log('window.open: '+(window.open(u('popup'))?'opened':'blocked'))}}catch(e){{log('window.open: blocked')}}
+try{{const pc=new RTCPeerConnection({{iceServers:[{{urls:'stun:127.0.0.1:{port}'}},{{urls:'turn:127.0.0.1:{port}',username:'u',credential:'c'}}]}});pc.createDataChannel('x');pc.onicecandidate=e=>{{if(e.candidate)log('rtc candidate: '+e.candidate.type)}};pc.createOffer().then(o=>pc.setLocalDescription(o)).then(()=>log('rtc: offer set')).catch(e=>log('rtc: '+e.name))}}catch(e){{log('rtc: '+e.name)}}
+try{{const f=document.createElement('iframe');document.body.appendChild(f);const R=f.contentWindow&&f.contentWindow.RTCPeerConnection;log('iframe rtc: '+(R?'present':'absent'));if(R){{const p=new R({{iceServers:[{{urls:'stun:127.0.0.1:{port}'}}]}});p.createDataChannel('y');p.createOffer().then(o=>p.setLocalDescription(o)).then(()=>log('iframe rtc: offer set')).catch(e=>log('iframe rtc: '+e.name))}}}}catch(e){{log('iframe rtc: '+e.name)}}
+log('media: '+(navigator.mediaDevices?'present':'absent')+', geo: '+(navigator.geolocation?'present':'absent'));
 setTimeout(()=>{{try{{document.getElementById('f').submit()}}catch(e){{}}}},300);
 setTimeout(()=>{{document.getElementById('l').click()}},600);
 setTimeout(()=>{{location.href=u('location')}},900);
@@ -1139,6 +1143,7 @@ pub fn demo_artifacts(ui: &UnboundedSender<UiUpdate>) {
     ];
     let (id, body, data) = match which.split_once(':') {
         Some(("hostile", port)) => ("a_hostile", Body::Text(demo_hostile(port)), None),
+        _ if which == "pdf" => ("a_pdf", Body::Pdf(demo_pdf()), None),
         _ if which == "notes" => ("a_notes", Body::Text(DEMO_NOTES.into()), None),
         _ => (
             "a_board",
@@ -1174,4 +1179,59 @@ pub fn demo_artifacts(ui: &UnboundedSender<UiUpdate>) {
         }
     });
     let _ = ui.send(UiUpdate::from_box(f));
+    // `TALARIA_DEMO_TICK=<secs>` (board): new data that many seconds in, handed to the page live.
+    if let (true, Some(secs)) = (
+        id == "a_board",
+        std::env::var("TALARIA_DEMO_TICK")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok()),
+    ) {
+        let ui = ui.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(secs));
+            let f: Box<dyn FnOnce(&mut talaria_core::app::AppState) + Send> = Box::new(|s| {
+                let Some(mut f) = s.artifacts.open.as_ref().and_then(|o| o.fetched.clone()) else {
+                    return;
+                };
+                f.data_version += 1;
+                f.artifact.data_version = f.data_version;
+                f.data = serde_json::from_str(&DEMO_BOARD_DATA.replace("08:00", "09:00")).ok();
+                s.artifacts.fetched("a_board", None, Ok(f), None);
+            });
+            let _ = ui.send(UiUpdate::from_box(f));
+        });
+    }
+}
+
+/// A one-page PDF saying "Quarterly summary", built by hand (offsets computed).
+fn demo_pdf() -> Vec<u8> {
+    let objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 396] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_owned(),
+        {
+            let text = "BT /F1 28 Tf 72 300 Td (Quarterly summary) Tj 0 -40 Td /F1 14 Tf (A made-up demo PDF.) Tj ET";
+            format!("<< /Length {} >>\nstream\n{text}\nendstream", text.len())
+        },
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+    ];
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = out.len();
+    out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+    for o in offsets {
+        out.extend(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    out.extend(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objs.len() + 1
+        )
+        .as_bytes(),
+    );
+    out
 }

@@ -27,7 +27,8 @@ use objc2_foundation::{
 };
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKNavigationAction, WKNavigationActionPolicy,
-    WKNavigationDelegate, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
+    WKNavigationDelegate, WKUserScript, WKUserScriptInjectionTime, WKWebView,
+    WKWebViewConfiguration, WKWebsiteDataStore,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -78,6 +79,19 @@ pub fn prepare() {
         );
     }
 }
+
+thread_local! {
+    /// Whether this WebKit took the engine switch for peer connections (the script runs regardless).
+    pub static PEER_OFF_IN_ENGINE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Run first in every frame: no WebRTC (it can reach any host), camera, microphone or location.
+const NO_DEVICES: &str = "(()=>{const gone=(o,n)=>{try{Object.defineProperty(o,n,{value:undefined,writable:false,configurable:false})}catch(e){}};\
+['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel','RTCIceCandidate','RTCSessionDescription',\
+'RTCRtpSender','RTCRtpReceiver','RTCRtpTransceiver','RTCDtlsTransport','RTCIceTransport','RTCSctpTransport',\
+'RTCCertificate','RTCPeerConnectionIceEvent','RTCDTMFSender','RTCEncodedAudioFrame','RTCEncodedVideoFrame',\
+'RTCRtpScriptTransform'].forEach(n=>gone(window,n));\
+const N=Navigator.prototype;['mediaDevices','geolocation','getUserMedia','webkitGetUserMedia'].forEach(n=>gone(N,n));})();";
 
 pub struct GuardIvars {
     /// Navigations still allowed: one per load Talaria starts.
@@ -194,6 +208,23 @@ impl WebPane {
                 config
                     .preferences()
                     .setJavaScriptCanOpenWindowsAutomatically(false);
+                // WebRTC is outside CSP and the rule list: STUN and TURN reach any host (a hostile
+                // page's packets got to a local listener). Off in the engine where it can be, and its
+                // constructors gone from every frame before the page runs.
+                let prefs = config.preferences();
+                let rtc_off: bool =
+                    msg_send![&*prefs, respondsToSelector: objc2::sel!(_setPeerConnectionEnabled:)];
+                if rtc_off {
+                    let _: () = msg_send![&*prefs, _setPeerConnectionEnabled: false];
+                }
+                PEER_OFF_IN_ENGINE.with(|c| c.set(rtc_off));
+                let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                    WKUserScript::alloc(mtm),
+                    &NSString::from_str(NO_DEVICES),
+                    WKUserScriptInjectionTime::AtDocumentStart,
+                    false,
+                );
+                config.userContentController().addUserScript(&script);
             }
             let view = unsafe {
                 WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), NSRect::ZERO, &config)
@@ -341,11 +372,12 @@ impl WebPane {
             .and_then(|u| u.absoluteString())
             .map(|s| s.to_string());
         let head = format!(
-            "frame: {:.0},{:.0} {:.0}x{:.0}\nurl: {}\n",
+            "frame: {:.0},{:.0} {:.0}x{:.0}\npeer connections off in engine: {}\nurl: {}\n",
             frame.origin.x,
             frame.origin.y,
             frame.size.width,
             frame.size.height,
+            PEER_OFF_IN_ENGINE.with(|c| c.get()),
             url.unwrap_or_default()
         );
         let text = block2::RcBlock::new(move |v: *mut AnyObject, _e: *mut NSError| {

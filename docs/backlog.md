@@ -45,6 +45,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Later
 
+- Artifacts, check by hand (screen recording was unavailable, so only WebKit's own snapshots were seen): the header, ⋯ menu, Rename, Keep Updated… opening the sheet filled in, the sidebar Pinned section and project-card rows, Settings → Artifacts with the install offer, the Open card on tool rows, the web view's place on resize and with the sidebar on the right, and hiding under overlays. Then a real model making an artifact, Claude Code through `hermes artifacts create`, and plugin RPC over an SSH remote.
 - Artifacts, next phases (ADR 0016 "Later"): a consented bridge from a page to Talaria and Hermes data in the MCP Apps dialect, and export as an MCP App.
 - Universal binary (Apple Silicon and Intel) for releases.
 - Signing and notarizing in CI (GitHub Actions secrets). CI today only runs fmt, codegen drift, clippy and tests

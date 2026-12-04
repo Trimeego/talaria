@@ -512,12 +512,20 @@ fn demo_check(pane: &Rc<std::cell::RefCell<web_view::WebPane>>) -> bool {
     let Some(dir) = std::env::var_os("TALARIA_DEMO_WEBCHECK") else {
         return false;
     };
-    if std::env::var_os("TALARIA_DEMO_ARTIFACT").is_none() || DONE.with(|d| d.get()) {
+    // Demo windows only: the check writes the page's text to disk.
+    if std::env::var_os("TALARIA_DEMO").is_none()
+        || std::env::var_os("TALARIA_DEMO_ARTIFACT").is_none()
+        || DONE.with(|d| d.get())
+    {
         return false;
     }
+    let wait = std::env::var("TALARIA_DEMO_WEBCHECK_AT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(4);
     let started = STARTED.with(|s| *s.get().get_or_insert_with(std::time::Instant::now));
     STARTED.with(|s| s.set(Some(started)));
-    if started.elapsed() < std::time::Duration::from_secs(4) {
+    if started.elapsed() < std::time::Duration::from_secs(wait) {
         return true;
     }
     DONE.with(|d| d.set(true));

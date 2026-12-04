@@ -57,11 +57,18 @@ plugins can add model tools, gateway RPC methods and CLI commands, and keep a pe
   - a navigation delegate allowing only the one load Talaria starts;
   - a non-persistent data store, no UI delegate (so `window.open` does nothing) and no script message
     handlers.
+  - **WebRTC switched off.** CSP and the rule list do not cover it: a first hostile page's STUN and TURN
+    packets reached a local UDP listener, and a TURN username can carry data. WebKit's own
+    `_setPeerConnectionEnabled:` preference turns it off, used only when this WebKit answers to it. A
+    document-start script in every frame also removes the RTC constructors, `navigator.mediaDevices` and
+    `geolocation`. Each layer is enough alone; both are on.
 
   Libraries come bundled: `<script src="talaria:chart.js">` is replaced with vendored Chart.js 4.6.2 (MIT).
-  Checked with a hostile page against a local listener (`TALARIA_DEMO_ARTIFACT=hostile:<port>`): fetch,
-  XHR, WebSocket, beacon, images, CSS, iframes, forms, links, `location` and meta refresh all failed to
-  reach the listener, and the page stayed at `about:blank`.
+  Checked with a hostile page against local TCP and UDP listeners (`TALARIA_DEMO_ARTIFACT=hostile:<port>`),
+  with the listeners answering before and after the run. Nothing reached either: fetch, XHR, WebSocket,
+  beacon, images, CSS, iframes, forms, links, `location`, meta refresh, and WebRTC from the page or from an
+  iframe it made. The page stayed at `about:blank`. Navigations to other schemes (`mailto:`, custom
+  schemes) meet the same guard, which cancels every navigation after Talaria's own load.
 - **Open in Browser leaves the sandbox, with a warning** (the user's call). The menu item says the page can
   reach the network. Talaria writes a standalone copy (data and libraries inlined, no policy) to a 0600 file
   under `$TMPDIR/talaria-artifacts` and opens it with the default app.
