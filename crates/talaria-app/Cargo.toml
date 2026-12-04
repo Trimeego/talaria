@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 talaria-status = { path = "../talaria-status" }
+talaria-buddy = { path = "../talaria-buddy" }
 talaria-core = { path = "../talaria-core" }
 talaria-rex = { path = "../talaria-rex" }
 talaria-terminal = { path = "../talaria-terminal" }

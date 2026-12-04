@@ -39,6 +39,8 @@ pub enum Request {
     },
     /// Recent sessions across profiles.
     Sessions,
+    /// A Claude Code hook says what kind of work it is doing (ADR 0017): names only.
+    AgentEvent(talaria_core::buddy::AgentEvent),
 }
 
 impl Request {
@@ -67,6 +69,17 @@ impl Request {
                     Err("bad session id".into())
                 } else if *new && session_id.is_some() {
                     Err("give --session or --new, not both".into())
+                } else {
+                    Ok(())
+                }
+            }
+            Request::AgentEvent(e) => {
+                let long = [&e.terminal, &e.session, &e.event]
+                    .into_iter()
+                    .chain(&e.tool)
+                    .any(|s| s.len() > 200);
+                if long {
+                    Err("too long".into())
                 } else {
                     Ok(())
                 }

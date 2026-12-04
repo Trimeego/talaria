@@ -75,6 +75,8 @@ pub struct SessionView {
     pub attach_error: Option<String>,
     pub status_text: Option<String>,
     pub running: bool,
+    /// Hermes is shortening the conversation to fit (until the turn goes on).
+    pub compacting: bool,
     pub revision: i64,
     pub execution_generation: i64,
     pub transcript: Transcript,
@@ -172,6 +174,7 @@ impl SessionView {
             attach_error: None,
             status_text: None,
             running: false,
+            compacting: false,
             revision: 0,
             execution_generation: 0,
             transcript: Transcript::new(),
@@ -477,6 +480,16 @@ impl SessionView {
             self.execution_generation = self.execution_generation.max(g);
         }
         let p = &e.payload;
+        if matches!(
+            e.kind.as_str(),
+            "message.start"
+                | "message.delta"
+                | "message.complete"
+                | "reasoning.delta"
+                | "tool.start"
+        ) {
+            self.compacting = false;
+        }
         match e.kind.as_str() {
             "message.start" => {
                 self.running = true;
@@ -572,7 +585,10 @@ impl SessionView {
                     self.transcript.tool_set_result(id, tool_result(p));
                 }
             }
-            "status.update" => self.status_text = s(p, "text"),
+            "status.update" => {
+                self.compacting = str_field(p, "kind") == Some("compacting");
+                self.status_text = s(p, "text");
+            }
             "session.info" => {
                 if let Some(t) = s(p, "title") {
                     self.title = Some(t);

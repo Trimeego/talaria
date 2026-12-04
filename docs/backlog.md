@@ -23,6 +23,8 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
   PR is an opt-in follow-up through Hermes's approvals. Runner-up: PR-Agent's plain-diff CLI (`--stdin`, MIT)
   as a tool call. Not via cron: the gateway's `cron.manage` takes no workdir. Open questions: post to the PR?,
   worktree vs project folder, GitLab/Bitbucket, review model, recurring reviews, plain or structured findings.
+- **ESP Buddy, next steps** (ADR 0017): find the device by itself, several buddies, captions, hooks for agents
+  other than Claude Code, and following a session whose id Hermes changes when it compresses (not its default).
 - **Providers: Switch back** after a setup changed the profile's default: remember the provider and model
   in use, then send `config.set model "<model> --provider <slug> --global"` from a live session (Hermes
   refuses a global model change without one).

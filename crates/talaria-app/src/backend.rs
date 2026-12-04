@@ -59,7 +59,11 @@ pub enum UiUpdate {
     ShowTerminal(String),
     /// A change to what Talaria knows of project tools (ADR 0015).
     Tools(ToolsApply),
+    /// A change to what Talaria knows of the ESP Buddy (ADR 0017). Changed settings are saved.
+    Buddy(BuddyApply),
 }
+
+pub type BuddyApply = Box<dyn FnOnce(&mut talaria_core::buddy::View) + Send>;
 
 pub type ToolsApply = Box<dyn FnOnce(&mut talaria_core::project_tools::ToolsView) + Send>;
 
@@ -140,7 +144,7 @@ fn ssh_suggestions() -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn state_dir() -> std::path::PathBuf {
+pub fn state_dir() -> std::path::PathBuf {
     let home = std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_default();
@@ -494,6 +498,7 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
     let _ = ui.send(UiUpdate::Panes(terminal_panes.clone()));
     start_rex(ui.clone(), saved.rex_sessions.clone());
     start_embedded(ui.clone());
+    crate::buddy::start(&ui);
     let _ = ui.send(UiUpdate::View(view));
     tokio::spawn(async move {
         let mut active: Option<String> = first_active;
@@ -659,6 +664,10 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 if let Some(tx) = PERSIST.get() {
                     let _ = tx.send(PersistMsg::ModelIcons(icons));
                 }
+                continue;
+            }
+            Action::Buddy(a) => {
+                crate::buddy::handle(a, &ui);
                 continue;
             }
             Action::DetectTools { folders } => {
@@ -2019,12 +2028,12 @@ async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
         Panel::Commands => s.manage.commands.reloading(),
         Panel::Providers => s.manage.providers.reloading(),
         Panel::Usage => s.manage.usage.reloading(),
-        Panel::Inbox | Panel::Machines | Panel::ModelIcons | Panel::Artifacts => {}
+        Panel::Inbox | Panel::Machines | Panel::ModelIcons | Panel::Artifacts | Panel::Buddy => {}
     }));
     match panel {
         Panel::Inbox => refresh_list(sup, ui).await,
         Panel::Machines => {} // the remotes list is the app's, sent from the dispatch loop
-        Panel::ModelIcons => {} // the app's own choices, already in the UI
+        Panel::ModelIcons | Panel::Buddy => {} // the app's own choices, already in the UI
         Panel::Artifacts => {
             if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
                 let st = talaria_core::claude_skill::state(&home);
@@ -2366,6 +2375,7 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         | Action::RemoveRemote(_)
         | Action::SetView(_)
         | Action::SetModelIcons(_)
+        | Action::Buddy(_)
         | Action::DetectTools { .. }
         | Action::PinToolProgram { .. }
         | Action::RunInTerminal { .. }

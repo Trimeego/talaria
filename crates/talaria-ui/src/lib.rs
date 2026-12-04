@@ -201,6 +201,8 @@ pub enum Action {
     SetView(talaria_core::projects::ViewPrefs),
     /// The icons chosen for models changed (remembered across launches).
     SetModelIcons(talaria_core::model_icons::ModelIcons),
+    /// The ESP Buddy (ADR 0017).
+    Buddy(BuddyAction),
     /// Look for project tools (ADR 0015) in these folders, and for copies of the programs of the
     /// tools found that are not pinned yet.
     DetectTools {
@@ -438,6 +440,9 @@ pub struct Model {
     pub model_icons: talaria_core::model_icons::ModelIcons,
     /// Project tools: the user's config, pinned programs, copies found and roots (ADR 0015).
     pub tools: talaria_core::project_tools::ToolsView,
+    /// The ESP Buddy, and what Claude Code's hooks said (ADR 0017).
+    pub buddy: talaria_core::buddy::View,
+    pub agents: talaria_core::buddy::Agents,
     /// This Mac's terminals, Rex's and Talaria's own (shown in projects of local profiles).
     pub rex: talaria_core::terminals::RexView,
     /// The block id of the Talaria terminal in the main pane (shown while no session is selected).
@@ -458,6 +463,18 @@ pub struct Model {
     actions: UnboundedSender<Dispatch>,
 }
 
+/// What the interface asks of the ESP Buddy. None of it needs the device to be there.
+#[derive(Debug, Clone)]
+pub enum BuddyAction {
+    Save(std::sync::Arc<talaria_core::buddy::Config>),
+    /// Check an address and register it.
+    Connect(String),
+    /// Read the characters again, and fetch missing pictures.
+    Refresh,
+    /// Install or remove Claude Code's hooks.
+    Hooks(bool),
+}
+
 pub struct Changed;
 impl EventEmitter<Changed> for Model {}
 
@@ -473,6 +490,8 @@ impl Model {
             view: Default::default(),
             model_icons: Default::default(),
             tools: Default::default(),
+            buddy: Default::default(),
+            agents: Default::default(),
             rex: Default::default(),
             terminal: None,
             artifact: None,
@@ -735,6 +754,91 @@ impl Model {
         f(&mut self.model_icons);
         cx.notify();
         self.dispatch(Action::SetModelIcons(self.model_icons.clone()));
+    }
+
+    /// Changes the buddy's settings, redraws and saves them.
+    pub fn set_buddy(
+        &mut self,
+        cx: &mut Context<Self>,
+        f: impl FnOnce(&mut talaria_core::buddy::Config),
+    ) {
+        f(std::sync::Arc::make_mut(&mut self.buddy.config));
+        cx.notify();
+        self.dispatch(Action::Buddy(BuddyAction::Save(self.buddy.config.clone())));
+    }
+
+    /// Gives an agent (`buddy::session_key`, `terminal_key`) a character, or takes it away.
+    pub fn assign_character(&mut self, key: &str, character: Option<&str>, cx: &mut Context<Self>) {
+        use talaria_core::buddy::terminal_key;
+        let known = self.rex.embedded_known();
+        let live: Vec<String> = self
+            .rex
+            .terminals
+            .list
+            .iter()
+            .map(|t| terminal_key(&t.block_id))
+            .collect();
+        if character.is_some() {
+            let n = self.buddy.introduce.as_ref().map_or(0, |(_, n)| n + 1);
+            self.buddy.introduce = Some((key.to_owned(), n));
+        }
+        self.set_buddy(cx, |c| {
+            // Talaria's own terminals that ended never come back.
+            c.assigned.retain(|k, _| {
+                !known
+                    || k.strip_prefix("t:")
+                        .is_none_or(|b| !talaria_rex::is_embedded(b))
+                    || live.contains(k)
+            });
+            match character {
+                Some(id) => drop(c.assigned.insert(key.to_owned(), id.to_owned())),
+                None => drop(c.assigned.remove(key)),
+            }
+        });
+    }
+
+    /// Shows a row of the expressions table on the buddy.
+    pub fn try_face(
+        &mut self,
+        mood: talaria_core::buddy::Mood,
+        look: &talaria_core::buddy::Look,
+        cx: &mut Context<Self>,
+    ) {
+        let character = self.buddy.config.assigned.values().next().cloned();
+        let (body, time) = talaria_core::buddy::trial(character.as_deref(), mood, look);
+        let n = self.buddy.trial.as_ref().map_or(0, |t| t.2 + 1);
+        self.buddy.trial = Some((body, time, n));
+        cx.notify();
+    }
+
+    /// What every agent with a character is doing. Empty (and no work) without a buddy.
+    pub fn buddy_signals(&self) -> Vec<talaria_core::buddy::Signal> {
+        use talaria_core::buddy::{session_signal, terminal_signal};
+        if !self.buddy.registered() || self.buddy.config.paused {
+            return Vec::new();
+        }
+        let now = std::time::Instant::now();
+        let assigned = &self.buddy.config.assigned;
+        assigned
+            .iter()
+            .filter_map(|(key, character)| {
+                if let Some((profile, id)) = key.strip_prefix("s:").and_then(|k| k.split_once('/'))
+                {
+                    return session_signal(self.profile_state(profile)?, profile, id, character);
+                }
+                let t = self.rex.get(key.strip_prefix("t:")?)?;
+                let on_screen =
+                    self.window_active && self.shown_terminal() == Some(t.block_id.as_str());
+                Some(terminal_signal(
+                    &self.rex,
+                    &self.agents,
+                    t,
+                    character,
+                    on_screen,
+                    now,
+                ))
+            })
+            .collect()
     }
 
     pub fn set_view(

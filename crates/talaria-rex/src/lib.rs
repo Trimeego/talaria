@@ -165,6 +165,11 @@ impl Terminal {
         self.records = records;
     }
 
+    /// Whether a program here has reported its status (an idle one counts).
+    pub fn reports(&self) -> bool {
+        !self.records.is_empty()
+    }
+
     /// Blocked beats error beats working beats done beats idle; among equals, the newest report.
     pub fn status(&self) -> Status {
         let top = self

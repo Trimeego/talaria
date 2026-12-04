@@ -1,6 +1,7 @@
 //! Talaria: wires the gateway supervisor (tokio, on its own threads) to the gpui window.
 
 mod backend;
+mod buddy;
 mod control;
 mod demo;
 mod install;
@@ -67,6 +68,14 @@ fn main() {
             eprintln!("control socket: {e}");
         }
     });
+    // The ESP Buddy's own task (ADR 0017): asleep until one is registered, and nothing waits for it.
+    let (scene_tx, scene_rx) = tokio::sync::watch::channel(talaria_buddy::Scene::default());
+    if std::env::var_os("TALARIA_DEMO").is_none() {
+        let ui = ui_tx.clone();
+        rt.spawn(talaria_buddy::run(scene_rx, move |link| {
+            let _ = ui.send(backend::UiUpdate::Buddy(Box::new(move |b| b.link = link)));
+        }));
+    }
     if std::env::var_os("TALARIA_DEMO").is_some() {
         // Canned sessions, no gateway: for looking at the interface.
         demo::run(ui_tx);
@@ -90,6 +99,23 @@ fn main() {
             .detach();
             let model = cx.new(|_| Model::new(actions_tx));
             open_main_window(cx, model.clone());
+            cx.observe(&model, move |m, cx| {
+                let m = m.read(cx);
+                let scene = talaria_buddy::Scene {
+                    signals: m.buddy_signals(),
+                    config: m.buddy.config.clone(),
+                    introduce: m.buddy.introduce.clone(),
+                    trial: m.buddy.trial.clone(),
+                };
+                scene_tx.send_if_modified(|old| {
+                    let changed = *old != scene;
+                    if changed {
+                        *old = scene;
+                    }
+                    changed
+                });
+            })
+            .detach();
             #[cfg(target_os = "macos")]
             {
                 let (mac_tx, mut mac_rx) = unbounded_channel();
@@ -208,6 +234,14 @@ fn main() {
                             }
                             backend::UiUpdate::Tools(apply) => {
                                 apply(&mut m.tools);
+                                cx.notify();
+                            }
+                            backend::UiUpdate::Buddy(apply) => {
+                                let before = m.buddy.config.clone();
+                                apply(&mut m.buddy);
+                                if m.buddy.config != before {
+                                    m.set_buddy(cx, |_| {});
+                                }
                                 cx.notify();
                             }
                             backend::UiUpdate::Machines(hosts, suggestions) => {

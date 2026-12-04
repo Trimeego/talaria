@@ -222,6 +222,28 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
     let mut icons = talaria_core::model_icons::ModelIcons::default();
     icons.set_model("claude-haiku-5-5", Some("zap"));
     let _ = ui.send(UiUpdate::ModelIcons(icons));
+    // A made-up buddy: `TALARIA_DEMO_BUDDY=1` registers it (`TALARIA_DEMO=buddy` without it shows the
+    // screen before).
+    if std::env::var_os("TALARIA_DEMO_BUDDY").is_some() {
+        let _ = ui.send(UiUpdate::Buddy(Box::new(|b| {
+            use talaria_core::buddy::{Character, Config, Link, Mood};
+            let mut c = Config {
+                url: Some("http://buddy.local".into()),
+                ..Config::default()
+            };
+            for (id, name) in [
+                ("alley_cat", "Alley Cat"),
+                ("cyclops", "Cyclops"),
+                ("kawaii_pet", "Kawaii Pet"),
+            ] {
+                c.characters.extend(Character::new(id, name, None));
+            }
+            let mut look = Mood::Approval.default_look();
+            look.steps[2].intensity = 80;
+            c.looks.set(Mood::Approval, look);
+            (b.config, b.link) = (std::sync::Arc::new(c), Link::Connected);
+        })));
+    }
     let focus = match mode.as_str() {
         "archived" => Some(talaria_core::projects::Focus::Archived),
         "artifacts" => Some(talaria_core::projects::Focus::Artifacts),
@@ -749,6 +771,7 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
         match std::env::var("TALARIA_DEMO").as_deref() {
             Ok("manage") => s.show_panel(Some(talaria_core::manage::Panel::Scheduled)),
             Ok("machines") => s.show_panel(Some(talaria_core::manage::Panel::Machines)),
+            Ok("buddy") => s.show_panel(Some(talaria_core::manage::Panel::Buddy)),
             Ok("model-icons") => s.show_panel(Some(talaria_core::manage::Panel::ModelIcons)),
             // No Hermes on this Mac: `TALARIA_DEMO_INSTALL=offer|plan|running|failed`.
             Ok("install") => {

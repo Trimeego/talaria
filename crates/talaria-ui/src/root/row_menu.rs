@@ -231,6 +231,8 @@ impl Root {
                     ),
                 ],
             ));
+            let agent = talaria_core::buddy::session_key(&self.model.read(cx).state.profile, &id);
+            sections.extend(self.character_section(&agent, cx));
             sections.push(Section::new(
                 None,
                 vec![Item::new(
@@ -244,8 +246,14 @@ impl Root {
                         if this.confirm_delete.as_deref() == Some(s3.as_str()) {
                             this.confirm_delete = None;
                             close(this);
-                            this.model.read(cx).dispatch(Action::Delete {
-                                session_id: s3.clone(),
+                            this.model.update(cx, |m, cx| {
+                                let agent = talaria_core::buddy::session_key(&m.state.profile, &s3);
+                                if m.buddy.config.assigned.contains_key(&agent) {
+                                    m.assign_character(&agent, None, cx);
+                                }
+                                m.dispatch(Action::Delete {
+                                    session_id: s3.clone(),
+                                });
                             });
                         } else {
                             this.confirm_delete = Some(s3.clone());
@@ -280,6 +288,7 @@ impl Root {
             Some(key.to_owned())
         };
         self.confirm_delete = None;
+        self.buddy_pick = None;
         cx.notify();
     }
 }

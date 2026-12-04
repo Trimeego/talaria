@@ -31,11 +31,13 @@ pub enum Panel {
     Usage,
     /// Pages, documents and dashboards sessions made (ADR 0016; a profile's, from its plugin).
     Artifacts,
+    /// The desk display that shows how agents are doing (ADR 0017; the app's, not a profile's).
+    Buddy,
 }
 
 impl Panel {
     /// Every screen, as the palette lists them.
-    pub const ALL: [Panel; 11] = [
+    pub const ALL: [Panel; 12] = [
         Panel::Inbox,
         Panel::Artifacts,
         Panel::Usage,
@@ -46,6 +48,7 @@ impl Panel {
         Panel::Providers,
         Panel::Machines,
         Panel::ModelIcons,
+        Panel::Buddy,
         Panel::Commands,
     ];
 
@@ -75,6 +78,7 @@ impl Panel {
             Panel::Providers => "Providers",
             Panel::Usage => "Usage",
             Panel::Artifacts => "Artifacts",
+            Panel::Buddy => "ESP Buddy",
         }
     }
 }
