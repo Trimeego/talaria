@@ -73,6 +73,9 @@ pub struct ProfileSaved {
     /// Whether old sessions were dismissed once when dismissals first applied (`projects::seed_dismissed`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub cards_seeded: bool,
+    /// Folder groups hidden from the Projects view, by id (`projects::Hidden`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub hidden_groups: std::collections::BTreeSet<String>,
     /// Sessions with a finished turn not looked at yet (`AppState::unseen`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub unseen: std::collections::BTreeSet<String>,

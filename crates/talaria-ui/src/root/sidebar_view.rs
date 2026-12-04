@@ -1059,6 +1059,28 @@ impl Root {
                 .danger(),
             );
         }
+        if p.is_auto && !p.is_home {
+            // Hermes keeps no record of a folder group, so there is nothing to remove: Talaria
+            // stops showing it. Undoable, so no confirmation.
+            let id = p.id.clone();
+            let name = p.name.clone();
+            own.push(Item::new(
+                format!("ph-{}", p.id),
+                "Hide from Projects",
+                cx.listener(move |this, _, _, cx| {
+                    close(this);
+                    this.model
+                        .read(cx)
+                        .dispatch(Action::HideGroup { id: id.clone() });
+                    this.show_toast(
+                        format!("{name} hidden from Projects"),
+                        Some(Action::ShowGroup { id: id.clone() }),
+                        cx,
+                    );
+                    cx.notify();
+                }),
+            ));
+        }
         let mut project = Section::new(Some("Project"), own);
         if showing_looks {
             project.extra = Some(self.appearance_pickers(p).into_any_element());
@@ -1481,9 +1503,11 @@ impl Root {
             return vec![muted_line("Loading projects…")];
         };
         if projects.is_empty() {
-            return vec![muted_line(
+            let mut out = vec![muted_line(
                 "No projects yet. Hermes groups sessions by the folder they work in.",
             )];
+            out.extend(self.hidden_group_lines(cx));
+            return out;
         }
         let mut out: Vec<AnyElement> = self.project_error_line(cx).into_iter().collect();
         for p in &projects {
@@ -1530,6 +1554,82 @@ impl Root {
                             model
                                 .read(cx)
                                 .dispatch(Action::EnterProject(Some(id.clone())))
+                        })
+                        .into_any_element(),
+                );
+            }
+        }
+        out.extend(self.hidden_group_lines(cx));
+        out
+    }
+
+    /// The folder groups hidden from the overview, behind one quiet line at its end: a click lists
+    /// them, and a click on one shows it again. Nothing when none is hidden.
+    fn hidden_group_lines(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let hidden: Vec<(String, String)> = self
+            .model
+            .read(cx)
+            .state
+            .hidden_projects
+            .iter()
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect();
+        if hidden.is_empty() {
+            return Vec::new();
+        }
+        let open = self.hidden_open;
+        let label = match hidden.len() {
+            1 => "1 hidden folder".to_owned(),
+            n => format!("{n} hidden folders"),
+        };
+        let mut out = vec![div()
+            .id("proj-hidden")
+            .cursor_pointer()
+            .px_3()
+            .py(px(4.))
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_xs()
+            .text_color(THEME.muted)
+            .hover(|d| d.text_color(THEME.text))
+            .child(icon(
+                if open {
+                    "chevron-down"
+                } else {
+                    "chevron-right"
+                },
+                12.,
+                THEME.muted,
+            ))
+            .child(label)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.hidden_open = !this.hidden_open;
+                cx.notify();
+            }))
+            .into_any_element()];
+        if open {
+            for (id, name) in hidden {
+                let model = self.model.clone();
+                out.push(
+                    div()
+                        .id(SharedString::from(format!("proj-unhide-{id}")))
+                        .cursor_pointer()
+                        .pl(px(34.))
+                        .pr_3()
+                        .py(px(4.))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(THEME.muted)
+                        .hover(|d| d.text_color(THEME.text))
+                        .child(div().flex_1().min_w_0().truncate().child(name))
+                        .child("Show")
+                        .on_click(move |_, _, cx| {
+                            model
+                                .read(cx)
+                                .dispatch(Action::ShowGroup { id: id.clone() })
                         })
                         .into_any_element(),
                 );

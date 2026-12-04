@@ -63,6 +63,10 @@ fn demo_projects(s: &mut talaria_core::app::AppState) {
     s.cards_seeded = true;
     // A dismissed session stays off Kraft's card (it is still listed inside the project).
     s.dismissed_sessions.insert("k5".into(), 2.0);
+    // `TALARIA_DEMO_HIDDEN=1`: the notes folder group is hidden (the overview's last line lists it).
+    if std::env::var_os("TALARIA_DEMO_HIDDEN").is_some() {
+        s.hidden_groups.insert("/Users/demo/notes".into());
+    }
     s.set_projects(&json!({ "active_id": "p_kraft", "projects": [
         node("p_kraft", "Kraft", json!("rocket"), json!("hsl(210 70% 60%)"), false, 6,
              json!([sess("ask", "Add retry to the uploader", 9.0), sess("bad", "Fix flaky CI test", 8.0),

@@ -152,6 +152,12 @@ pub fn parse_tree(v: &Value) -> (Vec<ProjectSummary>, Option<String>) {
         .filter_map(summary)
         .filter(|p| p.is_home || !p.is_auto || p.session_count > 0)
         .collect();
+    sort_overview(&mut all);
+    (all, s(v, "active_id"))
+}
+
+/// The overview's order: real projects by name, then automatic groups by recent activity, then Home.
+pub fn sort_overview(all: &mut [ProjectSummary]) {
     all.sort_by(|a, b| {
         let rank = |p: &ProjectSummary| (p.is_home, p.is_auto);
         rank(a).cmp(&rank(b)).then_with(|| {
@@ -162,7 +168,18 @@ pub fn parse_tree(v: &Value) -> (Vec<ProjectSummary>, Option<String>) {
             }
         })
     });
-    (all, s(v, "active_id"))
+}
+
+/// Folder groups the user hid from the Projects view, by id (the folder's path). Hermes makes such
+/// a group for any folder with sessions and keeps no record of it, so there is nothing to remove:
+/// like Hermes Desktop, Talaria remembers not to show it. A hidden folder stays hidden when new
+/// sessions start in it.
+pub type Hidden = std::collections::BTreeSet<String>;
+
+/// Whether `p` is a folder group the user hid. A real project is never hidden, so making a project
+/// of a hidden folder shows it again.
+pub fn is_hidden(p: &ProjectSummary, hidden: &Hidden) -> bool {
+    p.is_auto && !p.is_home && hidden.contains(&p.id)
 }
 
 /// A project from a `projects.project_sessions` result (`{"project": …}`), or None when the gateway

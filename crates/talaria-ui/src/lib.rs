@@ -295,6 +295,15 @@ pub enum Action {
     DismissAllFromCard {
         project_id: String,
     },
+    /// Hide a folder group (one Hermes makes by itself, with no record to remove) from the Projects
+    /// view. Talaria's own: nothing changes in Hermes.
+    HideGroup {
+        id: String,
+    },
+    /// Show a hidden folder group again (also Undo for hiding it).
+    ShowGroup {
+        id: String,
+    },
     /// Hide a scheduled job's run card in its project until the job runs again.
     DismissRun {
         job: String,

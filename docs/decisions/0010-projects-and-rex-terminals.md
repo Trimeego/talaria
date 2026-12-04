@@ -114,3 +114,20 @@ the next day dropped off its card as soon as three newer ones arrived. Now:
 - Moving a session that already landed in Home into a project is not possible yet. The shared gateway
   refuses `session.workspace.move` and `session.cwd.set` (-32601) in v0.23.5, though the contract lists
   both (Hermes's developer guide, "Refused").
+
+## Amendment (2026-12-03): folder groups can be hidden
+
+A folder group (`isAuto`) is not a project: Hermes builds it from the sessions whose folder it is and keeps
+no record of it, so `projects.delete` has nothing to remove and the ⋯ menu offered no way to get rid of one.
+The only way was to archive every session in the folder, and the next session there brought it back.
+
+- A folder group's ⋯ menu has **Hide from Projects** (real projects keep **Remove project…**). It is undoable
+  from the toast, so it asks for no confirmation.
+- Hiding is Talaria's own, as in Hermes Desktop (its dismissed auto projects): nothing changes in Hermes, and
+  the sessions stay in Recents and search. The ids (folder paths) are saved per profile
+  (`ProfileSaved.hidden_groups`) and are not forgotten when the folder has no sessions: a hidden folder
+  stays hidden when new sessions start in it.
+- `AppState::set_projects_at` keeps hidden groups out of `projects`, so the overview, the palette and every
+  other reader agree. Those Hermes still lists are kept in `hidden_projects` for the overview's last line,
+  "N hidden folders": a click lists them, and a click on one shows it again.
+- Only folder groups are hidden. Making a project of a hidden folder shows it, as a project.

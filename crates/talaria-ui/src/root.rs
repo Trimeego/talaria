@@ -181,6 +181,8 @@ pub struct Root {
     host_light: Option<(bool, u32, u32)>,
     /// A project the user clicked Remove on once; a second click within a few seconds removes it.
     confirm_project_delete: Option<String>,
+    /// Whether the Projects overview lists the hidden folder groups under its "hidden folders" line.
+    hidden_open: bool,
     /// The project whose New terminal menu (Terminal, Claude Code) is open.
     terminal_menu: Option<String>,
     _subs: Vec<Subscription>,
@@ -514,9 +516,13 @@ impl Root {
             composer,
             rename_box,
             project_name_box,
-            // `TALARIA_DEMO_MENU=project` opens the first demo project's editor, for screenshots.
-            project_menu: (std::env::var("TALARIA_DEMO_MENU").as_deref() == Ok("project"))
-                .then(|| "p_kraft".to_owned()),
+            // `TALARIA_DEMO_MENU=project` opens the first demo project's editor, for screenshots;
+            // `TALARIA_DEMO_MENU=folder` the demo folder group's.
+            project_menu: match std::env::var("TALARIA_DEMO_MENU").as_deref() {
+                Ok("project") => Some("p_kraft".to_owned()),
+                Ok("folder") => Some("/Users/demo/notes".to_owned()),
+                _ => None,
+            },
             // `TALARIA_DEMO_MENU=project` with `TALARIA_DEMO_APPEARANCE=1` also opens Appearance.
             project_appearance: std::env::var_os("TALARIA_DEMO_APPEARANCE")
                 .map(|_| "p_kraft".to_owned()),
@@ -534,6 +540,8 @@ impl Root {
             appearance_sub: None,
             host_light: None,
             confirm_project_delete: None,
+            // `TALARIA_DEMO_HIDDEN=1` lists the hidden folder groups, for screenshots.
+            hidden_open: std::env::var_os("TALARIA_DEMO_HIDDEN").is_some(),
             terminal_menu: None,
             terminal_views: Default::default(),
             terminal_focused: None,

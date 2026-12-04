@@ -299,6 +299,7 @@ impl Hub {
                 s.dismissed_runs = ps.dismissed_runs;
                 s.dismissed_sessions = ps.dismissed_sessions;
                 s.cards_seeded = ps.cards_seeded;
+                s.hidden_groups = ps.hidden_groups;
                 s.unseen = ps.unseen;
                 s.reply_counts = ps.reply_counts;
             }));
@@ -2632,6 +2633,16 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             let _ = ui.send(UiUpdate::new(move |s| {
                 s.dismiss_all_from_card(&project_id);
             }));
+            persist(&ui);
+        }
+        Action::HideGroup { id } => {
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.hide_group(&id);
+            }));
+            persist(&ui);
+        }
+        Action::ShowGroup { id } => {
+            let _ = ui.send(UiUpdate::new(move |s| s.show_group(&id)));
             persist(&ui);
         }
         Action::DismissRun { job, session_id } => {

@@ -354,6 +354,11 @@ pub struct AppState {
     pub dismissed_sessions: crate::projects::Dismissed,
     /// Whether long-idle sessions were dismissed once, when dismissals first applied to this profile.
     pub cards_seeded: bool,
+    /// Folder groups the user hid from the Projects view (saved per profile).
+    pub hidden_groups: crate::projects::Hidden,
+    /// The hidden folder groups Hermes listed in the last tree, for the "hidden folders" line that
+    /// shows them again. Never in `projects`.
+    pub hidden_projects: Vec<crate::projects::ProjectSummary>,
     /// Sessions whose finished turn the user has not looked at yet (saved per profile). Shown as
     /// "New reply" and counted on the badge until the session is looked at.
     pub unseen: std::collections::BTreeSet<String>,
@@ -424,6 +429,8 @@ impl AppState {
             dismissed_runs: Default::default(),
             dismissed_sessions: Default::default(),
             cards_seeded: false,
+            hidden_groups: Default::default(),
+            hidden_projects: Vec::new(),
             unseen: Default::default(),
             reply_counts: Default::default(),
             watching: false,
@@ -453,9 +460,46 @@ impl AppState {
             changed = true;
         }
         changed |= crate::projects::prune_dismissed(&list, &mut self.dismissed_sessions);
-        self.projects = Some(list);
+        let (hidden, shown) = list
+            .into_iter()
+            .partition(|p| crate::projects::is_hidden(p, &self.hidden_groups));
+        self.hidden_projects = hidden;
+        self.projects = Some(shown);
         self.active_project = active;
         changed
+    }
+
+    /// Hides a folder group from the Projects view, leaving it if the sidebar is inside. Nothing
+    /// changes in Hermes: the folder and its sessions stay. Returns false for anything that is not
+    /// a listed folder group (a real project is removed, not hidden).
+    pub fn hide_group(&mut self, id: &str) -> bool {
+        let Some(list) = self.projects.as_mut() else {
+            return false;
+        };
+        let Some(i) = list
+            .iter()
+            .position(|p| p.id == id && p.is_auto && !p.is_home)
+        else {
+            return false;
+        };
+        let p = list.remove(i);
+        self.hidden_groups.insert(p.id.clone());
+        self.hidden_projects.push(p);
+        if self.entered_project.as_deref() == Some(id) {
+            self.enter_project(None);
+        }
+        true
+    }
+
+    /// Shows a hidden folder group again (also Undo for hiding it).
+    pub fn show_group(&mut self, id: &str) {
+        self.hidden_groups.remove(id);
+        if let Some(i) = self.hidden_projects.iter().position(|p| p.id == id) {
+            let p = self.hidden_projects.remove(i);
+            let list = self.projects.get_or_insert_with(Vec::new);
+            list.push(p);
+            crate::projects::sort_overview(list);
+        }
     }
 
     /// Takes a session off its project's card until it has new activity.
@@ -670,6 +714,7 @@ impl AppState {
                     dismissed_runs: self.dismissed_runs.clone(),
                     dismissed_sessions: self.dismissed_sessions.clone(),
                     cards_seeded: self.cards_seeded,
+                    hidden_groups: self.hidden_groups.clone(),
                     unseen: self.unseen.clone(),
                     reply_counts: self.reply_counts.clone(),
                 },
@@ -1742,5 +1787,53 @@ mod tests {
         assert!(saved.cards_seeded && saved.dismissed_sessions.contains_key("fresh"));
         a.keep_on_card("fresh");
         assert_eq!(a.dismiss_all_from_card("p"), ["fresh", "stale"]);
+    }
+
+    #[test]
+    fn a_hidden_folder_group_stays_hidden_until_shown() {
+        let node = |id: &str, auto: bool, active: f64| {
+            serde_json::json!({ "id": id, "label": id, "isAuto": auto, "path": id,
+                "sessionCount": 1, "lastActive": active, "previewSessions": [] })
+        };
+        let tree = serde_json::json!({ "projects": [
+            node("p_1", false, 1.0), node("/w/old", true, 2.0), node("/w/busy", true, 3.0)
+        ]});
+        let names = |a: &AppState| -> Vec<String> {
+            let list = a.projects.iter().flatten();
+            list.map(|p| p.id.clone()).collect()
+        };
+        let mut a = AppState::new();
+        a.cards_seeded = true;
+        a.set_projects_at(&tree, 10.0);
+        assert_eq!(names(&a), ["p_1", "/w/busy", "/w/old"]);
+
+        assert!(
+            !a.hide_group("p_1"),
+            "a real project is removed, not hidden"
+        );
+        a.enter_project(Some("/w/old".into()));
+        assert!(a.hide_group("/w/old"));
+        assert_eq!(names(&a), ["p_1", "/w/busy"]);
+        assert_eq!(a.entered_project, None, "the sidebar leaves a hidden group");
+        assert_eq!(a.hidden_projects.len(), 1);
+
+        // Saved with the profile, and a later tree (new sessions in the folder) keeps it hidden.
+        let saved = a.persisted().profiles[&a.profile].clone();
+        assert!(saved.hidden_groups.contains("/w/old"));
+        let mut b = AppState::new();
+        b.cards_seeded = true;
+        b.hidden_groups = saved.hidden_groups;
+        b.set_projects_at(&tree, 10.0);
+        assert_eq!(names(&b), ["p_1", "/w/busy"]);
+        assert_eq!(b.hidden_projects[0].id, "/w/old");
+
+        // The same folder made a project is shown: only folder groups are hidden.
+        let adopted = serde_json::json!({ "projects": [node("/w/old", false, 2.0)] });
+        b.set_projects_at(&adopted, 10.0);
+        assert_eq!(names(&b), ["/w/old"]);
+
+        a.show_group("/w/old");
+        assert_eq!(names(&a), ["p_1", "/w/busy", "/w/old"], "back in its place");
+        assert!(a.hidden_groups.is_empty() && a.hidden_projects.is_empty());
     }
 }
