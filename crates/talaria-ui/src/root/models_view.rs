@@ -19,8 +19,8 @@ impl Root {
             return muted("Loading models…").into_any_element();
         };
         let mut page = div().flex().flex_col().gap_3().child(muted(
-            "Sessions can pick from the models ticked here. New sessions start with the default. Hermes's own \
-             menus, outside Talaria, still list everything.",
+            "Only the models you tick here can be picked, in sessions and scheduled tasks. New sessions start with \
+             the default. Hermes's own menus, outside Talaria, still list everything.",
         ));
         let default_name = options
             .providers
@@ -66,11 +66,35 @@ impl Root {
                 "No provider is connected. Connect one in Settings → Providers.",
             ));
         }
-        for p in &options.providers {
+        // Providers nothing is chosen from wait behind one line, unless nothing is chosen at all.
+        const MORE: &str = "*more";
+        let (mine, others): (Vec<_>, Vec<_>) = options.providers.iter().partition(|p| {
+            chosen.count(&p.slug, &p.models) > 0 || self.models_open.contains(&p.slug)
+        });
+        let show_others = mine.is_empty() || self.models_open.contains(MORE);
+        let (n_mine, n_others) = (mine.len(), others.len());
+        for (i, p) in mine.into_iter().chain(others).enumerate() {
+            if i == n_mine && n_mine > 0 {
+                let text = match (show_others, n_others) {
+                    (true, _) => "Fewer providers".to_owned(),
+                    (_, 1) => "1 more provider…".to_owned(),
+                    (_, n) => format!("{n} more providers…"),
+                };
+                page = page.child(link("models-more", text, THEME.link).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        if !this.models_open.remove(MORE) {
+                            this.models_open.insert(MORE.to_owned());
+                        }
+                        cx.notify();
+                    },
+                )));
+            }
+            if i >= n_mine && !show_others {
+                break;
+            }
             let open = self.models_open.contains(&p.slug);
             let n = chosen.count(&p.slug, &p.models);
-            let (s_open, s_all, s_only) = (p.slug.clone(), p.slug.clone(), p.slug.clone());
-            let opts = options.clone();
+            let (s_open, s_all) = (p.slug.clone(), p.slug.clone());
             let mut card = row_box().child(
                 div()
                     .flex()
@@ -103,7 +127,7 @@ impl Root {
                             )
                             .child(div().flex_none().text_xs().text_color(THEME.muted).child(
                                 match n {
-                                    0 => "hidden".to_owned(),
+                                    0 => "none".to_owned(),
                                     n if n == p.models.len() => format!("all {n}"),
                                     n => format!("{n} of {}", p.models.len()),
                                 },
@@ -116,16 +140,9 @@ impl Root {
                             })),
                     )
                     .child(
-                        link(format!("mh-{}", p.slug), "Only these", THEME.muted).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.choose_models(cx, |c| c.only(&s_only, &opts))
-                            }),
-                        ),
-                    )
-                    .child(
                         link(
                             format!("ma-{}", p.slug),
-                            if n == 0 { "Show" } else { "Hide" },
+                            if n == 0 { "Add all" } else { "Remove" },
                             THEME.link,
                         )
                         .on_click(cx.listener(move |this, _, _, cx| {

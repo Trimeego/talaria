@@ -85,18 +85,6 @@ impl Root {
             .map(|o| (o.model.clone(), o.provider.clone()))
             .unwrap_or_default();
 
-        let others_hidden = st.manage.cron_models.as_ref().is_some_and(|o| {
-            o.providers
-                .iter()
-                .any(|p| p.slug != CLAUDE_PROVIDER && st.models.count(&p.slug, &p.models) == 0)
-        });
-        // Only someone who made no choices has them made here.
-        let hides = if st.models.is_empty() {
-            "Other providers' models are then hidden from the model pickers (Settings → Models shows them again). "
-        } else {
-            ""
-        };
-
         let go = |id: &'static str, text: &'static str, panel: Panel, cx: &mut Context<Self>| {
             link(id, text, THEME.link)
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -109,19 +97,13 @@ impl Root {
             (Some(r), ..) => r.clone(),
             _ if remote => "Set this up on the machine this profile is on.".into(),
             _ if claude.ready() && provider == CLAUDE_PROVIDER => {
-                if others_hidden {
-                    "Connected. New sessions use your Claude subscription. Other providers' models are hidden; \
-                     Choose models below shows them."
-                        .into()
-                } else {
-                    "Connected. New sessions use your Claude subscription.".into()
-                }
+                "Connected. New sessions use your Claude subscription.".into()
             }
-            _ if claude.ready() => format!("Connected. New sessions use another provider. {hides}"),
+            _ if claude.ready() => "Connected. New sessions use another provider.".into(),
             (_, None, _) => "Checking…".into(),
             _ => format!(
                 "Talaria installs what is missing, opens Claude's sign-in, and makes it the default for new \
-                 sessions. {hides}{CLAUDE_BILLING}"
+                 sessions. {CLAUDE_BILLING}"
             ),
         };
         let mut claude_do = vec![];

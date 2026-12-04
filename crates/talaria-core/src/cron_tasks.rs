@@ -98,14 +98,10 @@ pub fn preset(id: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|p| p.id == id)
 }
 
-/// A model or provider id: model ids carry `/`, `:`, `.`, `@` and `+` (`openrouter/anthropic/x`,
-/// `qwen3:8b`).
+/// A model or provider id. It goes to Hermes inside JSON, so any printable name will do
+/// (`openrouter/anthropic/x`, `qwen3:8b`, `claude-opus-5-5[1m]`).
 pub fn plain_model(m: &str) -> bool {
-    !m.is_empty()
-        && m.len() <= 200
-        && !m.starts_with('-')
-        && m.bytes()
-            .all(|c| c.is_ascii_alphanumeric() || b"-_./:@+".contains(&c))
+    !m.is_empty() && m.len() <= 200 && !m.starts_with('-') && !m.chars().any(char::is_control)
 }
 
 /// A job id as Hermes makes them (hex), or a plain name: it goes into a URL path.
@@ -438,11 +434,20 @@ mod tests {
     }
 
     #[test]
+    fn a_long_context_model_can_be_picked() {
+        let b = update_body(&JobEdit {
+            model: Some(("sub".into(), "claude-opus-5-5[1m]".into())),
+            ..Default::default()
+        });
+        assert!(b.unwrap().to_string().contains("claude-opus-5-5[1m]"));
+    }
+
+    #[test]
     fn unsafe_values_are_refused() {
         let with = |e: JobEdit| update_body(&e);
         assert_eq!(
             with(JobEdit {
-                model: Some(("x".into(), "m; id".into())),
+                model: Some(("x".into(), "m\nid".into())),
                 ..Default::default()
             }),
             Err(EditError::Model)

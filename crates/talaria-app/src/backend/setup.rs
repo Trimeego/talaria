@@ -231,13 +231,7 @@ async fn run(sup: &Supervisor, ui: &Ui, id: u64) -> Result<(), String> {
         false,
     )
     .await?;
-    // A team on a subscription should not land on a model billed by use: hide the others, unless the
-    // user already chose.
-    let _ = ui.send(UiUpdate::new(|s| {
-        if let Some(o) = &s.manage.cron_models {
-            s.models.prefer(ob::CLAUDE_PROVIDER, o);
-        }
-    }));
+    let _ = ui.send(UiUpdate::new(|s| s.models.set_up(ob::CLAUDE_PROVIDER)));
     super::persist(ui);
     Ok(())
 }

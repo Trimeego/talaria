@@ -20,6 +20,23 @@ pub fn job_key(row: &SessionRow) -> String {
     parsed.unwrap_or_else(|| format!("title:{}", row.title))
 }
 
+/// A run's title until Hermes gives it one, in the words Hermes uses: the task's name and when it
+/// started (`local`: month 1–12, day, hour, minute).
+pub fn run_title(task: &str, local: (u32, u32, u32, u32)) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let (month, day, hour, minute) = local;
+    let name: Vec<&str> = task.split_whitespace().collect();
+    let name: String = name.join(" ").chars().take(60).collect();
+    let name = match name.trim() {
+        "" => "Scheduled task",
+        n => n,
+    };
+    let month = MONTHS[(month.clamp(1, 12) - 1) as usize];
+    format!("{name} · {month} {day:02} {hour:02}:{minute:02}")
+}
+
 /// The cards to show for a project with these folders: one per job, its newest finished run, newest
 /// first, leaving out a run the user dismissed. `dismissed` maps a job to the run dismissed last.
 pub fn cards<'a>(
@@ -76,6 +93,18 @@ mod tests {
             message_count: 2,
             source: Some("cron".into()),
         }
+    }
+
+    #[test]
+    fn a_running_run_is_titled_as_hermes_will() {
+        assert_eq!(
+            run_title("Morning  Report", (12, 4, 9, 5)),
+            "Morning Report · Dec 04 09:05"
+        );
+        assert_eq!(
+            run_title(" ", (1, 1, 0, 0)),
+            "Scheduled task · Jan 01 00:00"
+        );
     }
 
     #[test]

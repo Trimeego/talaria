@@ -333,7 +333,14 @@ impl Root {
                         }
                     }
                 }
-                d.child(list)
+                d.child(
+                    list.child(
+                        div()
+                            .px_3()
+                            .py_2()
+                            .child(muted_text("Settings → Models chooses what is listed here.")),
+                    ),
+                )
             });
 
         let body = div()

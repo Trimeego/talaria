@@ -470,6 +470,7 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             ],
         });
         s.manage.cron_models = s.model_options.clone();
+        s.models.set_provider("anthropic", true);
     }));
 
     // A failed session and a working one, so the sidebar shows their markers.

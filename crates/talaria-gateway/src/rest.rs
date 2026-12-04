@@ -270,6 +270,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("post", "/api/cron/jobs"),
     ("put", "/api/cron/jobs/{job_id}"),
     ("delete", "/api/cron/jobs/{job_id}"),
+    ("get", "/api/cron/jobs/{job_id}/runs"),
     ("post", "/api/cron/jobs/{job_id}/pause"),
     ("post", "/api/cron/jobs/{job_id}/resume"),
     ("post", "/api/cron/jobs/{job_id}/trigger"),

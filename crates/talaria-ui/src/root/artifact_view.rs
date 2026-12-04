@@ -112,7 +112,8 @@ impl Root {
             || self.artifact_menu
             || self.toast.is_some()
             || self.session_menu_open.is_some()
-            || self.picker_for.is_some()
+        // Not `picker_for`: a model picker is drawn in its own session, never over an artifact, and one left
+        // open there kept every artifact blank.
     }
 
     /// The web view's content for the shown artifact, preparing the page once per version.
@@ -407,11 +408,9 @@ impl Root {
                             WebBody::Pdf { key, bytes } => Content::Pdf { key, bytes },
                         };
                         let state = pane.borrow_mut().show(window, bounds, &content, dark);
-                        if state == web_view::State::Preparing {
-                            window.refresh();
-                        }
-                        if demo_check(&pane, window) {
-                            window.refresh();
+                        // gpui ignores a refresh asked for while it draws: ask for the next frame.
+                        if demo_check(&pane, window) || state == web_view::State::Preparing {
+                            window.on_next_frame(|w, _| w.refresh());
                         }
                     },
                 )

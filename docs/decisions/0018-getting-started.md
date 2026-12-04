@@ -10,14 +10,13 @@ than API keys, see only the models their team uses, and know where to get help.
 ## Decision
 
 - **Selectable models are Talaria's,** kept per profile. Hermes can only exclude whole providers, and does so
-  everywhere. A provider the user has not touched offers everything, so a new one shows up; a session's own model
-  never leaves its picker. Hermes's own `/model` list is unchanged. The default for new sessions is Hermes's
+  everywhere. Nothing is offered until the user ticks it (amended 2026-12-04: at first everything was); a session's own
+  model never leaves its picker. Hermes's own `/model` list is unchanged. The default for new sessions is Hermes's
   (`POST /api/model/set`); when Hermes asks for a confirmation the user gives it, never Talaria.
 - **The Claude subscription uses Hermes's official plugin,** from its catalog at the pinned commit, after the
   billing note is on screen and the user clicks. Talaria installs Claude Code and opens its sign-in in a visible
-  terminal, waits for `claude auth status`, then adds the plugin and makes it the default. If the user has
-  made no model choices, the other providers' models are hidden, so nobody lands on one billed by use by accident;
-  Settings → Models shows them again. An API key login does
+  terminal, waits for `claude auth status`, then adds the plugin and makes it the default. Its models
+  are then offered in the pickers. An API key login does
   not count as a subscription. Talaria reads no credential.
 - **Get started is a checklist of what is true,** not a wizard: it shows once when Hermes first answers, can be
   left at any point, and stays in Settings and the Help menu.

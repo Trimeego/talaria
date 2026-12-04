@@ -68,6 +68,9 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Artifacts no longer stay blank when a model picker was left open or nothing else redraws the window (reported 2026-12-04).
+- A scheduled run shows once, named by its task and start time while it runs (requested 2026-12-04).
+- Models are opt-in (requested 2026-12-04): nothing is offered until ticked in Settings → Models; scheduled tasks accept names like `model[1m]`.
 - Performance review (requested 2026-12-04): long conversations draw only what is near the visible part, working marks no longer redraw the window 60 times a second, terminal output is drawn at most 40 times a second, old idle conversations are released.
 - **Getting a team's developers started** (requested 2026-12-04): Settings → Models, the Claude subscription set up
   from Get started, a tour, `talaria mcp`, and an install script (ADR 0018).

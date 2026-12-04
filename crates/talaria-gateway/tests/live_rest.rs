@@ -52,6 +52,24 @@ async fn status_and_tasks_over_rest() {
     assert!(status["version"].as_str().is_some_and(|v| !v.is_empty()));
     let jobs = rest.get("/api/cron/jobs").await.unwrap();
     assert!(jobs.is_array(), "{jobs}");
+    // A model's name may carry brackets (the long-context ones do), as the Edit panel sends it.
+    let made = rest
+        .send(
+            "POST",
+            "/api/cron/jobs",
+            Some(
+                &serde_json::json!({ "name": "brackets", "prompt": "x", "schedule": "0 9 1 1 *" }),
+            ),
+        )
+        .await
+        .unwrap();
+    let path = format!("/api/cron/jobs/{}", made["id"].as_str().expect("a job id"));
+    let pick = serde_json::json!({ "updates": { "model": "claude-opus-5-5[1m]", "provider": "anthropic" } });
+    let changed = rest.send("PUT", &path, Some(&pick)).await;
+    let listed = rest.get("/api/cron/jobs").await.unwrap();
+    rest.send("DELETE", &path, None).await.unwrap();
+    assert!(changed.is_ok(), "{changed:?}");
+    assert!(listed.to_string().contains("claude-opus-5-5[1m]"));
     // A path outside the API is refused before anything is sent.
     assert!(matches!(
         rest.get("/openapi.json").await,

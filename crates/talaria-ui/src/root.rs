@@ -1071,7 +1071,7 @@ impl Root {
         let tint_changed = crate::theme::set_tint(tint.index());
         if crate::theme::set_light(light) || tint_changed {
             // Views drawn from a cache this frame catch up on the next one.
-            window.refresh();
+            window.on_next_frame(|w, _| w.refresh());
         }
         // Talaria's terminal host answers programs that ask whether the screen is light or dark, or
         // what its colours are; it may still hold the last run's answer, so it hears on the first
@@ -2357,7 +2357,7 @@ impl Root {
                     div()
                         .text_xs()
                         .text_color(THEME.muted)
-                        .child("This profile lists no models."),
+                        .child("No models chosen yet."),
                 )
             }
             Some(o) => {
@@ -2406,7 +2406,23 @@ impl Root {
                 }
             }
         }
-        col.into_any_element()
+        col.child(
+            div()
+                .id("picker-choose")
+                .cursor_pointer()
+                .pt_2()
+                .text_xs()
+                .text_color(THEME.link)
+                .child("Choose models…")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.picker_for = None;
+                    this.model
+                        .read(cx)
+                        .dispatch(Action::ShowPanel(Some(talaria_core::manage::Panel::Models)));
+                    cx.notify();
+                })),
+        )
+        .into_any_element()
     }
 
     /// The main area: the main pane alone, or with the terminal's place beside it or below it.

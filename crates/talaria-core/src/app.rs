@@ -316,6 +316,8 @@ pub struct AppState {
     pub sessions: Vec<SessionRow>,
     /// Scheduled-task sessions the last refresh returned. Not shown in Recents; for a Scheduled view.
     pub scheduled: Vec<SessionRow>,
+    /// Titles of runs Hermes has not titled yet (it does when a run ends), by session.
+    pub run_titles: HashMap<String, String>,
     /// Sessions only the hidden listing returns: archived (or otherwise hidden) by the user.
     pub archived: Vec<SessionRow>,
     /// This profile's projects (overview order), once `projects.tree` answered; and its active one.
@@ -425,6 +427,7 @@ impl AppState {
             listed: false,
             sessions: Vec::new(),
             scheduled: Vec::new(),
+            run_titles: HashMap::new(),
             archived: Vec::new(),
             projects: None,
             active_project: None,
@@ -685,10 +688,9 @@ impl AppState {
             return false;
         }
         self.listed = true;
-        let mut seen: std::collections::HashSet<&str> =
-            live.iter().map(|r| r.session_id.as_str()).collect();
-        let mut all: Vec<SessionRow> = live.iter().map(SessionRow::from).collect();
-        for r in stored {
+        let mut seen = std::collections::HashSet::new();
+        let mut all: Vec<SessionRow> = Vec::new();
+        for r in live.iter().chain(stored) {
             if seen.insert(r.session_id.as_str()) {
                 all.push(SessionRow::from(r));
             }
@@ -699,11 +701,21 @@ impl AppState {
             .filter(|r| !visible.contains(r.session_id.as_str()))
             .map(SessionRow::from)
             .collect();
+        // A run in neither list for a moment (it moves from live to stored) is still not a conversation.
+        let was_run: Vec<String> = self.scheduled.drain(..).map(|r| r.session_id).collect();
         self.scheduled = all.iter().filter(|r| r.is_scheduled()).cloned().collect();
+        self.title_runs();
         // The first time runs are listed, they count as seen: only later runs are new.
         if self.inbox_seen.is_none() {
             self.inbox_seen = crate::manage::newest(&self.scheduled);
         }
+        // Runs and other background sessions have their own places, open or not.
+        let background: std::collections::HashSet<String> = all
+            .iter()
+            .filter(|r| !r.is_recent())
+            .map(|r| r.session_id.clone())
+            .chain(was_run)
+            .collect();
         let mut next: Vec<SessionRow> = all.into_iter().filter(SessionRow::is_recent).collect();
         for r in &mut next {
             if let Some(v) = self.open.get(&r.session_id) {
@@ -715,7 +727,7 @@ impl AppState {
         }
         // Keep an open session the list did not return (limit, filter) rather than losing it.
         for (id, v) in &self.open {
-            if !next.iter().any(|r| &r.session_id == id) {
+            if !background.contains(id) && !next.iter().any(|r| &r.session_id == id) {
                 if let Some(old) = self.sessions.iter().find(|r| &r.session_id == id) {
                     next.push(old.clone());
                 } else {
@@ -745,6 +757,31 @@ impl AppState {
         self.note_replies(&next);
         self.sessions = next;
         true
+    }
+
+    /// Names the runs Hermes has not titled yet, in the Inbox and where they are open.
+    pub fn title_runs(&mut self) {
+        let rows = &self.scheduled;
+        self.run_titles
+            .retain(|id, _| rows.iter().any(|r| &r.session_id == id));
+        for r in &mut self.scheduled {
+            if r.title.is_empty() {
+                if let Some(t) = self.run_titles.get(&r.session_id) {
+                    r.title = t.clone();
+                }
+            }
+            if let Some(v) = self.open.get_mut(&r.session_id) {
+                if !r.title.is_empty() {
+                    v.title = Some(r.title.clone());
+                }
+            }
+        }
+    }
+
+    /// The runs with no title yet.
+    pub fn untitled_runs(&self) -> Vec<String> {
+        let untitled = self.scheduled.iter().filter(|r| r.title.is_empty());
+        untitled.map(|r| r.session_id.clone()).collect()
     }
 
     /// Messages still to be (re)sent in any session. Persisted so a force-quit cannot lose or duplicate one.
@@ -1724,6 +1761,32 @@ mod tests {
         );
         assert_eq!(a.scheduled.len(), 1);
         assert_eq!(a.scheduled[0].session_id, "nightly");
+    }
+
+    #[test]
+    fn an_open_run_shows_once_and_has_a_name_while_it_runs() {
+        let mut a = AppState::new();
+        let mut run = row("run", "", 1.0, true);
+        run.source = Some("cron".into());
+        a.session_mut("run"); // the user opened it, or it said something
+        let g = a.begin_list_refresh();
+        a.apply_list(g, &[run.clone()]);
+        assert!(a.sessions.is_empty(), "not in Recents as well");
+        assert_eq!(a.untitled_runs(), ["run"]);
+        a.run_titles
+            .insert("run".into(), "Morning Report · Dec 04 15:18".into());
+        a.title_runs();
+        assert_eq!(a.scheduled[0].title, "Morning Report · Dec 04 15:18");
+        assert_eq!(a.open["run"].title, Some(a.scheduled[0].title.clone()));
+        // Between the live and the stored list it is in neither.
+        let g = a.begin_list_refresh();
+        a.apply_list(g, &[]);
+        assert!(a.sessions.is_empty());
+        // Hermes's own title wins once there is one.
+        run.title = "Morning Report · Dec 04 15:19".into();
+        let g = a.begin_list_refresh();
+        a.apply_list(g, &[run]);
+        assert_eq!(a.scheduled[0].title, "Morning Report · Dec 04 15:19");
     }
 
     #[test]

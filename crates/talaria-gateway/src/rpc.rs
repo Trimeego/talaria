@@ -45,7 +45,8 @@ impl EventFrame {
         Some(Self {
             kind: s("type")?,
             payload: o.get("payload").cloned().unwrap_or(Value::Null),
-            session_id: s("session_id"),
+            // A notice about no session (`sessions.changed`) carries an empty one.
+            session_id: s("session_id").filter(|id| !id.is_empty()),
             seq: n("seq"),
             replay_epoch: s("replay_epoch"),
             authority_epoch: n("authority_epoch"),

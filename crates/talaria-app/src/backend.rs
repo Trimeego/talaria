@@ -1540,8 +1540,79 @@ async fn refresh_list(sup: &Supervisor, ui: &Ui) {
             }
         }
     }));
+    name_runs(sup, ui).await;
     // Projects group the same sessions, so they follow every list refresh.
     refresh_projects(sup, ui).await;
+}
+
+/// Names the runs Hermes has not titled yet, from the tasks they belong to.
+async fn name_runs(sup: &Supervisor, ui: &Ui) {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let _ = ui.send(UiUpdate::new(move |s| drop(tx.send(s.untitled_runs()))));
+    let untitled = rx.await.unwrap_or_default();
+    let Ok(rest) = rest(ui, sup) else { return };
+    if untitled.is_empty() {
+        return;
+    }
+    let Ok(jobs) = rest.get("/api/cron/jobs").await else {
+        return;
+    };
+    let mut titles = std::collections::HashMap::new();
+    for j in jobs.as_array().into_iter().flatten() {
+        let id = j["id"].as_str().unwrap_or_default();
+        let Ok(path) = talaria_core::cron_tasks::job_path(id, "/runs?limit=20") else {
+            continue;
+        };
+        let Ok(v) = rest.get(&path).await else {
+            continue;
+        };
+        for r in v["runs"].as_array().into_iter().flatten() {
+            let sid = r["id"].as_str().unwrap_or_default();
+            if let (true, Some(at)) = (
+                untitled.iter().any(|u| u == sid),
+                r["started_at"].as_f64().and_then(local_time),
+            ) {
+                let name = j["name"].as_str().unwrap_or_default();
+                titles.insert(sid.to_owned(), talaria_core::job_cards::run_title(name, at));
+            }
+        }
+        if titles.len() == untitled.len() {
+            break;
+        }
+    }
+    let _ = ui.send(UiUpdate::new(move |s| {
+        s.run_titles.extend(titles);
+        // A finished run whose task is gone gets no better name: do not ask again each refresh.
+        for r in s
+            .scheduled
+            .iter()
+            .filter(|r| !r.running && r.title.is_empty())
+        {
+            if untitled.contains(&r.session_id) {
+                s.run_titles
+                    .entry(r.session_id.clone())
+                    .or_insert_with(|| "Scheduled task".into());
+            }
+        }
+        s.title_runs();
+    }));
+}
+
+/// Month, day, hour and minute of a Unix time, in this Mac's time zone.
+fn local_time(at: f64) -> Option<(u32, u32, u32, u32)> {
+    let t = at as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: both pointers are to live values of the right types.
+    if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
+        return None;
+    }
+    let n = |v: libc::c_int| u32::try_from(v).ok();
+    Some((
+        n(tm.tm_mon)? + 1,
+        n(tm.tm_mday)?,
+        n(tm.tm_hour)?,
+        n(tm.tm_min)?,
+    ))
 }
 
 const PROJECTS_TIMEOUT: Duration = Duration::from_secs(30);
@@ -2082,7 +2153,10 @@ async fn load_models(sup: &Supervisor, ui: &Ui) {
     {
         Ok(r) => {
             let o = talaria_core::app::ModelOptions::from_result(&r);
-            let _ = ui.send(UiUpdate::new(move |s| s.manage.cron_models = Some(o)));
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.models.adopt(&o);
+                s.manage.cron_models = Some(o)
+            }));
         }
         Err(e) => tracing::warn!("model.options without a session: {e}"),
     }
@@ -2826,7 +2900,10 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             {
                 Ok(r) => {
                     let o = talaria_core::app::ModelOptions::from_result(&r);
-                    let _ = ui.send(UiUpdate::new(move |s| s.model_options = Some(o)));
+                    let _ = ui.send(UiUpdate::new(move |s| {
+                        s.models.adopt(&o);
+                        s.model_options = Some(o)
+                    }));
                 }
                 Err(e) => tracing::warn!("model.options: {e}"),
             }
@@ -3496,5 +3573,92 @@ mod tool_run_tests {
             .unwrap();
         drain(&mut rx, &mut view);
         assert!(!view.runs.contains_key(&key), "{:?}", view.runs.get(&key));
+    }
+}
+
+#[cfg(test)]
+mod live_run_tests {
+    use super::*;
+
+    /// A task run by hand, opened while it runs: one run in the Inbox with its task's name, nothing
+    /// in Recents. Needs a model that answers (see `scripts/stub_llm.py`).
+    #[tokio::test]
+    #[ignore = "needs hermes and a prepared temp HERMES_HOME"]
+    async fn a_run_shows_once_by_its_tasks_name() {
+        let home = std::env::var("TALARIA_TEST_HERMES_HOME").expect("a temp Hermes home");
+        assert!(!home.starts_with(&(std::env::var("HOME").unwrap() + "/.hermes")));
+        let (sup, mut msgs) = Supervisor::spawn(
+            talaria_gateway::connector::WsConnector {
+                attacher: talaria_gateway::attach::LocalAttacher::default(),
+            },
+            Default::default(),
+        );
+        while !matches!(
+            msgs.recv().await.expect("a connection"),
+            Msg::State(ConnState::Connected { .. })
+        ) {}
+        let tickets = Arc::new(talaria_gateway::rest::Tickets::local(None).unwrap());
+        TICKETS
+            .lock()
+            .unwrap()
+            .insert("default".into(), ("default".into(), tickets));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let ui = Ui::new(tx, "default");
+        let state = Arc::new(std::sync::Mutex::new(AppState::new()));
+        let s2 = state.clone();
+        tokio::spawn(async move {
+            while let Some(u) = rx.recv().await {
+                if let UiUpdate::State { apply, .. } = u {
+                    apply(&mut s2.lock().unwrap());
+                }
+            }
+        });
+        refresh_list(&sup, &ui).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let before: Vec<String> = {
+            let s = state.lock().unwrap();
+            s.scheduled.iter().map(|r| r.session_id.clone()).collect()
+        };
+        let api = rest(&ui, &sup).unwrap();
+        let body =
+            serde_json::json!({ "name": "Live check", "prompt": "hi", "schedule": "0 9 1 1 *" });
+        let job = api
+            .send("POST", "/api/cron/jobs", Some(&body))
+            .await
+            .unwrap();
+        let path = format!("/api/cron/jobs/{}", job["id"].as_str().unwrap());
+        let (trigger, at) = (rest(&ui, &sup).unwrap(), format!("{path}/trigger"));
+        let run = tokio::spawn(async move {
+            let wait = Duration::from_secs(120);
+            trigger.send_within("POST", &at, None, wait).await.is_ok()
+        });
+        let (mut seen, mut opened) = (Vec::new(), false);
+        while !run.is_finished() {
+            while let Ok(m) = msgs.try_recv() {
+                state.lock().unwrap().apply(m);
+            }
+            refresh_list(&sup, &ui).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let mine = {
+                let s = state.lock().unwrap();
+                let twice = |r: &&talaria_core::app::SessionRow| {
+                    s.sessions.iter().any(|x| x.session_id == r.session_id)
+                };
+                assert!(!s.scheduled.iter().any(|r| twice(&r)), "also in Recents");
+                let new = |r: &&talaria_core::app::SessionRow| !before.contains(&r.session_id);
+                let mine = s.scheduled.iter().filter(|r| r.running).find(new);
+                mine.map(|r| (r.session_id.clone(), r.title.clone()))
+            };
+            let Some((id, title)) = mine else { continue };
+            seen.push(title);
+            if !opened {
+                opened = true;
+                open(&sup, &ui, &id).await;
+            }
+        }
+        api.send("DELETE", &path, None).await.unwrap();
+        assert!(run.await.unwrap() && opened);
+        println!("{seen:?}");
+        assert!(seen.iter().all(|t| t.starts_with("Live check · ")));
     }
 }

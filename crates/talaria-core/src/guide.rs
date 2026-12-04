@@ -69,7 +69,7 @@ pub const TOPICS: &[Topic] = &[
     step("artifacts", "Things agents make for you", Spot::Main, Some(Panel::Artifacts),
         "Ask a session for a page, a document or a dashboard and it opens here. Pin the ones you use often."),
     step("models", "Models", Spot::Main, Some(Panel::Models),
-        "Tick the models your sessions can pick from, and choose the one new sessions start with."),
+        "Nothing is offered until you tick it. Tick the models your sessions and scheduled tasks can pick from, and choose the one new sessions start with."),
     step("help", "When something is wrong", Spot::Settings, None,
         "⌘K finds any screen or session by name, and ⌘, opens Settings. Settings → Get started checks your setup and repairs what it can. The Help menu reports an issue. You can also just ask a session: with Talaria's helper turned on, it knows how the app works."),
     ask("providers", "Connecting a model provider",
