@@ -413,6 +413,16 @@ impl Root {
                             },
                         )),
                     )
+                    .child(item("editor", "Editor…".into(), None).on_click(cx.listener(
+                        |this, _, window, cx| {
+                            this.title_menu = None;
+                            this.model
+                                .read(cx)
+                                .dispatch(Action::ShowPanel(Some(Panel::Editor)));
+                            this.editor_box.update(cx, |c, _| c.focus(window));
+                            cx.notify();
+                        },
+                    )))
                     .child(
                         item("buddy", "ESP Buddy…".into(), None).on_click(cx.listener(
                             |this, _, _, cx| {
@@ -971,37 +981,51 @@ impl Root {
             }
         }
 
-        // Open the folder in a code editor: only editors installed on this Mac, and only for a
-        // profile on this Mac (a remote profile's folders are not here).
+        // Open the folder in the user's editor (or choose one), only for a profile on this Mac (a
+        // remote profile's folders are not here).
         let mut open = Vec::new();
         if let (Some(path), true) = (p.path.clone(), local) {
-            for (editor, app) in talaria_core::code_editors::installed_here() {
-                let path = path.clone();
-                open.push(Item::new(
-                    format!("pe-{}-{}", editor.app, p.id),
-                    format!("Open in {}", editor.label),
-                    cx.listener(move |this, _, _, cx| {
+            let id = format!("pe-{}", p.id);
+            open.push(match self.model.read(cx).editor.program.clone() {
+                None => Item::new(
+                    id,
+                    "Set editor",
+                    cx.listener(move |this, _, window, cx| {
                         close(this);
-                        let (app, path) = (app.clone(), path.clone());
-                        let task = cx.background_executor().spawn(async move {
-                            std::process::Command::new("/usr/bin/open")
-                                .arg("-a")
-                                .arg(&app)
-                                .arg(&path)
-                                .status()
-                                .is_ok_and(|s| s.success())
-                        });
-                        cx.spawn(async move |this, cx| {
-                            if !task.await {
-                                let text = format!("{} could not open the folder.", editor.label);
-                                let _ = this.update(cx, |this, cx| this.show_toast(text, None, cx));
-                            }
-                        })
-                        .detach();
+                        this.model
+                            .read(cx)
+                            .dispatch(Action::ShowPanel(Some(Panel::Editor)));
+                        this.editor_box.update(cx, |c, _| c.focus(window));
                         cx.notify();
                     }),
-                ));
-            }
+                ),
+                Some(program) => {
+                    let name = talaria_core::code_editors::label(&program);
+                    Item::new(
+                        id,
+                        format!("Open in {name}"),
+                        cx.listener(move |this, _, _, cx| {
+                            close(this);
+                            let (program, path) = (program.clone(), path.clone());
+                            let task = cx.background_executor().spawn(async move {
+                                talaria_core::code_editors::open(&program, path.as_ref())
+                            });
+                            let name = name.clone();
+                            cx.spawn(async move |this, cx| {
+                                if !task.await {
+                                    let text = format!(
+                                        "{name} could not open the folder. Check Settings → Editor."
+                                    );
+                                    let _ =
+                                        this.update(cx, |this, cx| this.show_toast(text, None, cx));
+                                }
+                            })
+                            .detach();
+                            cx.notify();
+                        }),
+                    )
+                }
+            });
         }
         sections.push(Section::new(None, open));
 
@@ -1603,15 +1627,9 @@ impl Root {
             for s in &shown {
                 out.push(self.project_session_line(s, 14., cx));
             }
-            // Terminals with something to say (working, waiting, failed, finished) show here too, and
-            // the one in the main pane.
+            // Every open terminal, idle ones too: one that finished must not get lost.
             for t in self.terminals_of(&p.id, cx) {
-                let m = self.model.read(cx);
-                let quiet = m.rex.activity(&t) == talaria_core::terminals::TerminalActivity::Idle
-                    && m.shown_terminal() != Some(t.block_id.as_str());
-                if !quiet {
-                    out.push(self.terminal_line(&t, 14., p.path.as_deref(), cx));
-                }
+                out.push(self.terminal_line(&t, 14., p.path.as_deref(), cx));
             }
             let more = p.session_count as usize;
             if more > shown.len() {

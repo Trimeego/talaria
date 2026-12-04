@@ -150,6 +150,8 @@ pub struct Root {
     /// The ESP Buddy's address, the row of its table being edited (and whose expression is being
     /// picked: 0 the first, then the steps), and the agent whose character is being picked.
     buddy_url: Entity<Composer>,
+    /// The program typed on Settings → Editor.
+    editor_box: Entity<Composer>,
     buddy_edit: Option<(talaria_core::buddy::Mood, Option<usize>)>,
     buddy_pick: Option<String>,
     machine_hermes: Entity<Composer>,
@@ -283,6 +285,7 @@ impl Root {
         let palette_box = cx.new(|cx| Composer::new(cx, "Type a command, a session or a screen"));
         let cron_name = cx.new(|cx| Composer::new(cx, "Morning summary"));
         let machine_name = cx.new(|cx| Composer::new(cx, "Lab box"));
+        let editor_box = cx.new(|cx| Composer::new(cx, "code, zed, or a full path"));
         let buddy_url = cx.new(|cx| Composer::new(cx, "espbuddy.local"));
         let machine_alias = cx.new(|cx| Composer::new(cx, "lab, or me@lab.example.com"));
         let machine_hermes = cx.new(|cx| Composer::new(cx, "hermes (on the login PATH)"));
@@ -519,6 +522,13 @@ impl Root {
                 }
             }));
         }
+        subs.push(
+            cx.subscribe(&editor_box, |this, _, ev: &ComposerEvent, cx| {
+                if matches!(ev, ComposerEvent::Submit(_)) {
+                    this.save_editor(cx);
+                }
+            }),
+        );
         subs.push(cx.subscribe(&buddy_url, |this, _, ev: &ComposerEvent, cx| {
             if matches!(ev, ComposerEvent::Submit(_)) {
                 this.connect_buddy(cx);
@@ -625,6 +635,7 @@ impl Root {
             machine_name,
             machine_alias,
             buddy_url,
+            editor_box,
             // `TALARIA_DEMO=buddy` shows one row of the table open.
             buddy_edit: (std::env::var("TALARIA_DEMO").as_deref() == Ok("buddy"))
                 .then_some((talaria_core::buddy::Mood::Approval, None)),

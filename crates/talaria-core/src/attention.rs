@@ -162,7 +162,7 @@ pub fn terminals(
         .map(|t| {
             let place = owner
                 .get(&t.block_id)
-                .and_then(|id| projects.iter().find(|p| &p.id == id))
+                .and_then(|id| projects.iter().find(|p| &p.id == id && !p.is_home))
                 .map(|p| p.name.clone())
                 .or_else(|| {
                     t.cwd

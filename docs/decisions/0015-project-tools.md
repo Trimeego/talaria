@@ -71,3 +71,11 @@ is logged. When such a line, or a failure's last line, says the program is out o
 pinned copy is when that copy has the program's name, so the copy Talaria calls is the one replaced;
 otherwise into the install folder. Matching words, not a runner's exact message, keeps runner specifics out
 of the repo.
+
+## Amendment: the editor is the user's program (2026-12-04)
+
+"Open in <editor>" no longer comes from a built-in list of editors. The user names one program on Settings →
+Editor… (`code`, `zed`, or a full path); until then the menu item says "Set editor" and opens that screen. A
+name is looked up once, when saved, through the login shell (an app opened from the Finder lacks the user's
+PATH), and the absolute path is kept in `Persisted.editor`. It is called with the folder as its only argument,
+without a shell. No options: a wrapper script covers those.

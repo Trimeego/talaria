@@ -763,6 +763,7 @@ impl AppState {
             model_icons: Default::default(),
             terminal_panes: Default::default(),
             tool_pins: Default::default(),
+            editor: None,
             profiles: [(
                 self.profile.clone(),
                 crate::store::ProfileSaved {

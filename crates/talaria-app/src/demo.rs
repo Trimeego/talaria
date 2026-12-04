@@ -222,6 +222,13 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
     let mut icons = talaria_core::model_icons::ModelIcons::default();
     icons.set_model("claude-haiku-5-5", Some("zap"));
     let _ = ui.send(UiUpdate::ModelIcons(icons));
+    // `TALARIA_DEMO_EDITOR=<path>` shows an editor as chosen (`TALARIA_DEMO=editor` for its screen).
+    if let Some(p) = std::env::var_os("TALARIA_DEMO_EDITOR") {
+        let _ = ui.send(UiUpdate::Editor(talaria_core::code_editors::EditorView {
+            program: Some(p.into()),
+            ..Default::default()
+        }));
+    }
     // A made-up buddy: `TALARIA_DEMO_BUDDY=1` registers it (`TALARIA_DEMO=buddy` without it shows the
     // screen before).
     if std::env::var_os("TALARIA_DEMO_BUDDY").is_some() {
@@ -771,6 +778,7 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
         match std::env::var("TALARIA_DEMO").as_deref() {
             Ok("manage") => s.show_panel(Some(talaria_core::manage::Panel::Scheduled)),
             Ok("machines") => s.show_panel(Some(talaria_core::manage::Panel::Machines)),
+            Ok("editor") => s.show_panel(Some(talaria_core::manage::Panel::Editor)),
             Ok("buddy") => s.show_panel(Some(talaria_core::manage::Panel::Buddy)),
             Ok("model-icons") => s.show_panel(Some(talaria_core::manage::Panel::ModelIcons)),
             // No Hermes on this Mac: `TALARIA_DEMO_INSTALL=offer|plan|running|failed`.

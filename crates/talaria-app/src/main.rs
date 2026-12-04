@@ -232,6 +232,15 @@ fn main() {
                                 m.model_icons = icons;
                                 cx.notify();
                             }
+                            backend::UiUpdate::Editor(editor) => {
+                                m.editor = editor;
+                                cx.notify();
+                            }
+                            backend::UiUpdate::EditorNote(note) => {
+                                m.editor.busy = false;
+                                m.editor.note = Some(note);
+                                cx.notify();
+                            }
                             backend::UiUpdate::Tools(apply) => {
                                 apply(&mut m.tools);
                                 cx.notify();

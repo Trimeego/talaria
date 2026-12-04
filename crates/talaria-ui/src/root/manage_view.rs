@@ -73,6 +73,7 @@ impl Root {
             Panel::Usage => self.usage_view(cx),
             Panel::Artifacts => self.artifacts_view(cx),
             Panel::Buddy => self.buddy_view(cx),
+            Panel::Editor => self.editor_view(cx),
         };
         // The column's width is given exactly, from the scroll area's width last frame: a
         // `w_full().max_w(..)` column in a scroll container is measured at the unclamped width, so
@@ -141,12 +142,15 @@ impl Root {
                                 }),
                         )
                     })
-                    // Model icons are the app's own: nothing to reload.
-                    .when(!matches!(panel, Panel::ModelIcons | Panel::Buddy), |d| {
-                        d.child(link("manage-reload", "Reload", THEME.muted).on_click(
-                            move |_, _, cx| m_reload.read(cx).dispatch(Action::ReloadPanel),
-                        ))
-                    })
+                    // The app's own choices: nothing to reload.
+                    .when(
+                        !matches!(panel, Panel::ModelIcons | Panel::Buddy | Panel::Editor),
+                        |d| {
+                            d.child(link("manage-reload", "Reload", THEME.muted).on_click(
+                                move |_, _, cx| m_reload.read(cx).dispatch(Action::ReloadPanel),
+                            ))
+                        },
+                    )
                     .child(
                         link("manage-close", "Back to conversation", THEME.link).on_click(
                             move |_, _, cx| m_close.read(cx).dispatch(Action::ShowPanel(None)),
@@ -935,6 +939,69 @@ impl Root {
 
     /// Model icons: each family seen in the sessions, with its models beneath; a choice shows beside
     /// those sessions in the sidebar.
+    /// Settings → Editor: the program a project's ⋯ menu opens its folder in.
+    fn editor_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let e = self.model.read(cx).editor.clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(muted(
+                "The program a project opens in, from its ⋯ menu. Give its command, such as code, cursor or \
+                 zed, or the program's full path; it is called with the project's folder.",
+            ))
+            .when_some(e.program.as_ref(), |d, p| {
+                d.child(
+                    row_box().child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .child(div().flex_1().min_w_0().flex().flex_col().child(p.display().to_string()))
+                            .child(link("editor-remove", "Remove", THEME.muted).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    this.model.read(cx).dispatch(Action::SetEditor(None))
+                                }),
+                            )),
+                    ),
+                )
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_3()
+                    .rounded_md()
+                    .bg(THEME.panel)
+                    .child(field("Program", self.editor_box.clone()))
+                    .child(if e.busy {
+                        muted("Looking for it…").into_any_element()
+                    } else {
+                        link("editor-save", "Save", THEME.link)
+                            .on_click(cx.listener(|this, _, _, cx| this.save_editor(cx)))
+                            .into_any_element()
+                    }),
+            )
+            .when_some(e.note, |d, n| {
+                d.child(div().text_sm().text_color(THEME.error).child(n))
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn save_editor(&mut self, cx: &mut Context<Self>) {
+        let text = self.editor_box.read(cx).text().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        self.model.update(cx, |m, cx| {
+            m.editor.busy = true;
+            m.editor.note = None;
+            m.dispatch(Action::SetEditor(Some(text)));
+            cx.notify();
+        });
+    }
+
     fn model_icons_view(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         use crate::icons::{icon, is_icon};
         use talaria_core::model_icons::{family_label, grouped, suggested_logo, NO_ICON};

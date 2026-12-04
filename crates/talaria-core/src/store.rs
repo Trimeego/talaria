@@ -127,6 +127,9 @@ pub struct Persisted {
     /// The program each project tool is called by, by tool id (ADR 0015): the user's choice.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tool_pins: BTreeMap<String, String>,
+    /// The program projects are opened in (an absolute path): the user's choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editor: Option<PathBuf>,
 }
 
 impl Persisted {

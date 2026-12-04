@@ -5,6 +5,11 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Requested
 
+- **Privacy permissions after an update** (requested 2026-12-04): the terminal host outlives an update, so its
+  running code no longer matches the app on disk (`codesign -v <pid>` says so) and macOS seems to refuse what the
+  user allowed Talaria (Screen Recording), asking again each time a program in a terminal needs it. Closing every
+  terminal, so a new host starts, should clear it. Find a way that keeps terminals running, or at least say so
+  after an update.
 - **Offer a Hermes update, only to versions validated against Talaria** (requested 2026-12-03; replaces "offer a
   Hermes update when older than the contract"). A nightly CI job notices each new hermes-agent tag and checks it
   twice: a contract diff against the methods and params Talaria actually calls (generated tables plus the raw
@@ -63,6 +68,8 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Open terminals and Claude Code sessions always show on their project's card, idle or finished ones too; one of Talaria's own outside every project shows on Home (requested 2026-12-04).
+- Project ⋯ menu: the editor is one program the user sets (Settings → Editor…), called with the project's folder; replaces the built-in Cursor / Zed list (requested 2026-12-04).
 - Artifacts stay with their project (requested 2026-12-04, ADR 0016 amendment): every artifact shows on its one project's card until dismissed (home-folder items on Home), all are listed inside the project, and the sidebar has an Artifacts focus. Fixes clicks on card artifacts doing nothing.
 - Home, sort order and Projects first (requested 2026-12-04, ADR 0010 amendment): Home is always listed as a scratch area for sessions with no folder; the overview sorts A–Z or by recent activity; Projects is the first and default focus.
 - Agents are told how to make artifacts: one guide in the plugin (`hermes artifacts guide`, its short form in the tool descriptions), `hermes artifacts cat`, and a Claude Code skill Talaria installs from Settings → Artifacts; Talaria installs the plugin in one click and updates an older copy in each profile itself, through Hermes (requested 2026-12-03).

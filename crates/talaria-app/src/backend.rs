@@ -47,6 +47,10 @@ pub enum UiUpdate {
     View(talaria_core::projects::ViewPrefs),
     /// The saved model icons, at launch.
     ModelIcons(talaria_core::model_icons::ModelIcons),
+    /// The chosen code editor: at launch, and when it changes.
+    Editor(talaria_core::code_editors::EditorView),
+    /// Why the editor just typed was not taken (the one before stays).
+    EditorNote(String),
     /// The saved pane layouts of Talaria's terminals, at launch.
     Panes(std::collections::BTreeMap<String, talaria_core::panes::PaneTree>),
     /// The SSH remotes, and the hosts `~/.ssh/config` names (suggestions for adding one).
@@ -118,6 +122,7 @@ enum PersistMsg {
     RexSession(String, String),
     ModelIcons(talaria_core::model_icons::ModelIcons),
     ToolPins(std::collections::BTreeMap<String, String>),
+    Editor(Option<std::path::PathBuf>),
     Panes(std::collections::BTreeMap<String, talaria_core::panes::PaneTree>),
 }
 
@@ -492,6 +497,11 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
     let mut rex_sessions = saved.rex_sessions.clone();
     let mut model_icons = saved.model_icons.clone();
     let _ = ui.send(UiUpdate::ModelIcons(model_icons.clone()));
+    let mut editor = saved.editor.clone();
+    let _ = ui.send(UiUpdate::Editor(talaria_core::code_editors::EditorView {
+        program: editor.clone(),
+        ..Default::default()
+    }));
     let mut tool_pins = saved.tool_pins.clone();
     load_tools(&ui, &tool_pins);
     let mut terminal_panes = saved.terminal_panes.clone();
@@ -521,6 +531,7 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                     }
                     PersistMsg::ModelIcons(icons) => model_icons = icons,
                     PersistMsg::ToolPins(p) => tool_pins = p,
+                    PersistMsg::Editor(p) => editor = p,
                     PersistMsg::Panes(p) => terminal_panes = p,
                 }
             }
@@ -531,6 +542,7 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 model_icons: model_icons.clone(),
                 terminal_panes: terminal_panes.clone(),
                 tool_pins: tool_pins.clone(),
+                editor: editor.clone(),
                 ..Persisted::default()
             };
             merged.unsent = unsent_by.values().flatten().cloned().collect();
@@ -664,6 +676,16 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 if let Some(tx) = PERSIST.get() {
                     let _ = tx.send(PersistMsg::ModelIcons(icons));
                 }
+                continue;
+            }
+            Action::SetEditor(choice) => {
+                // In order, off the dispatch loop: a login shell can take seconds to start.
+                static CHOICES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+                let ui = ui.clone();
+                tokio::task::spawn_blocking(move || {
+                    let _one = CHOICES.lock();
+                    set_editor(&ui, choice)
+                });
                 continue;
             }
             Action::Buddy(a) => {
@@ -1174,6 +1196,37 @@ async fn program_version(path: &std::path::Path, args: &[String]) -> Option<Stri
         .map(str::trim)
         .find(|l| !l.is_empty())
         .map(|l| l.chars().take(80).collect())
+}
+
+/// Finds the program the user named and remembers it. One that cannot be found changes nothing.
+fn set_editor(ui: &UnboundedSender<UiUpdate>, choice: Option<String>) {
+    use talaria_core::code_editors::{resolve, EditorView};
+    let program = match choice {
+        None => None,
+        Some(text) => {
+            let home = std::env::var_os("HOME")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_default();
+            let shell = std::env::var("SHELL")
+                .ok()
+                .filter(|s| s.starts_with('/'))
+                .unwrap_or_else(|| "/bin/zsh".into());
+            match resolve(&text, &home, &shell) {
+                Ok(p) => Some(p),
+                Err(note) => {
+                    let _ = ui.send(UiUpdate::EditorNote(note));
+                    return;
+                }
+            }
+        }
+    };
+    if let Some(tx) = PERSIST.get() {
+        let _ = tx.send(PersistMsg::Editor(program.clone()));
+    }
+    let _ = ui.send(UiUpdate::Editor(EditorView {
+        program,
+        ..Default::default()
+    }));
 }
 
 /// Pins a tool's program, after checking it is an executable file at an absolute path.
@@ -2028,12 +2081,17 @@ async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
         Panel::Commands => s.manage.commands.reloading(),
         Panel::Providers => s.manage.providers.reloading(),
         Panel::Usage => s.manage.usage.reloading(),
-        Panel::Inbox | Panel::Machines | Panel::ModelIcons | Panel::Artifacts | Panel::Buddy => {}
+        Panel::Inbox
+        | Panel::Machines
+        | Panel::ModelIcons
+        | Panel::Artifacts
+        | Panel::Buddy
+        | Panel::Editor => {}
     }));
     match panel {
         Panel::Inbox => refresh_list(sup, ui).await,
         Panel::Machines => {} // the remotes list is the app's, sent from the dispatch loop
-        Panel::ModelIcons | Panel::Buddy => {} // the app's own choices, already in the UI
+        Panel::ModelIcons | Panel::Buddy | Panel::Editor => {} // the app's own choices, already in the UI
         Panel::Artifacts => {
             if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
                 let st = talaria_core::claude_skill::state(&home);
@@ -2375,6 +2433,7 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         | Action::RemoveRemote(_)
         | Action::SetView(_)
         | Action::SetModelIcons(_)
+        | Action::SetEditor(_)
         | Action::Buddy(_)
         | Action::DetectTools { .. }
         | Action::PinToolProgram { .. }

@@ -146,3 +146,10 @@ The user's calls:
   folder groups by activity, then Home last.
 - **Projects is the first focus and the default**, followed by Recent, Artifacts and Archived. Prefs saved
   before then open on Projects once (`ViewPrefs::migrate`, `focus_v`); a later choice stays.
+
+## Amendment (2026-12-04): open terminals stay on the cards
+
+A terminal or Claude Code session showed on its project's card only while it had something to say, so one
+that had finished was easy to lose. Now every open terminal is on its project's card until it ends. One of
+Talaria's own that no project claims (its shell is in the home folder, say) shows on Home; Rex terminals no
+project claims stay in Rex, as before. Home still offers no new terminals.

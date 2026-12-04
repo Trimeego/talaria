@@ -33,11 +33,13 @@ pub enum Panel {
     Artifacts,
     /// The desk display that shows how agents are doing (ADR 0017; the app's, not a profile's).
     Buddy,
+    /// The code editor projects open in (the app's, not a profile's).
+    Editor,
 }
 
 impl Panel {
     /// Every screen, as the palette lists them.
-    pub const ALL: [Panel; 12] = [
+    pub const ALL: [Panel; 13] = [
         Panel::Inbox,
         Panel::Artifacts,
         Panel::Usage,
@@ -49,6 +51,7 @@ impl Panel {
         Panel::Machines,
         Panel::ModelIcons,
         Panel::Buddy,
+        Panel::Editor,
         Panel::Commands,
     ];
 
@@ -79,6 +82,7 @@ impl Panel {
             Panel::Usage => "Usage",
             Panel::Artifacts => "Artifacts",
             Panel::Buddy => "ESP Buddy",
+            Panel::Editor => "Editor",
         }
     }
 }

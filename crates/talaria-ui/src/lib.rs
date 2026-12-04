@@ -201,6 +201,8 @@ pub enum Action {
     SetView(talaria_core::projects::ViewPrefs),
     /// The icons chosen for models changed (remembered across launches).
     SetModelIcons(talaria_core::model_icons::ModelIcons),
+    /// Open projects in this program from now on (a command's name or a path; None: no editor).
+    SetEditor(Option<String>),
     /// The ESP Buddy (ADR 0017).
     Buddy(BuddyAction),
     /// Look for project tools (ADR 0015) in these folders, and for copies of the programs of the
@@ -438,6 +440,8 @@ pub struct Model {
     pub view: talaria_core::projects::ViewPrefs,
     /// Icons the user chose for models (the app's, for every profile).
     pub model_icons: talaria_core::model_icons::ModelIcons,
+    /// The code editor projects open in (the app's, for every profile).
+    pub editor: talaria_core::code_editors::EditorView,
     /// Project tools: the user's config, pinned programs, copies found and roots (ADR 0015).
     pub tools: talaria_core::project_tools::ToolsView,
     /// The ESP Buddy, and what Claude Code's hooks said (ADR 0017).
@@ -489,6 +493,7 @@ impl Model {
             ssh_suggestions: Vec::new(),
             view: Default::default(),
             model_icons: Default::default(),
+            editor: Default::default(),
             tools: Default::default(),
             buddy: Default::default(),
             agents: Default::default(),

@@ -170,7 +170,8 @@ pub(crate) fn too_broad(folder: &str) -> bool {
 
 /// A terminal's project: the one whose folder holds its working folder most closely (Home, and any
 /// folder at or above a home folder, never claims terminals), or else the project whose Rex session it
-/// is in. Returns project id per terminal block.
+/// is in. One of Talaria's own that none claims goes to Home, so it always has a place in the list
+/// (Rex's stay in Rex). Returns project id per terminal block.
 pub fn assign(
     terminals: &Terminals,
     projects: &[ProjectSummary],
@@ -193,7 +194,13 @@ pub fn assign(
                 .find(|p| rex_session_of(p).as_deref() == Some(t.session_id.as_str()))
                 .map(|p| p.id.clone())
         };
-        if let Some(id) = by_folder.or_else(by_session) {
+        let home = || {
+            projects
+                .iter()
+                .find(|p| p.is_home && talaria_rex::is_embedded(&t.block_id))
+                .map(|p| p.id.clone())
+        };
+        if let Some(id) = by_folder.or_else(by_session).or_else(home) {
             out.insert(t.block_id.clone(), id);
         }
     }
@@ -310,6 +317,8 @@ mod tests {
                 term("b3", "s9", "/w/kraft-docs", "idle", "1"),
                 term("b4", "s9", "/Users/me/notes", "idle", "1"),
                 term("b5", "s_kraft", "/elsewhere", "idle", "1"),
+                term("talaria:b6", "talaria", "/Users/me", "idle", "1"),
+                term("talaria:b7", "talaria", "/w/kraft", "idle", "1"),
             ],
         };
         let ps = projects();
@@ -336,6 +345,12 @@ mod tests {
             Some("p_k"),
             "its Rex session"
         );
+        assert_eq!(
+            a.get("talaria:b6").map(String::as_str),
+            Some("__no_project__"),
+            "Talaria's own are never without a place"
+        );
+        assert_eq!(a.get("talaria:b7").map(String::as_str), Some("p_k"));
         assert_eq!(
             session_key("default", ps.iter().find(|p| p.id == "p_k").unwrap()).as_deref(),
             Some("default\n/w/kraft")
