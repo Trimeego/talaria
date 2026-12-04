@@ -67,6 +67,8 @@ pub enum Row {
         output: Option<String>,
         duration_s: Option<f64>,
         failed: bool,
+        /// When Talaria saw it start (live only), for the running timer; None for stored rows.
+        started: Option<std::time::Instant>,
     },
     Notice {
         key: RowKey,
@@ -323,6 +325,7 @@ impl Transcript {
                         output: (!text.is_empty()).then(|| cap_output(&text)),
                         duration_s: None,
                         failed: looks_failed(&text),
+                        started: None,
                     });
                 }
                 _ => {}
@@ -569,6 +572,7 @@ impl Transcript {
             output: None,
             duration_s: None,
             failed: false,
+            started: Some(std::time::Instant::now()),
         });
     }
 
@@ -601,10 +605,15 @@ impl Transcript {
                 summary: s,
                 diff: d,
                 percent,
+                duration_s,
+                started,
                 ..
             } = r
             {
                 if id == tool_id {
+                    if duration_s.is_none() {
+                        *duration_s = started.map(|t| t.elapsed().as_secs_f64());
+                    }
                     *state = ToolState::Done;
                     *percent = None;
                     *s = summary.map(str::to_owned);
@@ -628,6 +637,7 @@ impl Transcript {
             output: None,
             duration_s: None,
             failed: false,
+            started: None,
         });
     }
 
@@ -659,7 +669,8 @@ impl Transcript {
             {
                 if id == tool_id {
                     *output = result.output.as_deref().map(cap_output);
-                    *duration_s = result.duration_s;
+                    // The gateway's own figure, else the time Talaria measured.
+                    *duration_s = result.duration_s.or(*duration_s);
                     *failed = result.failed;
                     return;
                 }
@@ -718,8 +729,17 @@ impl Transcript {
             }
         }
         for r in &mut self.rows {
-            if let Row::Tool { state, .. } = r {
+            if let Row::Tool {
+                state,
+                duration_s,
+                started,
+                ..
+            } = r
+            {
                 // A turn that ended cannot still be running a tool.
+                if *state == ToolState::Running && duration_s.is_none() {
+                    *duration_s = started.map(|t| t.elapsed().as_secs_f64());
+                }
                 *state = ToolState::Done;
             }
         }
@@ -908,6 +928,52 @@ mod tests {
             }
         ));
         assert_eq!(t.last_end, Some(TurnEnd::Interrupted));
+    }
+
+    #[test]
+    fn a_running_tool_keeps_its_start_and_ends_with_a_duration() {
+        let dur = |t: &Transcript| match &t.rows[0] {
+            Row::Tool {
+                duration_s,
+                started,
+                state,
+                ..
+            } => (*duration_s, started.is_some(), *state),
+            _ => unreachable!(),
+        };
+        // No figure from the gateway: the measured time stands.
+        let mut t = Transcript::new();
+        t.tool_start("a", "shell", None);
+        assert!(matches!(dur(&t), (None, true, ToolState::Running)));
+        t.tool_complete("a", "shell", None, None);
+        t.tool_set_result(
+            "a",
+            ToolResult {
+                output: None,
+                duration_s: None,
+                failed: false,
+            },
+        );
+        assert!(matches!(dur(&t), (Some(_), true, ToolState::Done)));
+        // The gateway's own figure wins.
+        let mut t = Transcript::new();
+        t.tool_start("b", "shell", None);
+        t.tool_complete("b", "shell", None, None);
+        t.tool_set_result(
+            "b",
+            ToolResult {
+                output: None,
+                duration_s: Some(42.0),
+                failed: false,
+            },
+        );
+        assert_eq!(dur(&t).0, Some(42.0));
+        // A turn that ends mid-tool stops its clock.
+        let mut t = Transcript::new();
+        t.message_start(Some("t"));
+        t.tool_start("c", "shell", None);
+        t.message_complete(None, TurnEnd::Interrupted, None);
+        assert!(matches!(dur(&t), (Some(_), true, ToolState::Done)));
     }
 
     #[test]

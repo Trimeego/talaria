@@ -63,6 +63,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 - Hide a folder group from Projects (requested 2026-12-03, ADR 0010 amendment): a group Hermes makes by itself has no record to remove, so its ⋯ menu offers "Hide from Projects" with Undo; the overview's last line lists hidden folders and shows one again.
 - Artifacts (ADR 0016): sessions on any model, Claude Code and scripts make Markdown, PDF and HTML artifacts through the `talaria-artifacts` Hermes plugin; they open in a locked-down web view, pin to the sidebar and project cards, and scheduled tasks refresh a dashboard's data (requested 2026-12-03).
+- A running tool shows how long it has been running at the right of its row, counting up each second, so a long wait does not look like a freeze; a tool the gateway gives no duration for keeps the time Talaria measured (requested 2026-12-03).
 - A notification banner when a session (or terminal) finishes while Talaria is behind; it names the session, never the reply, and a click opens it (requested 2026-12-03).
 - A user message's bubble is as tall as its text: Branch and Rewind are icon buttons beside it on hover instead of a hidden line inside it (requested 2026-12-03).
 - A session or terminal that finished while the user looked elsewhere calls for them until looked at: green "Finished · new reply" in the sidebar, counted on the Dock badge and listed in the menu bar (requested 2026-12-03).
