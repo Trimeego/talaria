@@ -39,6 +39,61 @@ pub struct Artifacts {
     /// Live artifacts, most recently changed first.
     pub list: Vec<Artifact>,
     pub open: Option<Open>,
+    /// The Claude Code skill on this Mac, once looked at (Settings → Artifacts).
+    pub claude_skill: Option<crate::claude_skill::SkillState>,
+    /// A note about the last install attempt (no content, no paths).
+    pub plugin_note: Option<String>,
+    /// The version the profile's plugin reported (None before 0.2.0, which did not say).
+    pub plugin_version: Option<String>,
+    /// Talaria is installing or updating the plugin through Hermes.
+    pub plugin_busy: bool,
+    /// What went wrong installing the Claude Code skill.
+    pub skill_note: Option<String>,
+}
+
+/// The plugin version this Talaria bundles (its `plugin.yaml`); an older copy is updated on its own.
+pub fn bundled_version() -> &'static str {
+    include_str!("../../../hermes-plugin/talaria-artifacts/plugin.yaml")
+        .lines()
+        .find_map(|l| l.strip_prefix("version:"))
+        .map_or("0", str::trim)
+}
+
+fn version_parts(v: &str) -> Vec<u64> {
+    v.split('.')
+        .map(|p| p.trim().parse().unwrap_or(0))
+        .collect()
+}
+
+/// Whether the reported plugin is older than the bundled one (no report: the first plugin, 0.1.0).
+pub fn outdated(reported: Option<&str>) -> bool {
+    version_parts(reported.unwrap_or("0.1.0")) < version_parts(bundled_version())
+}
+
+/// What Hermes's dashboard API needs to install the plugin from this repository.
+pub fn install_body() -> serde_json::Value {
+    serde_json::json!({ "identifier": INSTALL_SOURCE, "enable": true })
+}
+
+/// A plugin install or update answer as one plain line: Ok when done, else what stopped it. Hermes's
+/// security scan and capability consent are never overridden here (no `force`, no
+/// `accept_capabilities`): those come back as a message for the user.
+pub fn plugin_answer(v: &serde_json::Value) -> Result<(), String> {
+    use serde_json::Value;
+    if v.get("ok").and_then(Value::as_bool) == Some(true) {
+        return Ok(());
+    }
+    if v.get("scan_blocked").and_then(Value::as_bool) == Some(true) {
+        return Err("Hermes's security scan held the plugin's new code back".into());
+    }
+    if v.get("consent_required").and_then(Value::as_bool) == Some(true) {
+        return Err("Hermes wants the plugin's new permissions confirmed".into());
+    }
+    Err(v
+        .get("error")
+        .and_then(Value::as_str)
+        .map(|e| e.chars().take(200).collect())
+        .unwrap_or_else(|| "Hermes did not say why".into()))
 }
 
 /// What a refresh means for the open artifact.
@@ -57,6 +112,7 @@ impl Artifacts {
         if since == 0 {
             self.list.clear();
         }
+        self.plugin_version = changes.plugin_version.clone();
         let mut out = OpenChange::None;
         for a in changes.artifacts {
             let is_open = self.open.as_ref().is_some_and(|o| o.id == a.id);
@@ -251,6 +307,25 @@ pub fn tool_result_artifact(output: &str) -> Option<(String, String)> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_older_or_silent_plugin_is_outdated() {
+        assert!(bundled_version().split('.').count() == 3);
+        assert!(outdated(None) || bundled_version() == "0.1.0");
+        assert!(outdated(Some("0.0.9")));
+        assert!(!outdated(Some(bundled_version())));
+        assert!(!outdated(Some("99.0.0")));
+        assert_eq!(plugin_answer(&serde_json::json!({ "ok": true })), Ok(()));
+        assert!(
+            plugin_answer(&serde_json::json!({ "ok": false, "scan_blocked": true }))
+                .unwrap_err()
+                .contains("security scan")
+        );
+        assert_eq!(
+            plugin_answer(&serde_json::json!({ "ok": false, "error": "no git" })),
+            Err("no git".into())
+        );
+    }
+
     fn a(id: &str, version: i64, data: i64, at: f64) -> Artifact {
         Artifact {
             id: id.into(),
@@ -279,6 +354,7 @@ mod tests {
         s.apply(
             0,
             Changes {
+                plugin_version: None,
                 revision: 2,
                 artifacts: vec![a("a", 1, 0, 1.0), a("b", 1, 0, 2.0)],
             },
@@ -293,6 +369,7 @@ mod tests {
         s.apply(
             2,
             Changes {
+                plugin_version: None,
                 revision: 4,
                 artifacts: vec![a("a", 2, 0, 3.0), gone],
             },
@@ -311,6 +388,7 @@ mod tests {
         s.apply(
             0,
             Changes {
+                plugin_version: None,
                 revision: 1,
                 artifacts: vec![x.clone()],
             },
@@ -321,6 +399,7 @@ mod tests {
             s.apply(
                 1,
                 Changes {
+                    plugin_version: None,
                     revision: 2,
                     artifacts: vec![a("a", 1, 2, 2.0)]
                 }
@@ -334,6 +413,7 @@ mod tests {
             s.apply(
                 2,
                 Changes {
+                    plugin_version: None,
                     revision: 3,
                     artifacts: vec![a("a", 2, 2, 3.0)]
                 }
@@ -346,6 +426,7 @@ mod tests {
             s.apply(
                 3,
                 Changes {
+                    plugin_version: None,
                     revision: 4,
                     artifacts: vec![gone]
                 }
@@ -382,6 +463,7 @@ mod tests {
         s.apply(
             0,
             Changes {
+                plugin_version: None,
                 revision: 1,
                 artifacts: vec![p, q, a("r", 1, 0, 3.0)],
             },

@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from .guide import HTML_RULES as HTML_GUIDE  # one text for every agent (guide.py)
 from .store import KINDS, Store, StoreError, kind_for
 
 logger = logging.getLogger(__name__)
@@ -21,14 +22,20 @@ logger = logging.getLogger(__name__)
 PLUGIN = "talaria-artifacts"
 TOOLSET = "talaria_artifacts"
 
-HTML_GUIDE = (
-    "HTML artifacts open in Talaria in a sandbox with NO network: write one self-contained file (inline CSS "
-    "and JS; no CDN links, fetch or external images). For charts add <script src=\"talaria:chart.js\"></script> "
-    "(Chart.js 4, bundled by Talaria). For a dashboard that will be refreshed, keep the numbers out of the page: "
-    "pass them as `data` and draw from `window.artifactData`, redrawing on "
-    "`window.addEventListener('artifactdata', e => draw(e.detail))`, so a refresh only calls artifact_set_data. "
-    "Honour prefers-color-scheme for light and dark."
-)
+
+def _manifest_version() -> str:
+    """The version in plugin.yaml (one place), which Talaria compares with the one it bundles."""
+    try:
+        for line in (Path(__file__).parent / "plugin.yaml").read_text(encoding="utf-8").splitlines():
+            if line.startswith("version:"):
+                return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return "0"
+
+
+VERSION = _manifest_version()
+
 
 CREATE = {
     "name": "artifact_create",
@@ -222,7 +229,7 @@ def register(ctx):
         return handler
 
     def r_list(p):
-        return {"ok": True, **store().changes(int(p.get("since") or 0))}
+        return {"ok": True, "plugin_version": VERSION, **store().changes(int(p.get("since") or 0))}
 
     def r_get(p):
         got = store().get(str(p.get("id", "")), p.get("version"), p.get("data_version"))

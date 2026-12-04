@@ -1173,6 +1173,7 @@ pub fn demo_artifacts(ui: &UnboundedSender<UiUpdate>) {
         s.artifacts.apply(
             0,
             Changes {
+                plugin_version: None,
                 revision: 1,
                 artifacts: list,
             },

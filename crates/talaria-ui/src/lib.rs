@@ -252,7 +252,12 @@ pub enum Action {
     /// Write the artifact to a temporary file and open it in the default browser (out of the sandbox).
     OpenArtifactInBrowser(String),
     /// Install and enable the talaria-artifacts plugin in a Talaria terminal (this Mac's profiles).
+    /// Installs and enables the artifacts plugin through Hermes's dashboard API (any profile).
     InstallArtifactsPlugin,
+    /// The same with Hermes's own command in a Talaria terminal (this Mac's profiles), if the API fails.
+    InstallArtifactsPluginInTerminal,
+    /// Copies the bundled Claude Code skill to `~/.claude/skills/talaria-artifacts/` (this Mac).
+    InstallClaudeSkill,
     /// Re-read this profile's projects.
     LoadProjects,
     /// Navigate the sidebar into a project (None: back to all projects) and load its listing.

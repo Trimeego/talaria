@@ -1,0 +1,86 @@
+"""The command line, the guide and the Claude Code skill agree, no Hermes needed:
+python3 -m unittest discover -s hermes-plugin/talaria-artifacts/tests"""
+
+import argparse
+import contextlib
+import importlib
+import importlib.util
+import io
+import re
+import sqlite3
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+PKG = Path(__file__).parents[1]
+SKILL = Path(__file__).parents[3] / "claude-skill" / "talaria-artifacts" / "SKILL.md"
+
+_spec = importlib.util.spec_from_file_location("talaria_artifacts_pkg", PKG / "__init__.py",
+                                               submodule_search_locations=[str(PKG)])
+pkg = importlib.util.module_from_spec(_spec)
+sys.modules["talaria_artifacts_pkg"] = pkg
+_spec.loader.exec_module(pkg)
+cli = importlib.import_module("talaria_artifacts_pkg.cli")
+guide = importlib.import_module("talaria_artifacts_pkg.guide")
+Store = importlib.import_module("talaria_artifacts_pkg.store").Store
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="hermes artifacts")
+    cli.setup(p)
+    return p
+
+
+def commands(p):
+    sub = next(a for a in p._actions if isinstance(a, argparse._SubParsersAction))
+    return set(sub.choices)
+
+
+class CliTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        db = Path(self.dir.name) / "data.db"
+        self.store = Store(lambda: sqlite3.connect(db))
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def run_cli(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.run(parser().parse_args(list(argv)), lambda: self.store)
+        return code, out.getvalue()
+
+    def test_every_command_the_guide_and_skill_name_exists(self):
+        known = commands(parser())
+        for name, text in (("guide", guide.GUIDE), ("skill", SKILL.read_text(encoding="utf-8")),
+                           ("cli doc", cli.__doc__)):
+            named = set(re.findall(r"hermes (?:-p \S+ )?artifacts ([a-z][a-z-]*)", text))
+            self.assertTrue(named, name)
+            self.assertLessEqual(named, known, f"{name} names commands the CLI lacks")
+            for flag in re.findall(r"artifacts [a-z-]+[^\n`]*?(--[a-z-]+)", text):
+                self.assertIn(flag, ("--title", "--file", "--data", "--json", "--base-version"), name)
+
+    def test_the_plugin_reports_its_manifest_version(self):
+        self.assertRegex(pkg.VERSION, r"^\d+\.\d+\.\d+$")
+        self.assertIn(f"version: {pkg.VERSION}\n", (PKG / "plugin.yaml").read_text(encoding="utf-8"))
+
+    def test_the_skill_has_its_front_matter_and_sends_agents_to_the_guide(self):
+        text = SKILL.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("---\nname: talaria-artifacts\ndescription: "))
+        self.assertIn("hermes artifacts guide", text)
+
+    def test_guide_prints_and_cat_gives_back_what_was_saved(self):
+        code, out = self.run_cli("guide")
+        self.assertEqual(code, 0)
+        self.assertIn("talaria:chart.js", out)
+        self.assertIn("window.artifactData", guide.HTML_RULES)
+        a = self.store.create(title="Board", kind="html", content="<p>hi</p>", data={"n": 3}, cwd="/w", source="cli")
+        self.assertEqual(self.run_cli("cat", a["id"]), (0, "<p>hi</p>"))
+        code, out = self.run_cli("cat", a["id"], "--data")
+        self.assertEqual((code, out.strip().replace(" ", "").replace("\n", "")), (0, '{"n":3}'))
+
+
+if __name__ == "__main__":
+    unittest.main()

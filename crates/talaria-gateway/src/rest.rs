@@ -295,6 +295,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/api/analytics/usage"),
     ("get", "/api/analytics/models"),
     ("get", "/api/sessions/{session_id}"),
+    ("post", "/api/dashboard/agent-plugins/install"),
+    ("post", "/api/dashboard/agent-plugins/{name}/update"),
 ];
 
 /// A value for a URL query: every byte outside the unreserved set percent-encoded (so typed text

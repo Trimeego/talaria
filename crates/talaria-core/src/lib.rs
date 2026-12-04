@@ -5,6 +5,7 @@ pub mod app;
 pub mod artifact_page;
 pub mod artifacts;
 pub mod attention;
+pub mod claude_skill;
 pub mod code_editors;
 pub mod cron_tasks;
 pub mod custom_endpoints;

@@ -635,13 +635,16 @@ impl Root {
     pub(super) fn artifacts_view(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         use talaria_core::artifacts::Plugin;
         let model = self.model.clone();
-        let (plugin, mut list, local) = {
+        let (plugin, mut list, local, busy, note, version) = {
             let m = model.read(cx);
             let st = &m.state.artifacts;
             (
                 st.plugin.clone(),
                 st.list.clone(),
                 !m.state.profile.contains('@'),
+                st.plugin_busy,
+                st.plugin_note.clone(),
+                st.plugin_version.clone(),
             )
         };
         list.sort_by(|a, b| b.changed().total_cmp(&a.changed()));
@@ -661,52 +664,48 @@ impl Root {
             "Pages, documents and dashboards your sessions make with the artifact tools. Pin one \
                  to keep it in the sidebar; a scheduled task can keep its data current.",
         );
-        let body: gpui::AnyElement = match plugin {
+        let body: gpui::AnyElement = match plugin.clone() {
             Plugin::Missing => {
-                let (m1, m2) = (model.clone(), model.clone());
+                let (m1, m2, m3) = (model.clone(), model.clone(), model.clone());
+                let failed = note.is_some();
                 div()
                     .flex()
                     .flex_col()
                     .gap_3()
                     .child(div().text_color(THEME.text).child(
                         "This profile's Hermes does not have the talaria-artifacts plugin, so its \
-                         sessions cannot make artifacts yet.",
+                         sessions cannot make artifacts yet. Install adds it through Hermes (its \
+                         security check runs as for any plugin) and keeps it up to date with Talaria.",
                     ))
-                    .child(
-                        div()
-                            .px_3()
-                            .py_2()
-                            .rounded_md()
-                            .bg(THEME.code_bg)
-                            .font_family(crate::theme::MONO)
-                            .text_xs()
-                            .text_color(THEME.text)
-                            .child(artifacts::install_command(&model.read(cx).state.profile)),
-                    )
                     .child(
                         div()
                             .flex()
                             .gap_2()
-                            .when(local, |d| {
-                                d.child(
-                                    button("art-install", "Install in a Terminal", true).on_click(
-                                        move |_, _, cx| {
+                            .child(
+                                button("art-install", if busy { "Installing…" } else { "Install" }, true)
+                                    .when(!busy, |d| {
+                                        d.on_click(move |_, _, cx| {
                                             m1.read(cx).dispatch(Action::InstallArtifactsPlugin)
-                                        },
-                                    ),
-                                )
+                                        })
+                                    }),
+                            )
+                            // Hermes's own command, if its API could not do it.
+                            .when(failed && local && !busy, |d| {
+                                d.child(button("art-install-term", "Install in a Terminal", false).on_click(
+                                    move |_, _, cx| {
+                                        m3.read(cx).dispatch(Action::InstallArtifactsPluginInTerminal)
+                                    },
+                                ))
                             })
-                            .child(button("art-check", "Check Again", !local).on_click(
+                            .child(button("art-check", "Check Again", false).on_click(
                                 move |_, _, cx| m2.read(cx).dispatch(Action::RefreshArtifacts),
                             )),
                     )
-                    .when(!local, |d| {
-                        d.child(
-                            div()
-                                .text_xs()
-                                .text_color(THEME.muted)
-                                .child("Run the command on that machine, then check again."),
-                        )
+                    .when(failed && !local, |d| {
+                        d.child(div().text_xs().text_color(THEME.muted).child(format!(
+                            "Or run this on that machine, then check again: {}",
+                            artifacts::install_command(&model.read(cx).state.profile)
+                        )))
                     })
                     .into_any_element()
             }
@@ -800,6 +799,91 @@ impl Root {
             .gap_4()
             .child(intro)
             .child(body)
+            .when(matches!(plugin, Plugin::Ready) || busy, |d| {
+                let line = if busy {
+                    "Updating the artifacts plugin to this Talaria's version…".to_owned()
+                } else if talaria_core::artifacts::outdated(version.as_deref()) {
+                    format!(
+                        "The artifacts plugin is older than this Talaria's ({}).",
+                        talaria_core::artifacts::bundled_version()
+                    )
+                } else {
+                    format!(
+                        "Artifacts plugin {}, up to date.",
+                        version.clone().unwrap_or_default()
+                    )
+                };
+                d.child(div().text_xs().text_color(THEME.muted).child(line))
+            })
+            .when_some(note.clone(), |d, n| {
+                d.child(div().text_xs().text_color(THEME.error).child(n))
+            })
+            .child(self.claude_skill_section(cx))
+            .into_any_element()
+    }
+
+    /// Claude Code makes artifacts with `hermes artifacts`; the skill tells it how (this Mac only).
+    fn claude_skill_section(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use talaria_core::claude_skill::SkillState;
+        let model = self.model.clone();
+        let (st, note) = {
+            let a = &model.read(cx).state.artifacts;
+            (a.claude_skill, a.skill_note.clone())
+        };
+        let (line, action) = match st {
+            None => ("Looking for the skill…", None),
+            Some(SkillState::Missing) => (
+                "Claude Code can make artifacts too, with `hermes artifacts`. The skill tells it \
+                 when and how: Install copies it to ~/.claude/skills/talaria-artifacts.",
+                Some("Install for Claude Code"),
+            ),
+            Some(SkillState::Different) => (
+                "Claude Code has a different copy of the skill (an older Talaria's, or your own \
+                 edit). Update replaces it with this Talaria's.",
+                Some("Update the Skill"),
+            ),
+            Some(SkillState::Current) => (
+                "Claude Code has the skill (~/.claude/skills/talaria-artifacts): ask it for a \
+                 dashboard or report to keep in Talaria. New Claude Code sessions pick it up.",
+                None,
+            ),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .pt_4()
+            .border_t_1()
+            .border_color(THEME.separator)
+            .child(
+                div()
+                    .text_color(THEME.text)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Claude Code"),
+            )
+            .child(div().text_sm().text_color(THEME.muted).child(line))
+            .when_some(action, |d, label| {
+                d.child(
+                    div().flex().child(
+                        div()
+                            .id("art-skill")
+                            .cursor_pointer()
+                            .px_3()
+                            .py_1()
+                            .rounded_md()
+                            .bg(THEME.panel)
+                            .text_color(THEME.text)
+                            .hover(|d| d.opacity(0.85))
+                            .child(label)
+                            .on_click(move |_, _, cx| {
+                                model.read(cx).dispatch(Action::InstallClaudeSkill)
+                            }),
+                    ),
+                )
+            })
+            .when_some(note, |d, n| {
+                d.child(div().text_xs().text_color(THEME.error).child(n))
+            })
             .into_any_element()
     }
 }

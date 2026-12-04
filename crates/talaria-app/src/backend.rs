@@ -690,7 +690,28 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 tokio::task::spawn_blocking(move || run_in_terminal(&ui, &cwd, &label, &command));
                 continue;
             }
-            Action::InstallArtifactsPlugin => {
+            Action::InstallClaudeSkill => {
+                let ui = ui.clone();
+                tokio::task::spawn_blocking(move || {
+                    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+                        return;
+                    };
+                    let failed = talaria_core::claude_skill::install(&home)
+                        .err()
+                        .map(|e| e.kind());
+                    let st = talaria_core::claude_skill::state(&home);
+                    let _ = ui.send(UiUpdate::new(move |s| {
+                        s.artifacts.claude_skill = Some(st);
+                        if let Some(kind) = failed {
+                            s.artifacts.skill_note = Some(format!(
+                                "Could not install the Claude Code skill ({kind:?})."
+                            ));
+                        }
+                    }));
+                });
+                continue;
+            }
+            Action::InstallArtifactsPluginInTerminal => {
                 let ui = ui.clone();
                 // Hermes's own install runs on the Mac the profile lives on: this one only.
                 let command = (!profile.contains('@'))
@@ -1984,6 +2005,10 @@ async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
         Panel::Machines => {} // the remotes list is the app's, sent from the dispatch loop
         Panel::ModelIcons => {} // the app's own choices, already in the UI
         Panel::Artifacts => {
+            if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
+                let st = talaria_core::claude_skill::state(&home);
+                let _ = ui.send(UiUpdate::new(move |s| s.artifacts.claude_skill = Some(st)));
+            }
             artifacts::refresh(sup, ui).await;
         }
         Panel::Usage => {
@@ -2334,7 +2359,8 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         | Action::FocusTerminal(_) => {}
         Action::RefreshList => refresh_list(sup, &ui).await,
         Action::SaveState => persist(&ui),
-        Action::InstallArtifactsPlugin => {}
+        Action::InstallArtifactsPluginInTerminal | Action::InstallClaudeSkill => {}
+        Action::InstallArtifactsPlugin => artifacts::install_plugin(sup, &ui).await,
         Action::RefreshArtifacts => {
             artifacts::refresh(sup, &ui).await;
         }

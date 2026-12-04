@@ -3,7 +3,9 @@
   hermes [-p PROFILE] artifacts create --title T --file page.html [--data data.json]
   hermes artifacts update ID --file page.html [--base-version N]
   hermes artifacts set-data ID --file data.json     (or --file - for standard input)
+  hermes artifacts cat ID [--data]                  (print the current page, or its data)
   hermes artifacts list | show ID | pin ID | unpin ID | rm ID
+  hermes artifacts guide                            (how to make one: the sandbox, dashboards, limits)
 """
 
 from __future__ import annotations
@@ -29,6 +31,10 @@ def setup(parser):
     d = subs.add_parser("set-data", help="Replace an artifact's data")
     d.add_argument("id")
     d.add_argument("--file", required=True, help="JSON file, or - for standard input")
+    k = subs.add_parser("cat", help="Print an artifact's current page or document (or its data)")
+    k.add_argument("id")
+    k.add_argument("--data", action="store_true", help="Print the data as JSON instead")
+    subs.add_parser("guide", help="How to make an artifact: the sandbox, dashboards and limits")
     subs.add_parser("list", help="List artifacts")
     s = subs.add_parser("show", help="Print an artifact's details")
     s.add_argument("id")
@@ -78,6 +84,17 @@ def run(args, store_factory) -> int:
             got = store.get(args.id)
             row = dict(got["artifact"], versions=got["versions"])
             print(json.dumps(row, indent=None if args.json else 2))
+        elif cmd == "cat":
+            got = store.get(args.id)
+            if args.data:
+                print(json.dumps(got["data"], indent=2))
+            elif got["artifact"]["kind"] == "pdf":
+                raise StoreError("a PDF cannot be printed as text")
+            else:
+                sys.stdout.write(got["content"].decode("utf-8"))
+        elif cmd == "guide":
+            from .guide import GUIDE
+            print(GUIDE)
         elif cmd in ("pin", "unpin"):
             _print(store.set_pinned(args.id, cmd == "pin"), False)
         elif cmd == "rm":

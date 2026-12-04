@@ -361,3 +361,150 @@ fn names_artifact(v: &Value, id: &str) -> bool {
         _ => false,
     }
 }
+
+/// Talaria installs the plugin and keeps it current through Hermes's dashboard API (ADR 0016
+/// amendment): an install from a source, then an update after the source moved on, reach the running
+/// gateway with no restart. A local git repository stands in for GitHub.
+#[tokio::test]
+#[ignore = "needs hermes, git and a prepared temp HERMES_HOME with the plugin"]
+async fn talaria_installs_and_updates_the_plugin_through_hermes() {
+    use std::sync::Arc;
+    use talaria_gateway::rest::{Rest, Tickets};
+    let home = home();
+    let src =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../hermes-plugin/talaria-artifacts");
+    let repo = std::env::temp_dir().join(format!("talaria-plugin-src-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&repo);
+    std::fs::create_dir_all(&repo).unwrap();
+    for name in [
+        "__init__.py",
+        "cli.py",
+        "guide.py",
+        "store.py",
+        "plugin.yaml",
+    ] {
+        std::fs::copy(src.join(name), repo.join(name)).unwrap();
+    }
+    let set_version = |v: &str| {
+        let y = std::fs::read_to_string(repo.join("plugin.yaml")).unwrap();
+        let y: String = y
+            .lines()
+            .map(|l| {
+                if l.starts_with("version:") {
+                    format!("version: {v}")
+                } else {
+                    l.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(repo.join("plugin.yaml"), y + "\n").unwrap();
+    };
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(args)
+            .current_dir(&repo)
+            .output()
+            .expect("git")
+            .status
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    set_version("0.1.0");
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "v0.1.0"]);
+    // The home's copied-in plugin makes way for an installed one.
+    let _ = std::process::Command::new("hermes")
+        .args(["plugins", "remove", "talaria-artifacts"])
+        .env("HERMES_HOME", &home)
+        .output();
+
+    let attacher = LocalAttacher {
+        env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
+        timeout: Duration::from_secs(90),
+        ..LocalAttacher::default()
+    };
+    // SAFETY: set before the tickets process starts; the test's threads do not read it.
+    unsafe { std::env::set_var("HERMES_HOME", &home) };
+    let (sup, mut rx) = Supervisor::spawn(WsConnector { attacher }, SupervisorConfig::default());
+    wait_connected(&mut rx).await;
+    let url = sup.gateway_url().expect("gateway url");
+    let rest = Rest::new(&url, "default", Arc::new(Tickets::local(None).unwrap())).unwrap();
+    let version = |c: &artifacts::Changes| c.plugin_version.clone();
+
+    let source = format!("file://{}", repo.display());
+    let installed = rest
+        .send_within(
+            "POST",
+            "/api/dashboard/agent-plugins/install",
+            Some(&json!({ "identifier": source, "enable": true })),
+            Duration::from_secs(180),
+        )
+        .await
+        .expect("install");
+    eprintln!(
+        "install: ok={} warnings={}",
+        installed["ok"],
+        installed["warnings"].as_array().map_or(0, Vec::len)
+    );
+    assert_eq!(
+        installed["ok"],
+        json!(true),
+        "install refused: {}",
+        installed["error"]
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let listed = loop {
+        match artifacts::list(&sup, 0).await {
+            Ok(c) => break c,
+            Err(_) if Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(500)).await
+            }
+            Err(e) => panic!("plugin not reachable after install: {e}"),
+        }
+    };
+    assert_eq!(version(&listed).as_deref(), Some("0.1.0"));
+
+    set_version("0.2.0");
+    git(&["commit", "-qam", "v0.2.0"]);
+    let updated = rest
+        .send_within(
+            "POST",
+            "/api/dashboard/agent-plugins/talaria-artifacts/update",
+            Some(&json!({})),
+            Duration::from_secs(180),
+        )
+        .await
+        .expect("update");
+    eprintln!(
+        "update: ok={} unchanged={} gateway_reloaded={} restart_required={}",
+        updated["ok"],
+        updated["unchanged"],
+        updated["gateway_reloaded"],
+        updated["restart_required"]
+    );
+    assert_eq!(
+        updated["ok"],
+        json!(true),
+        "update refused: {}",
+        updated["error"]
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let v = artifacts::list(&sup, 0)
+            .await
+            .ok()
+            .and_then(|c| version(&c));
+        if v.as_deref() == Some("0.2.0") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the running gateway still reports {v:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let _ = std::fs::remove_dir_all(&repo);
+}

@@ -121,6 +121,66 @@ async fn keep_copies(sup: &Supervisor, profile: &str, pinned: Vec<(String, i64, 
     }
 }
 
+/// Profiles whose plugin Talaria has tried to update this run (once each: a failure is shown, not
+/// retried every poll).
+static UPDATE_TRIED: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
+
+const PLUGIN_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Installs and enables the plugin through Hermes's dashboard API, which works for remotes too.
+/// Hermes's security scan runs as for any install.
+pub(super) async fn install_plugin(sup: &Supervisor, ui: &Ui) {
+    let body = talaria_core::artifacts::install_body();
+    plugin_call(
+        sup,
+        ui,
+        "/api/dashboard/agent-plugins/install",
+        body,
+        "install",
+    )
+    .await;
+    refresh(sup, ui).await;
+}
+
+/// Brings an older plugin up to the version this Talaria bundles, through Hermes's own update (which
+/// re-fetches from where it was installed, scans the code and reloads the gateway).
+async fn update_plugin(sup: &Supervisor, ui: &Ui) {
+    let path = format!("/api/dashboard/agent-plugins/{}/update", gw::PLUGIN);
+    plugin_call(sup, ui, &path, serde_json::json!({}), "update").await;
+    Box::pin(refresh(sup, ui)).await;
+}
+
+async fn plugin_call(
+    sup: &Supervisor,
+    ui: &Ui,
+    path: &str,
+    body: serde_json::Value,
+    what: &'static str,
+) {
+    let _ = ui.send(UiUpdate::new(|s| {
+        s.artifacts.plugin_busy = true;
+        s.artifacts.plugin_note = None;
+    }));
+    let r = match super::rest(ui, sup) {
+        Ok(rest) => rest
+            .send_within("POST", path, Some(&body), PLUGIN_TIMEOUT)
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|v| talaria_core::artifacts::plugin_answer(&v)),
+        Err(e) => Err(e),
+    };
+    if r.is_err() {
+        // Hermes's message is shown in the window, not logged.
+        tracing::warn!(what, "artifacts plugin: Hermes refused or failed");
+    }
+    let _ = ui.send(UiUpdate::new(move |s| {
+        s.artifacts.plugin_busy = false;
+        s.artifacts.plugin_note = r
+            .err()
+            .map(|e| format!("Could not {what} the artifacts plugin: {e}."));
+    }));
+}
+
 /// Reads what changed since the last read. False when the plugin is not there (poll less often).
 pub(super) async fn refresh(sup: &Supervisor, ui: &Ui) -> bool {
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -135,6 +195,17 @@ pub(super) async fn refresh(sup: &Supervisor, ui: &Ui) -> bool {
     let Ok(since) = rx.await else { return false };
     match gw::list(sup, since).await {
         Ok(changes) => {
+            if talaria_core::artifacts::outdated(changes.plugin_version.as_deref()) {
+                let first = UPDATE_TRIED
+                    .lock()
+                    .unwrap()
+                    .get_or_insert_with(Default::default)
+                    .insert(ui.profile.clone());
+                if first {
+                    Box::pin(update_plugin(sup, ui)).await;
+                    return true;
+                }
+            }
             let (tx, rx) = tokio::sync::oneshot::channel();
             let _ = ui.send(UiUpdate::new(move |s| {
                 let pins = |s: &talaria_core::app::AppState| -> Vec<(String, i64, i64, String)> {

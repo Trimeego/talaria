@@ -66,6 +66,8 @@ impl Artifact {
 pub struct Changes {
     pub revision: i64,
     pub artifacts: Vec<Artifact>,
+    /// The plugin's own version (from 0.2.0; an older plugin leaves it out).
+    pub plugin_version: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

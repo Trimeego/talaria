@@ -83,6 +83,45 @@ plugins can add model tools, gateway RPC methods and CLI commands, and keep a pe
 - **Privacy.** Titles, content and data are never logged, and never sent to notifications, the menu bar or the
   status socket.
 
+## Amendment (2026-12-03): telling agents how
+
+- **One guide, in the plugin.** `guide.py` holds the whole text (`hermes artifacts guide`). It covers when
+  to make an artifact, the kinds, the sandbox, dashboards as page plus data, versions, titles, the tools,
+  the command line, and the rule that secrets never go in an artifact. The sandbox rules it spells out:
+  - no network, so one self-contained file;
+  - links, forms and popups do nothing;
+  - nothing the page stores lasts;
+  - images as data URIs or inline SVG;
+  - only Chart.js is bundled;
+  - the size limits.
+
+  The model tools' descriptions carry a short form of the rules (`HTML_RULES`), because every turn pays for
+  them. `hermes artifacts cat ID [--data]` prints the current page or data, so a tool outside Hermes can
+  change one.
+- **A Claude Code skill, in this repository** (`claude-skill/talaria-artifacts/SKILL.md`). It is short and
+  sends Claude Code to `hermes artifacts guide` for the rules, so the two cannot drift apart. It covers
+  creating, changing and refreshing data, and running from the project's folder so a pin lands on that
+  project's card. Talaria bundles it, and Settings → Artifacts offers "Install for Claude Code". That
+  writes `~/.claude/skills/talaria-artifacts/SKILL.md` on this Mac when the user clicks. A copy that differs
+  (an older Talaria's, or the user's own edit) is offered as Update, never replaced silently. Projects that
+  want it in their repository can copy it into their own `.claude/skills/`.
+- Tests check that every `hermes artifacts …` command the guide, the skill and the CLI's help name exists,
+  with only known flags.
+- **Talaria installs and updates the plugin itself, through Hermes** (the user's call: automate, do not hand
+  users the problem). An app update does not change the copies in each profile's Hermes, so the plugin
+  reports its version (`plugin.yaml`, in `list` as `plugin_version`; 0.1.0 said nothing). When a profile's
+  copy is older than the one this Talaria bundles, Talaria calls Hermes's own
+  `POST /api/dashboard/agent-plugins/talaria-artifacts/update`, once per profile per run. Hermes re-fetches
+  from the install source, runs its security scan and reloads the running gateway; tools in sessions
+  already open change from their next session.
+  - Install is one click on Settings → Artifacts (`POST /api/dashboard/agent-plugins/install` with the
+    GitHub source, enabled). Being REST, both reach remotes over the existing forward, with no shell.
+  - Talaria never passes `force` or `accept_capabilities`. A scan hold or a consent request comes back as
+    a plain message, and Hermes's own command in a terminal stays as the fallback for this Mac.
+  - The bundled version is the plugin on `main` at release time, so bump `plugin.yaml` whenever the
+    plugin changes. Live-tested: an install from a source, then an update after the source moved on,
+    reached a running gateway without a restart. The real app updated a 0.1.0 copy on its own.
+
 ## Later
 
 - A bridge giving a page controlled, consented access to Talaria and Hermes data, in the MCP Apps dialect.
