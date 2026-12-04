@@ -15,6 +15,14 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+## 0.1.11 · 2026-12-04
+
+Talaria opens where you left it.
+
+### Better
+
+- **The window stays where you put it.** Talaria opens at the size and place you left it, on the same display. <!-- monitor -->
+
 ## 0.1.10 · 2026-12-04
 
 See what changed, right inside Talaria.

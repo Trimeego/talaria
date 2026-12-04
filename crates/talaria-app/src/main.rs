@@ -11,6 +11,7 @@ mod macos;
 mod updater;
 
 use gpui::{App, AppContext, Application};
+use talaria_core::window_place::Place;
 use talaria_ui::{open_main_window, Model};
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -98,7 +99,20 @@ fn main() {
             })
             .detach();
             let model = cx.new(|_| Model::new(actions_tx));
-            open_main_window(cx, model.clone());
+            // A demo or a window of a set size neither follows nor changes the user's own.
+            let own = std::env::var_os("TALARIA_DEMO").is_none()
+                && std::env::var_os("TALARIA_WINDOW").is_none();
+            let file = (own || std::env::var_os("TALARIA_DEMO_PLACE").is_some())
+                .then(|| backend::state_dir().join("window.json"));
+            let last = file.as_deref().and_then(Place::load);
+            let save = file.map(|file| {
+                move |p: Place| {
+                    if let Err(e) = p.save(&file) {
+                        tracing::warn!("window place not saved: {e}");
+                    }
+                }
+            });
+            open_main_window(cx, model.clone(), last, save);
             cx.observe(&model, move |m, cx| {
                 let m = m.read(cx);
                 let scene = talaria_buddy::Scene {

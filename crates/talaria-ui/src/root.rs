@@ -1,5 +1,7 @@
 //! The main window: sidebar, transcript and composer.
 
+use std::{cell::RefCell, rc::Rc};
+
 use gpui::{
     div, prelude::*, px, App, Bounds, Context, Entity, FontWeight, IntoElement, ParentElement,
     ScrollHandle, SharedString, Styled, Subscription, Window, WindowBounds, WindowOptions,
@@ -8,6 +10,7 @@ use talaria_core::{
     markdown::{self, Block},
     session::{Activity, SessionView},
     transcript::{Delivery, Row, ToolState},
+    window_place::Place,
 };
 use talaria_gateway::{prompt::PromptKind, supervisor::ConnState};
 
@@ -235,7 +238,64 @@ pub struct Root {
     _subs: Vec<Subscription>,
 }
 
-pub fn open_main_window(cx: &mut App, model: Entity<Model>) {
+/// The main window's place now, for next time.
+fn place_of(window: &Window, cx: &App) -> Option<Place> {
+    let state = window.window_bounds();
+    let b = state.get_bounds();
+    Some(Place {
+        display: window.display(cx)?.uuid().ok()?.to_string(),
+        x: b.origin.x.into(),
+        y: b.origin.y.into(),
+        w: b.size.width.into(),
+        h: b.size.height.into(),
+        fullscreen: matches!(state, WindowBounds::Fullscreen(_)),
+    })
+}
+
+/// Calls `save` with the window's place once it has stopped moving, and on quit.
+fn keep_place(window: &mut Window, cx: &mut Context<Root>, save: impl Fn(Place) + 'static) {
+    let moved: Rc<RefCell<Option<Place>>> = Rc::default();
+    let flush = {
+        let moved = moved.clone();
+        Rc::new(move || {
+            if let Some(p) = moved.take() {
+                save(p);
+            }
+        })
+    };
+    let on_quit = flush.clone();
+    cx.on_app_quit(move |_, _| {
+        on_quit();
+        async {}
+    })
+    .detach();
+    let mut timer = None;
+    cx.observe_window_bounds(window, move |_, window, cx| {
+        let Some(p) = place_of(window, cx) else {
+            return;
+        };
+        moved.replace(Some(p));
+        let flush = flush.clone();
+        let wait = cx
+            .background_executor()
+            .timer(std::time::Duration::from_millis(500));
+        // Replacing the last timer cancels it.
+        drop(timer.replace(cx.spawn(async move |_, _| {
+            wait.await;
+            flush();
+        })));
+    })
+    .detach();
+}
+
+/// `last` is where the window was last time; `save` is told where it is now. Without a place it can
+/// go back to, the window opens at its usual size in the middle of the primary display.
+pub fn open_main_window(
+    cx: &mut App,
+    model: Entity<Model>,
+    last: Option<Place>,
+    save: Option<impl Fn(Place) + 'static>,
+) {
     // `TALARIA_WINDOW=<w>x<h>` sizes the window, for checking layouts at other sizes.
     let (w, h) = std::env::var("TALARIA_WINDOW")
         .ok()
@@ -244,13 +304,37 @@ pub fn open_main_window(cx: &mut App, model: Entity<Model>) {
             Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
         })
         .unwrap_or((1100., 760.));
-    let bounds = Bounds::centered(None, gpui::size(px(w), px(h)), cx);
+    let back = last.and_then(|p| {
+        let display = cx
+            .displays()
+            .into_iter()
+            .find(|d| d.uuid().is_ok_and(|u| u.to_string() == p.display))?;
+        let size = display.bounds().size;
+        p.fits(size.width.into(), size.height.into())
+            .then(|| (display.id(), p))
+    });
+    let (display_id, window_bounds) = match back {
+        Some((id, p)) => {
+            let b = Bounds::new(gpui::point(px(p.x), px(p.y)), gpui::size(px(p.w), px(p.h)));
+            let state = if p.fullscreen {
+                WindowBounds::Fullscreen(b)
+            } else {
+                WindowBounds::Windowed(b)
+            };
+            (Some(id), state)
+        }
+        None => (
+            None,
+            WindowBounds::Windowed(Bounds::centered(None, gpui::size(px(w), px(h)), cx)),
+        ),
+    };
     // A demo window (for screenshots) never takes the user's keys: a panel that does not activate
     // the app, above other windows (a hidden window stops drawing).
     let demo = std::env::var_os("TALARIA_DEMO").is_some();
     cx.open_window(
         WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_bounds: Some(window_bounds),
+            display_id,
             focus: !demo,
             kind: if demo {
                 gpui::WindowKind::PopUp
@@ -276,6 +360,9 @@ pub fn open_main_window(cx: &mut App, model: Entity<Model>) {
                         .update(cx, |m, cx| m.set_window_active(active, cx));
                 })
                 .detach();
+                if let Some(save) = save {
+                    keep_place(window, cx, save);
+                }
                 Root::new(model, cx)
             });
             let focus = root.read(cx).composer.clone();
