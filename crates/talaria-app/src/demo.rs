@@ -224,6 +224,7 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
     let _ = ui.send(UiUpdate::ModelIcons(icons));
     let focus = match mode.as_str() {
         "archived" => Some(talaria_core::projects::Focus::Archived),
+        "artifacts" => Some(talaria_core::projects::Focus::Artifacts),
         "projects" | "project" => Some(talaria_core::projects::Focus::Projects),
         _ => None,
     };

@@ -25,6 +25,37 @@ pub(super) enum WebBody {
     Pdf { key: String, bytes: Rc<[u8]> },
 }
 
+/// Where an artifact row is drawn, which decides its hover action and keeps its ids unique.
+#[derive(Clone, Copy)]
+pub(super) enum ArtPlace<'a> {
+    /// The Pinned section: Unpin.
+    Pinned,
+    /// A project's card in the overview: Dismiss.
+    Card(&'a str),
+    /// Inside a project; true when dismissed from the card (Keep on card).
+    Inside(&'a str, bool),
+    /// The Artifacts focus.
+    List,
+}
+
+impl ArtPlace<'_> {
+    fn key(&self) -> String {
+        match self {
+            ArtPlace::Pinned => "pin".into(),
+            ArtPlace::Card(p) => format!("card-{p}"),
+            ArtPlace::Inside(p, _) => format!("in-{p}"),
+            ArtPlace::List => "list".into(),
+        }
+    }
+
+    fn indent(&self) -> f32 {
+        match self {
+            ArtPlace::Card(_) | ArtPlace::Inside(..) => 14.,
+            _ => 0.,
+        }
+    }
+}
+
 pub(super) fn kind_icon(kind: Kind) -> &'static str {
     match kind {
         Kind::Markdown => "file-text",
@@ -549,16 +580,42 @@ impl Root {
     pub(super) fn artifact_line(
         &self,
         a: &artifacts::Artifact,
-        indent: f32,
+        place: ArtPlace,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let model = self.model.clone();
         let shown = model.read(cx).shown_artifact() == Some(a.id.as_str());
         let id = a.id.clone();
-        let unpin = {
-            let (model, id) = (model.clone(), a.id.clone());
+        // Ids carry the place (and project): the same artifact may be drawn in Pinned and on its
+        // card, and two rows with one id share gpui's click state, so neither opens.
+        let key = place.key();
+        let indent = place.indent();
+        let action: Option<(&'static str, &'static str, Action)> = match place {
+            ArtPlace::Pinned => Some((
+                "x",
+                "Unpin",
+                Action::PinArtifact {
+                    id: a.id.clone(),
+                    pinned: false,
+                },
+            )),
+            ArtPlace::Card(_) => Some((
+                "x",
+                "Dismiss from card",
+                Action::DismissArtifact(a.id.clone()),
+            )),
+            ArtPlace::Inside(_, true) => Some((
+                "undo-2",
+                "Keep on card",
+                Action::KeepArtifactOnCard(a.id.clone()),
+            )),
+            ArtPlace::Inside(_, false) | ArtPlace::List => None,
+        };
+        let hover_action = action.map(|(glyph, what, act)| {
+            let dismiss = matches!(act, Action::DismissArtifact(_));
+            let (undo_id, title) = (a.id.clone(), a.title.clone());
             div()
-                .id(SharedString::from(format!("art-unpin-{indent}-{}", a.id)))
+                .id(SharedString::from(format!("art-act-{key}-{}", a.id)))
                 .absolute()
                 .top(px(5.))
                 .right_2()
@@ -570,23 +627,46 @@ impl Root {
                 .bg(THEME.panel)
                 .invisible()
                 .group_hover("artifact-row", |s| s.visible())
-                .child(icon("x", 12., THEME.muted))
-                .tooltip(tip("Unpin"))
-                .on_click(move |_, _, cx| {
+                .child(icon(glyph, 12., THEME.muted))
+                .tooltip(tip(what))
+                .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
-                    model.read(cx).dispatch(Action::PinArtifact {
-                        id: id.clone(),
-                        pinned: false,
-                    })
-                })
-        };
+                    this.model.read(cx).dispatch(act.clone());
+                    if dismiss {
+                        let name = if title.is_empty() {
+                            "Artifact".to_owned()
+                        } else {
+                            title.clone()
+                        };
+                        this.show_toast(
+                            format!(
+                                "{name} is off the card; it stays in the project and in Artifacts"
+                            ),
+                            Some(Action::KeepArtifactOnCard(undo_id.clone())),
+                            cx,
+                        );
+                    }
+                    cx.notify();
+                }))
+        });
         let mut sub = Vec::new();
         if a.changed() > 0.0 {
             sub.push(super::sidebar_view::ago(a.changed()));
         }
         sub.push(artifacts::source_label(a));
+        if let ArtPlace::List = place {
+            let m = model.read(cx);
+            let projects = m.state.all_projects();
+            let owner = artifacts::owner(a, &projects);
+            if let Some(p) = projects.iter().find(|p| p.id == owner) {
+                sub.push(p.name.clone());
+            }
+        }
+        if let ArtPlace::Inside(_, true) = place {
+            sub.push("not on the card".to_owned());
+        }
         div()
-            .id(SharedString::from(format!("art-{indent}-{}", a.id)))
+            .id(SharedString::from(format!("art-{key}-{}", a.id)))
             .group("artifact-row")
             .relative()
             .cursor_pointer()
@@ -626,9 +706,27 @@ impl Root {
                             .child(sub.join(" · ")),
                     ),
             )
-            .when(a.pinned, |d| d.child(unpin))
+            .children(hover_action)
             .on_click(move |_, _, cx| model.update(cx, |m, cx| m.show_artifact(&id, None, cx)))
             .into_any_element()
+    }
+
+    /// The Artifacts focus: every artifact of the profile, newest first, dismissed ones included.
+    pub(super) fn artifacts_list(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let mut list: Vec<artifacts::Artifact> = self.model.read(cx).state.artifacts.list.clone();
+        if list.is_empty() {
+            return vec![div()
+                .px_3()
+                .py_2()
+                .text_sm()
+                .text_color(THEME.muted)
+                .child("No artifacts yet. Ask a session for a dashboard, report or page to keep.")
+                .into_any_element()];
+        }
+        list.sort_by(|a, b| b.changed().total_cmp(&a.changed()));
+        list.iter()
+            .map(|a| self.artifact_line(a, ArtPlace::List, cx))
+            .collect()
     }
 
     /// Settings → Artifacts: every artifact of the profile, or the offer to install the plugin.

@@ -108,7 +108,7 @@ impl Ui {
 
 /// What the writer is told: one profile's unsent messages and drafts, or which profile is on screen.
 enum PersistMsg {
-    State(String, Persisted),
+    State(String, Box<Persisted>),
     Active(String),
     View(talaria_core::projects::ViewPrefs),
     RexSession(String, String),
@@ -151,7 +151,10 @@ fn state_dir() -> std::path::PathBuf {
 fn persist(ui: &Ui) {
     let _ = ui.send(UiUpdate::new(|s| {
         if let Some(tx) = PERSIST.get() {
-            let _ = tx.send(PersistMsg::State(s.profile.clone(), s.persisted()));
+            let _ = tx.send(PersistMsg::State(
+                s.profile.clone(),
+                Box::new(s.persisted()),
+            ));
         }
     }));
 }
@@ -300,6 +303,7 @@ impl Hub {
                 s.inbox_seen = ps.inbox_seen;
                 s.dismissed_runs = ps.dismissed_runs;
                 s.dismissed_sessions = ps.dismissed_sessions;
+                s.dismissed_artifacts = ps.dismissed_artifacts;
                 s.cards_seeded = ps.cards_seeded;
                 s.hidden_groups = ps.hidden_groups;
                 s.unseen = ps.unseen;
@@ -479,6 +483,7 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
     }
     let first_active = saved.active_profile.clone();
     let mut view = saved.view;
+    view.migrate();
     let mut rex_sessions = saved.rex_sessions.clone();
     let mut model_icons = saved.model_icons.clone();
     let _ = ui.send(UiUpdate::ModelIcons(model_icons.clone()));
@@ -1462,7 +1467,10 @@ async fn refresh_list(sup: &Supervisor, ui: &Ui) {
         // Unseen replies survive a restart.
         if (&s.unseen, &s.reply_counts) != (&before.0, &before.1) {
             if let Some(p) = PERSIST.get() {
-                let _ = p.send(PersistMsg::State(s.profile.clone(), s.persisted()));
+                let _ = p.send(PersistMsg::State(
+                    s.profile.clone(),
+                    Box::new(s.persisted()),
+                ));
             }
         }
     }));
@@ -1488,7 +1496,10 @@ async fn refresh_projects(sup: &Supervisor, ui: &Ui) {
             let _ = ui.send(UiUpdate::new(move |s| {
                 if s.set_projects(&tree) {
                     if let Some(p) = PERSIST.get() {
-                        let _ = p.send(PersistMsg::State(s.profile.clone(), s.persisted()));
+                        let _ = p.send(PersistMsg::State(
+                            s.profile.clone(),
+                            Box::new(s.persisted()),
+                        ));
                     }
                 }
                 let _ = tx.send(s.entered_project.clone());
@@ -2697,6 +2708,16 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         }
         Action::SetReasoning { session_id, effort } => {
             edit_only(sup, &ui, &session_id, Mutation::Reasoning(effort)).await
+        }
+        Action::DismissArtifact(id) => {
+            let _ = ui.send(UiUpdate::new(move |s| s.dismiss_artifact(&id)));
+            persist(&ui);
+        }
+        Action::KeepArtifactOnCard(id) => {
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.dismissed_artifacts.remove(&id);
+            }));
+            persist(&ui);
         }
         Action::DismissFromCard { session_id } => {
             let _ = ui.send(UiUpdate::new(move |s| s.dismiss_from_card(&session_id)));

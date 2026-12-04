@@ -152,22 +152,53 @@ pub fn parse_tree(v: &Value) -> (Vec<ProjectSummary>, Option<String>) {
         .filter_map(summary)
         .filter(|p| p.is_home || !p.is_auto || p.session_count > 0)
         .collect();
-    sort_overview(&mut all);
+    if !all.iter().any(|p| p.is_home) {
+        all.push(empty_home());
+    }
+    sort_overview(&mut all, ProjectOrder::Name);
     (all, s(v, "active_id"))
 }
 
-/// The overview's order: real projects by name, then automatic groups by recent activity, then Home.
-pub fn sort_overview(all: &mut [ProjectSummary]) {
+/// How the Projects overview orders its cards (`ViewPrefs.project_order`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectOrder {
+    /// Home, then real projects A–Z (case ignored), then folder groups A–Z.
+    #[default]
+    Name,
+    /// Home, then every project and folder group, most recently active first.
+    Recent,
+}
+
+/// The overview's order. Home (the scratch area) always leads.
+pub fn sort_overview(all: &mut [ProjectSummary], order: ProjectOrder) {
     all.sort_by(|a, b| {
-        let rank = |p: &ProjectSummary| (p.is_home, p.is_auto);
-        rank(a).cmp(&rank(b)).then_with(|| {
-            if a.is_auto {
-                b.last_active.total_cmp(&a.last_active)
-            } else {
-                a.name.to_lowercase().cmp(&b.name.to_lowercase())
-            }
+        (!a.is_home).cmp(&!b.is_home).then_with(|| match order {
+            ProjectOrder::Recent => b.last_active.total_cmp(&a.last_active),
+            ProjectOrder::Name => a
+                .is_auto
+                .cmp(&b.is_auto)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
         })
     });
+}
+
+/// Hermes's Home group, made by Talaria when Hermes leaves it out (it does while Home has no sessions):
+/// every profile has a scratch area for sessions with no project folder.
+pub fn empty_home() -> ProjectSummary {
+    ProjectSummary {
+        id: NO_PROJECT.to_owned(),
+        name: "Home".to_owned(),
+        icon: None,
+        color: None,
+        path: None,
+        folders: Vec::new(),
+        is_auto: true,
+        is_home: true,
+        session_count: 0,
+        last_active: 0.0,
+        preview: Vec::new(),
+    }
 }
 
 /// Folder groups the user hid from the Projects view, by id (the folder's path). Hermes makes such
@@ -430,8 +461,10 @@ pub fn parse_color(c: &str) -> Option<Rgb> {
 #[serde(rename_all = "snake_case")]
 pub enum Focus {
     #[default]
-    Recent,
     Projects,
+    Recent,
+    /// Every artifact of the profile, dismissed ones included.
+    Artifacts,
     Archived,
 }
 
@@ -554,11 +587,24 @@ pub struct ViewPrefs {
     pub panes: PaneLayout,
     #[serde(default)]
     pub tint: Tint,
+    #[serde(default)]
+    pub project_order: ProjectOrder,
+    /// 1 once Projects became the default focus (prefs saved before then showed Recent; see `migrate`).
+    #[serde(default)]
+    pub focus_v: u8,
 }
 
 impl ViewPrefs {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Once: prefs saved before Projects was the default open on Projects (the user's call).
+    pub fn migrate(&mut self) {
+        if self.focus_v == 0 {
+            self.focus = Focus::Projects;
+            self.focus_v = 1;
+        }
     }
 
     /// ⌘B: hide the sidebar, or bring it back on the side it was on.
@@ -637,9 +683,20 @@ mod tests {
         ]});
         let (list, active) = parse_tree(&tree);
         let names: Vec<&str> = list.iter().map(|p| p.name.as_str()).collect();
-        assert_eq!(names, ["Atlas", "kraft", "busier", "busy", "Home"]);
+        // Home (the scratch area) leads, then projects A–Z, then folder groups A–Z.
+        assert_eq!(names, ["Home", "Atlas", "kraft", "busier", "busy"]);
         assert_eq!(active.as_deref(), Some("p_1"));
-        let kraft = &list[1];
+        let mut recent = list.clone();
+        sort_overview(&mut recent, ProjectOrder::Recent);
+        let names: Vec<&str> = recent.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Home", "busier", "busy", "Atlas", "kraft"]);
+        // Hermes leaves Home out while it is empty; Talaria lists it anyway.
+        let (bare, _) = parse_tree(&json!({ "projects": [node("p_2", "Atlas", false, 2)] }));
+        assert_eq!(
+            bare.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            ["Home", "Atlas"]
+        );
+        let kraft = &list[2];
         assert_eq!(kraft.icon.as_deref(), Some("rocket"));
         let titles: Vec<&str> = kraft.preview.iter().map(|s| s.title.as_str()).collect();
         assert_eq!(
@@ -647,7 +704,7 @@ mod tests {
             ["newer", "older"],
             "newest first, archived left out"
         );
-        assert!(list[4].is_home);
+        assert!(list[0].is_home);
     }
 
     #[test]
@@ -679,7 +736,7 @@ mod tests {
     #[test]
     fn edits_patch_a_project_and_adopt_a_folder_group() {
         let mut p =
-            parse_tree(&json!({ "projects": [node("p_1", "Kraft", false, 1)] })).0[0].clone();
+            parse_tree(&json!({ "projects": [node("p_1", "Kraft", false, 1)] })).0[1].clone();
         let rename = ProjectEdit {
             name: Some("Kraft 2".into()),
             ..Default::default()
@@ -767,7 +824,14 @@ mod tests {
             serde_json::from_str::<ViewPrefs>("{}").unwrap(),
             ViewPrefs::default()
         );
-        assert!(saved.contains("recent"));
+        assert!(saved.contains("projects"));
+        // Prefs saved before Projects was the default open on Projects, once.
+        let mut old: ViewPrefs = serde_json::from_str(r#"{"focus":"recent"}"#).unwrap();
+        old.migrate();
+        assert_eq!(old.focus, Focus::Projects);
+        old.focus = Focus::Recent;
+        old.migrate();
+        assert_eq!(old.focus, Focus::Recent, "a later choice of Recent stays");
     }
 
     fn ps(id: &str, at: f64) -> ProjectSession {

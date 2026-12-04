@@ -352,6 +352,8 @@ pub struct AppState {
     pub dismissed_runs: std::collections::BTreeMap<String, String>,
     /// Sessions the user took off their project's card (`projects::card_sessions`).
     pub dismissed_sessions: crate::projects::Dismissed,
+    /// Artifacts the user took off their project's card (`artifacts::on_card`).
+    pub dismissed_artifacts: crate::artifacts::Dismissed,
     /// Whether long-idle sessions were dismissed once, when dismissals first applied to this profile.
     pub cards_seeded: bool,
     /// Folder groups the user hid from the Projects view (saved per profile).
@@ -430,6 +432,7 @@ impl AppState {
             inbox_seen: None,
             dismissed_runs: Default::default(),
             dismissed_sessions: Default::default(),
+            dismissed_artifacts: Default::default(),
             cards_seeded: false,
             hidden_groups: Default::default(),
             hidden_projects: Vec::new(),
@@ -501,8 +504,25 @@ impl AppState {
             let p = self.hidden_projects.remove(i);
             let list = self.projects.get_or_insert_with(Vec::new);
             list.push(p);
-            crate::projects::sort_overview(list);
+            crate::projects::sort_overview(list, crate::projects::ProjectOrder::Name);
         }
+    }
+
+    /// Takes an artifact off its project's card until its page gets a new version. It stays in the
+    /// project and in the Artifacts list.
+    pub fn dismiss_artifact(&mut self, id: &str) {
+        if let Some(v) = self.artifacts.get(id).map(|a| a.version) {
+            self.dismissed_artifacts.insert(id.to_owned(), v);
+        }
+    }
+
+    /// The projects artifacts are matched against: the overview's and the hidden folder groups.
+    pub fn all_projects(&self) -> Vec<&crate::projects::ProjectSummary> {
+        self.projects
+            .iter()
+            .flatten()
+            .chain(self.hidden_projects.iter())
+            .collect()
     }
 
     /// Takes a session off its project's card until it has new activity.
@@ -578,7 +598,13 @@ impl AppState {
     /// A `projects.project_sessions` result for `id` arrived; ignored if the user has moved on.
     pub fn set_project_detail(&mut self, id: &str, v: &serde_json::Value) {
         if self.entered_project.as_deref() == Some(id) {
-            self.project_detail = crate::projects::parse_detail(v);
+            self.project_detail = crate::projects::parse_detail(v).or_else(|| {
+                // Hermes has no Home while it is empty; Talaria's stands in (an empty scratch area).
+                (id == crate::projects::NO_PROJECT).then(|| crate::projects::ProjectDetail {
+                    summary: crate::projects::empty_home(),
+                    repos: Vec::new(),
+                })
+            });
         }
     }
 
@@ -716,6 +742,7 @@ impl AppState {
                     inbox_seen: self.inbox_seen,
                     dismissed_runs: self.dismissed_runs.clone(),
                     dismissed_sessions: self.dismissed_sessions.clone(),
+                    dismissed_artifacts: self.dismissed_artifacts.clone(),
                     cards_seeded: self.cards_seeded,
                     hidden_groups: self.hidden_groups.clone(),
                     unseen: self.unseen.clone(),
@@ -1809,7 +1836,10 @@ mod tests {
         let mut a = AppState::new();
         a.cards_seeded = true;
         a.set_projects_at(&tree, 10.0);
-        assert_eq!(names(&a), ["p_1", "/w/busy", "/w/old"]);
+        assert_eq!(
+            names(&a),
+            [crate::projects::NO_PROJECT, "p_1", "/w/busy", "/w/old"]
+        );
 
         assert!(
             !a.hide_group("p_1"),
@@ -1817,7 +1847,7 @@ mod tests {
         );
         a.enter_project(Some("/w/old".into()));
         assert!(a.hide_group("/w/old"));
-        assert_eq!(names(&a), ["p_1", "/w/busy"]);
+        assert_eq!(names(&a), [crate::projects::NO_PROJECT, "p_1", "/w/busy"]);
         assert_eq!(a.entered_project, None, "the sidebar leaves a hidden group");
         assert_eq!(a.hidden_projects.len(), 1);
 
@@ -1828,16 +1858,20 @@ mod tests {
         b.cards_seeded = true;
         b.hidden_groups = saved.hidden_groups;
         b.set_projects_at(&tree, 10.0);
-        assert_eq!(names(&b), ["p_1", "/w/busy"]);
+        assert_eq!(names(&b), [crate::projects::NO_PROJECT, "p_1", "/w/busy"]);
         assert_eq!(b.hidden_projects[0].id, "/w/old");
 
         // The same folder made a project is shown: only folder groups are hidden.
         let adopted = serde_json::json!({ "projects": [node("/w/old", false, 2.0)] });
         b.set_projects_at(&adopted, 10.0);
-        assert_eq!(names(&b), ["/w/old"]);
+        assert_eq!(names(&b), [crate::projects::NO_PROJECT, "/w/old"]);
 
         a.show_group("/w/old");
-        assert_eq!(names(&a), ["p_1", "/w/busy", "/w/old"], "back in its place");
+        assert_eq!(
+            names(&a),
+            [crate::projects::NO_PROJECT, "p_1", "/w/busy", "/w/old"],
+            "back in its place"
+        );
         assert!(a.hidden_groups.is_empty() && a.hidden_projects.is_empty());
     }
 }

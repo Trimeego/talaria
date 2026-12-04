@@ -137,3 +137,22 @@ plugins can add model tools, gateway RPC methods and CLI commands, and keep a pe
 - The plugin's RPC methods and tools are a contract between two parts of this repository. Change them
   together, and keep `live_artifacts` passing: it covers a session, the CLI, enabling while the gateway runs,
   and a scheduled run refreshing data.
+
+## Amendment (2026-12-04): artifacts stay with their project
+
+The user groups work by client project and keeps generic items in the home folder. So:
+- **Every artifact belongs to exactly one project** (`artifacts::owner`): the project or folder group with
+  the deepest folder holding the folder it was made in. A folder at or above a home folder never owns
+  one (the same rule as terminals), so what is made in the home folder, or outside any project, is
+  Home's.
+- **It shows on that project's card until dismissed, pinned or not** (`Artifacts::on_card`). Dismissing
+  (the row's ×, with Undo) is Talaria's alone, saved per profile (`AppState.dismissed_artifacts`) with
+  the page version then. A new version of the page puts it back. New data does not, so a dashboard
+  refreshed on a schedule stays dismissed. Inside the project every artifact is listed, and a dismissed
+  one offers "Keep on card".
+- **The sidebar's Artifacts focus** lists every artifact of the profile, newest first, with its project,
+  dismissed ones included. Pinning still adds one to the Pinned section.
+- **Fixed:** before, an artifact matched every project whose folder held where it was made. Made in a
+  client folder under a folder group for the home folder, it was drawn on two cards with one element id,
+  and gpui gave the two rows one click state, so clicking either did nothing. Rows now carry their place
+  and project in their ids.

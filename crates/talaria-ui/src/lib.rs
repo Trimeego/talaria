@@ -310,6 +310,11 @@ pub enum Action {
     CancelHermesInstall,
     /// Run Hermes's install one-liner in a Talaria terminal, where it can ask questions.
     InstallHermesInTerminal,
+    /// Take an artifact off its project's card until its page changes (it stays in the project and
+    /// in the Artifacts list).
+    DismissArtifact(String),
+    /// Put a dismissed artifact back on its project's card (also Undo).
+    KeepArtifactOnCard(String),
     /// Take a session off its project's card in the Projects overview until it has new activity.
     DismissFromCard {
         session_id: String,

@@ -598,3 +598,88 @@ async fn the_github_install_updates_unattended() {
         assert_eq!(after.plugin_version.as_deref(), Some(want.as_str()));
     }
 }
+
+/// Home's + starts a session with no folder (`{}`): Hermes files it under its Home group, which is
+/// what Talaria's Home card lists (ADR 0010 amendment).
+#[tokio::test]
+#[ignore = "needs hermes and a prepared temp HERMES_HOME"]
+async fn a_session_with_no_folder_is_homes() {
+    let home = home();
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/stub_llm.py");
+    let _stub = tokio::process::Command::new("python3")
+        .arg(script)
+        .arg(PORT.to_string())
+        .arg("artifacts")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("stub model");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let attacher = LocalAttacher {
+        env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
+        timeout: Duration::from_secs(90),
+        ..LocalAttacher::default()
+    };
+    let (sup, mut rx) = Supervisor::spawn(WsConnector { attacher }, SupervisorConfig::default());
+    wait_connected(&mut rx).await;
+    let params: CanonicalCreateParams = serde_json::from_value(json!({})).unwrap();
+    let id = sup
+        .call::<SessionCreate>(&params)
+        .await
+        .expect("create")
+        .session_id;
+    // Hermes lists a session once it has a message.
+    sup.open_session(&id).await.expect("open");
+    talaria_gateway::prompt::submit(&sup, &PromptIntent::new(&id, "scratch")).await;
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    let tree = sup
+        .rpc()
+        .unwrap()
+        .call_raw(
+            "projects.tree",
+            json!({ "preview_limit": 50 }),
+            Duration::from_secs(30),
+        )
+        .await
+        .expect("tree");
+    let (list, _) = talaria_core_free_parse(&tree);
+    let home_ids = list
+        .get(talaria_gateway_home())
+        .cloned()
+        .unwrap_or_default();
+    eprintln!(
+        "home group lists the new session: {}",
+        home_ids.contains(&id)
+    );
+    assert!(
+        home_ids.contains(&id),
+        "the folderless session is not in Home"
+    );
+}
+
+fn talaria_gateway_home() -> &'static str {
+    "__no_project__"
+}
+
+/// Project id → session ids in its preview (this crate cannot use talaria-core's parser).
+fn talaria_core_free_parse(v: &Value) -> (std::collections::HashMap<String, Vec<String>>, ()) {
+    let mut out = std::collections::HashMap::new();
+    for p in v["projects"].as_array().into_iter().flatten() {
+        let ids = p["previewSessions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s["id"].as_str().map(str::to_owned))
+            .chain(
+                p["sessionIds"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|s| s.as_str().map(str::to_owned)),
+            )
+            .collect();
+        out.insert(p["id"].as_str().unwrap_or_default().to_owned(), ids);
+    }
+    (out, ())
+}

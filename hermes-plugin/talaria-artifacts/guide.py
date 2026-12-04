@@ -73,7 +73,8 @@ current by replacing only the data (the user sets one up from the artifact's ⋯
 ## Titles
 
 Give a short title the user will recognise in Talaria's sidebar. Tell the user the title, not the id: they
-find it in Talaria under Settings → Artifacts, or pinned in the sidebar.
+find it on its project in Talaria's sidebar (Home for one made in the home folder or outside any
+project) and in the sidebar's Artifacts list.
 
 ## Inside a Hermes session
 
@@ -88,8 +89,8 @@ artifact_read.
     hermes artifacts set-data ID --file data.json     (--file - reads standard input)
     hermes artifacts list | show ID | pin ID | unpin ID | rm ID
 
-- Run it from the project's folder: the artifact records the current folder, and Talaria shows a pinned
-  artifact on that project's card.
+- Run it from the project's folder: the artifact records the current folder, and Talaria shows it on
+  that project's card until the user dismisses it.
 - A named Hermes profile: hermes -p PROFILE artifacts ...
 - Write the page to a scratch file first (not into the user's repository unless they want it there).
 - Talaria picks up a new artifact within half a minute.

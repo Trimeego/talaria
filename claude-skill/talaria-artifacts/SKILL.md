@@ -19,7 +19,8 @@ with `hermes artifacts`.
 2. Write the page or document to a scratch file (not into the repository unless the user wants it there).
 3. From the project's folder, run
    `hermes artifacts create --title "<short title>" --file <file> [--data <data.json>] --json`.
-4. Tell the user its title and that it is in Talaria (Settings → Artifacts, or pin it to the sidebar).
+4. Tell the user its title and that it is in Talaria, on its project in the sidebar (Home if made outside
+   any project) and in the sidebar's Artifacts list.
 
 To change one: `hermes artifacts list` to find it, `hermes artifacts cat ID > page.html`, edit the file, then
 `hermes artifacts update ID --file page.html --base-version N` (N from `hermes artifacts show ID`). To

@@ -158,11 +158,31 @@ impl Artifacts {
         self.list.iter().filter(|a| a.pinned)
     }
 
-    /// Pinned artifacts made inside one of these folders (a project's), for its card.
-    pub fn pinned_in<'a>(&'a self, folders: &'a [String]) -> impl Iterator<Item = &'a Artifact> {
-        self.pinned().filter(|a| {
-            !a.cwd.is_empty() && folders.iter().any(|f| talaria_rex::is_under(&a.cwd, f))
-        })
+    /// The artifacts that belong to one project (see `owner`), most recently changed first.
+    pub fn of_project<'a>(
+        &'a self,
+        project_id: &str,
+        projects: &[&crate::projects::ProjectSummary],
+    ) -> Vec<&'a Artifact> {
+        let mut out: Vec<&Artifact> = self
+            .list
+            .iter()
+            .filter(|a| owner(a, projects) == project_id)
+            .collect();
+        out.sort_by(|a, b| b.changed().total_cmp(&a.changed()));
+        out
+    }
+
+    /// What a project's card shows: its artifacts the user has not dismissed (ADR 0016 amendment).
+    pub fn on_card<'a>(
+        &'a self,
+        project_id: &str,
+        projects: &[&crate::projects::ProjectSummary],
+        dismissed: &Dismissed,
+    ) -> Vec<&'a Artifact> {
+        let mut out = self.of_project(project_id, projects);
+        out.retain(|a| !is_dismissed(a, dismissed));
+        out
     }
 
     /// Updates one artifact from a pin, rename or other answer.
@@ -301,6 +321,35 @@ pub fn tool_result_artifact(output: &str) -> Option<(String, String)> {
         .unwrap_or("Artifact")
         .to_owned();
     Some((id, title))
+}
+
+/// Artifacts taken off their project's card, with their page version then. A new version of the
+/// page (not new data: a dashboard refreshed on a schedule stays dismissed) puts it back.
+pub type Dismissed = std::collections::BTreeMap<String, i64>;
+
+pub fn is_dismissed(a: &Artifact, dismissed: &Dismissed) -> bool {
+    dismissed.get(&a.id).is_some_and(|v| a.version <= *v)
+}
+
+/// The one project an artifact belongs to: the project or folder group with the deepest folder
+/// holding the folder it was made in, else Home. A folder at or above a home folder never claims one
+/// (as for terminals), so what is made in the home folder is Home's: the user keeps generic items
+/// there. Exactly one owner, so it is drawn on one card only.
+pub fn owner<'a>(a: &Artifact, projects: &[&'a crate::projects::ProjectSummary]) -> &'a str {
+    let mut best: Option<(&'a str, usize)> = None;
+    if !a.cwd.is_empty() {
+        for p in projects.iter().filter(|p| !p.is_home) {
+            for f in p.folders.iter().filter(|f| !crate::terminals::too_broad(f)) {
+                if talaria_rex::is_under(&a.cwd, f) {
+                    let depth = f.trim_end_matches('/').len();
+                    if best.is_none_or(|(_, d)| depth > d) {
+                        best = Some((p.id.as_str(), depth));
+                    }
+                }
+            }
+        }
+    }
+    best.map_or(crate::projects::NO_PROJECT, |(id, _)| id)
 }
 
 #[cfg(test)]
@@ -453,29 +502,64 @@ mod tests {
     }
 
     #[test]
-    fn pins_show_on_the_project_whose_folder_made_them() {
+    fn each_artifact_belongs_to_one_project_and_stays_until_dismissed() {
+        use crate::projects::{empty_home, ProjectSummary, NO_PROJECT};
+        let proj = |id: &str, folder: &str| ProjectSummary {
+            id: id.into(),
+            name: id.into(),
+            folders: vec![folder.into()],
+            is_home: false,
+            ..empty_home()
+        };
+        // A group for the home folder, a group for a folder in it, and a client project inside that.
+        let (home_dir, work, client, home) = (
+            proj("g", "/Users/me"),
+            proj("w", "/Users/me/clients"),
+            proj("c", "/Users/me/clients/acme/"),
+            empty_home(),
+        );
+        let all = [&home_dir, &work, &client, &home];
+        let at = |id: &str, cwd: &str, t: f64| {
+            let mut x = a(id, 1, 0, t);
+            x.cwd = cwd.into();
+            x
+        };
         let mut s = Artifacts::default();
-        let mut p = a("p", 1, 0, 1.0);
-        p.pinned = true;
-        p.cwd = "/w/kraft/sub".into();
-        let mut q = a("q", 1, 0, 2.0);
-        q.pinned = true;
         s.apply(
             0,
             Changes {
                 plugin_version: None,
                 revision: 1,
-                artifacts: vec![p, q, a("r", 1, 0, 3.0)],
+                artifacts: vec![
+                    at("deep", "/Users/me/clients/acme/src", 1.0),
+                    at("generic", "/Users/me", 2.0),
+                    at("work", "/Users/me/clients/notes", 2.5),
+                    at("nowhere", "", 3.0),
+                    at("tmp", "/tmp/x", 4.0),
+                ],
             },
         );
-        assert_eq!(s.pinned().count(), 2);
-        let folders = vec!["/w/kraft".to_owned()];
+        let ids = |v: Vec<&Artifact>| v.iter().map(|x| x.id.clone()).collect::<Vec<_>>();
+        // Pinned or not, on exactly one card: the deepest folder wins, Home takes the rest.
+        assert_eq!(ids(s.of_project("c", &all)), ["deep"]);
+        assert_eq!(ids(s.of_project("w", &all)), ["work"]);
+        // The home folder is too broad to own anything: generic items are Home's.
+        assert!(s.of_project("g", &all).is_empty());
         assert_eq!(
-            s.pinned_in(&folders)
-                .map(|x| x.id.as_str())
-                .collect::<Vec<_>>(),
-            ["p"]
+            ids(s.of_project(NO_PROJECT, &all)),
+            ["tmp", "nowhere", "generic"]
         );
+        // Dismissed: gone from the card until a new page version, not on new data.
+        let mut d = Dismissed::new();
+        d.insert("deep".into(), 1);
+        assert!(s.on_card("c", &all, &d).is_empty());
+        let mut x = s.get("deep").unwrap().clone();
+        x.data_version = 5;
+        s.replace(x.clone());
+        assert!(s.on_card("c", &all, &d).is_empty());
+        x.version = 2;
+        s.replace(x);
+        assert_eq!(ids(s.on_card("c", &all, &d)), ["deep"]);
     }
 
     #[test]

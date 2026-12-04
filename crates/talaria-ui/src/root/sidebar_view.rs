@@ -9,7 +9,7 @@ use gpui::{
 use talaria_core::{
     app::{Section, SessionRow},
     manage::Panel,
-    projects::{Focus as SideFocus, ProjectSession, ProjectSummary, SidebarPlace},
+    projects::{Focus as SideFocus, ProjectOrder, ProjectSession, ProjectSummary, SidebarPlace},
     session::Activity,
 };
 use talaria_gateway::supervisor::ConnState;
@@ -654,7 +654,33 @@ impl Root {
                     .flex()
                     .gap(px(2.))
                     .when(focus == SideFocus::Projects, |d| {
+                        // The overview's order: A–Z or most recently active (Home leads in both).
+                        let order = self.model.read(cx).view.project_order;
+                        let model = self.model.clone();
+                        let (glyph, what) = match order {
+                            ProjectOrder::Name => {
+                                ("library", "Sorted A–Z: sort by recent activity")
+                            }
+                            ProjectOrder::Recent => {
+                                ("clock", "Sorted by recent activity: sort A–Z")
+                            }
+                        };
                         d.child(
+                            icon_button("proj-order", glyph, false)
+                                .size(px(22.))
+                                .tooltip(tip(what))
+                                .on_click(move |_, _, cx| {
+                                    model.update(cx, |m, cx| {
+                                        m.set_view(cx, |v| {
+                                            v.project_order = match v.project_order {
+                                                ProjectOrder::Name => ProjectOrder::Recent,
+                                                ProjectOrder::Recent => ProjectOrder::Name,
+                                            }
+                                        })
+                                    })
+                                }),
+                        )
+                        .child(
                             icon_button("proj-new", "plus", false)
                                 .size(px(22.))
                                 .tooltip(tip("New project from a folder…"))
@@ -662,8 +688,13 @@ impl Root {
                         )
                         .child(div().mx_1().w(px(1.)).h(px(14.)).my_auto().bg(THEME.border))
                     })
-                    .child(button(SideFocus::Recent, "clock", "Recent"))
                     .child(button(SideFocus::Projects, "folder", "Projects"))
+                    .child(button(SideFocus::Recent, "history", "Recent"))
+                    .child(button(
+                        SideFocus::Artifacts,
+                        "layout-dashboard",
+                        "Artifacts",
+                    ))
                     .child(button(SideFocus::Archived, "archive", "Archived")),
             )
     }
@@ -732,6 +763,20 @@ impl Root {
                     .when(renaming, |d| d.child(self.project_name_box.clone()))
                     .when(!renaming, |d| d.child(p.name.clone())),
             )
+            .when(p.is_home, |d| {
+                let model = self.model.clone();
+                d.child(
+                    icon_button("proj-row-new-home", "plus", false)
+                        .size(px(20.))
+                        .invisible()
+                        .group_hover("proj-row", |s| s.visible())
+                        .tooltip(tip("New scratch session (no folder)"))
+                        .on_click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            model.read(cx).dispatch(Action::NewSession { cwd: None })
+                        }),
+                )
+            })
             .when(!p.is_home, |d| {
                 d.child(self.project_more(p, "proj-row").on_click(cx.listener(
                     move |this, _, _, cx| {
@@ -1499,7 +1544,7 @@ impl Root {
     /// The Projects overview: each project with the sessions on its card (all but those dismissed).
     fn projects_overview(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let projects = self.model.read(cx).state.projects.clone();
-        let Some(projects) = projects else {
+        let Some(mut projects) = projects else {
             return vec![muted_line("Loading projects…")];
         };
         if projects.is_empty() {
@@ -1509,6 +1554,10 @@ impl Root {
             out.extend(self.hidden_group_lines(cx));
             return out;
         }
+        talaria_core::projects::sort_overview(
+            &mut projects,
+            self.model.read(cx).view.project_order,
+        );
         let mut out: Vec<AnyElement> = self.project_error_line(cx).into_iter().collect();
         for p in &projects {
             out.push(self.project_row(p, cx));
@@ -1517,16 +1566,17 @@ impl Root {
                 out.push(self.project_editor(p, cx));
             }
             out.extend(self.job_cards(&p.folders, cx));
-            let pinned: Vec<_> = self
-                .model
-                .read(cx)
-                .state
-                .artifacts
-                .pinned_in(&p.folders)
-                .cloned()
-                .collect();
-            for a in &pinned {
-                out.push(self.artifact_line(a, 14., cx));
+            // Every artifact made in the project, pinned or not, until dismissed (ADR 0016 amendment).
+            let on_card: Vec<_> = {
+                let st = &self.model.read(cx).state;
+                st.artifacts
+                    .on_card(&p.id, &st.all_projects(), &st.dismissed_artifacts)
+                    .into_iter()
+                    .cloned()
+                    .collect()
+            };
+            for a in &on_card {
+                out.push(self.artifact_line(a, super::artifact_view::ArtPlace::Card(&p.id), cx));
             }
             let dismissed = self.model.read(cx).state.dismissed_sessions.clone();
             let shown = talaria_core::projects::card_sessions(p, &dismissed);
@@ -1679,15 +1729,20 @@ impl Root {
         if let Some(p) = &summary {
             let renaming = self.project_renaming.as_ref().is_some_and(|r| r.id == p.id);
             let menu_id = p.id.clone();
-            let new_here = p.path.clone().map(|path| {
-                let model = self.model.clone();
+            // Home is the scratch area: its sessions have no project folder.
+            let new_here = (p.path.is_some() || p.is_home).then(|| {
+                let (model, path) = (self.model.clone(), p.path.clone());
                 icon_button("proj-new-session", "plus", false)
                     .size(px(20.))
-                    .tooltip(tip("New session in this project"))
+                    .tooltip(tip(if p.is_home {
+                        "New scratch session (no folder)"
+                    } else {
+                        "New session in this project"
+                    }))
                     .on_click(move |_, _, cx| {
-                        model.read(cx).dispatch(Action::NewSession {
-                            cwd: Some(path.clone()),
-                        })
+                        model
+                            .read(cx)
+                            .dispatch(Action::NewSession { cwd: path.clone() })
                     })
             });
             out.push(
@@ -1753,6 +1808,26 @@ impl Root {
                 out.push(self.lane_form_view(detail.as_ref(), cx));
             }
             out.extend(self.job_cards(&p.folders, cx));
+            // All of the project's artifacts; dismissed ones say so and can go back on the card.
+            let mine: Vec<(talaria_core::artifacts::Artifact, bool)> = {
+                let st = &self.model.read(cx).state;
+                st.artifacts
+                    .of_project(&p.id, &st.all_projects())
+                    .into_iter()
+                    .map(|a| {
+                        let gone =
+                            talaria_core::artifacts::is_dismissed(a, &st.dismissed_artifacts);
+                        (a.clone(), gone)
+                    })
+                    .collect()
+            };
+            for (a, gone) in &mine {
+                out.push(self.artifact_line(
+                    a,
+                    super::artifact_view::ArtPlace::Inside(&p.id, *gone),
+                    cx,
+                ));
+            }
         }
         out.extend(self.rex_error_line(cx));
         let Some(detail) = detail else {
@@ -2807,7 +2882,11 @@ impl Root {
             }
             if section == Section::Pinned && !searching {
                 for a in &pinned_artifacts {
-                    list = list.child(self.artifact_line(a, 0., cx));
+                    list = list.child(self.artifact_line(
+                        a,
+                        super::artifact_view::ArtPlace::Pinned,
+                        cx,
+                    ));
                 }
                 pinned_artifacts.clear();
             }
@@ -2845,7 +2924,8 @@ impl Root {
                     .child(section_label("PINNED".to_owned())),
             );
             for a in &pinned_artifacts {
-                list = list.child(self.artifact_line(a, 0., cx));
+                list =
+                    list.child(self.artifact_line(a, super::artifact_view::ArtPlace::Pinned, cx));
             }
         }
         // A search shows what it found in place of the focus block.
@@ -2853,6 +2933,7 @@ impl Root {
             let label = match focus {
                 SideFocus::Recent => "Recent",
                 SideFocus::Projects => "Projects",
+                SideFocus::Artifacts => "Artifacts",
                 SideFocus::Archived => "Archived",
             }
             .to_owned();
@@ -2864,6 +2945,7 @@ impl Root {
                     .collect(),
                 (SideFocus::Projects, Some(id)) => self.project_inside(&id, cx),
                 (SideFocus::Projects, None) => self.projects_overview(cx),
+                (SideFocus::Artifacts, _) => self.artifacts_list(cx),
                 (SideFocus::Archived, _) => self.archived_list(cx),
             };
             list = list.children(body);

@@ -159,7 +159,7 @@ impl RexView {
 /// Whether a folder is too broad to own terminals: the filesystem root, `/Users`, a home folder, or
 /// anything above them. A folder group Hermes made for sessions started in the home folder would
 /// otherwise take every terminal on the Mac.
-fn too_broad(folder: &str) -> bool {
+pub(crate) fn too_broad(folder: &str) -> bool {
     let parts: Vec<&str> = folder.split('/').filter(|c| !c.is_empty()).collect();
     match parts.as_slice() {
         [] | [_] => true,
@@ -337,7 +337,7 @@ mod tests {
             "its Rex session"
         );
         assert_eq!(
-            session_key("default", &ps[0]).as_deref(),
+            session_key("default", ps.iter().find(|p| p.id == "p_k").unwrap()).as_deref(),
             Some("default\n/w/kraft")
         );
     }

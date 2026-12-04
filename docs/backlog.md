@@ -61,6 +61,8 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Artifacts stay with their project (requested 2026-12-04, ADR 0016 amendment): every artifact shows on its one project's card until dismissed (home-folder items on Home), all are listed inside the project, and the sidebar has an Artifacts focus. Fixes clicks on card artifacts doing nothing.
+- Home, sort order and Projects first (requested 2026-12-04, ADR 0010 amendment): Home is always listed as a scratch area for sessions with no folder; the overview sorts A–Z or by recent activity; Projects is the first and default focus.
 - Agents are told how to make artifacts: one guide in the plugin (`hermes artifacts guide`, its short form in the tool descriptions), `hermes artifacts cat`, and a Claude Code skill Talaria installs from Settings → Artifacts; Talaria installs the plugin in one click and updates an older copy in each profile itself, through Hermes (requested 2026-12-03).
 - Hide a folder group from Projects (requested 2026-12-03, ADR 0010 amendment): a group Hermes makes by itself has no record to remove, so its ⋯ menu offers "Hide from Projects" with Undo; the overview's last line lists hidden folders and shows one again.
 - Artifacts (ADR 0016): sessions on any model, Claude Code and scripts make Markdown, PDF and HTML artifacts through the `talaria-artifacts` Hermes plugin; they open in a locked-down web view, pin to the sidebar and project cards, and scheduled tasks refresh a dashboard's data (requested 2026-12-03).

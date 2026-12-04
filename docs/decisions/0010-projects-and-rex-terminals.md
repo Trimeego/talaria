@@ -131,3 +131,17 @@ The only way was to archive every session in the folder, and the next session th
   other reader agree. Those Hermes still lists are kept in `hidden_projects` for the overview's last line,
   "N hidden folders": a click lists them, and a click on one shows it again.
 - Only folder groups are hidden. Making a project of a hidden folder shows it, as a project.
+
+## Amendment (2026-12-04): Home, the order, and Projects first
+
+The user's calls:
+- **Home is always there.** Every profile has a scratch area for sessions with no backing folder (early,
+  exploratory work). Hermes leaves its Home group out while it has no sessions, so Talaria adds an empty
+  one (`projects::empty_home`, and an empty listing when entered). Home's + starts a session with no
+  folder (Hermes files it under Home); Home offers no terminals.
+- **The overview's order is the user's choice** (`ViewPrefs.project_order`, the sort button in the
+  Projects header): A–Z (case ignored; projects, then folder groups) or most recently active (projects
+  and folder groups together). Home leads in both. Before this the order was fixed: projects A–Z, then
+  folder groups by activity, then Home last.
+- **Projects is the first focus and the default**, followed by Recent, Artifacts and Archived. Prefs saved
+  before then open on Projects once (`ViewPrefs::migrate`, `focus_v`); a later choice stays.
