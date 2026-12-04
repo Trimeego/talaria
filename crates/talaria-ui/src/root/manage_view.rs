@@ -8,7 +8,7 @@ use super::Root;
 use crate::{theme::THEME, Action};
 
 /// A small text button.
-fn link(
+pub(super) fn link(
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
     color: gpui::Rgba,
@@ -23,11 +23,11 @@ fn link(
         .child(label.into())
 }
 
-fn muted(text: impl Into<SharedString>) -> gpui::Div {
+pub(super) fn muted(text: impl Into<SharedString>) -> gpui::Div {
     div().text_sm().text_color(THEME.muted).child(text.into())
 }
 
-fn row_box() -> gpui::Div {
+pub(super) fn row_box() -> gpui::Div {
     div()
         .px_3()
         .py_2()
@@ -72,6 +72,7 @@ impl Root {
             Panel::Providers => self.providers_view(cx),
             Panel::Usage => self.usage_view(cx),
             Panel::Artifacts => self.artifacts_view(cx),
+            Panel::Buddy => self.buddy_view(cx),
         };
         // The column's width is given exactly, from the scroll area's width last frame: a
         // `w_full().max_w(..)` column in a scroll container is measured at the unclamped width, so
@@ -141,7 +142,7 @@ impl Root {
                         )
                     })
                     // Model icons are the app's own: nothing to reload.
-                    .when(panel != Panel::ModelIcons, |d| {
+                    .when(!matches!(panel, Panel::ModelIcons | Panel::Buddy), |d| {
                         d.child(link("manage-reload", "Reload", THEME.muted).on_click(
                             move |_, _, cx| m_reload.read(cx).dispatch(Action::ReloadPanel),
                         ))
@@ -1858,7 +1859,7 @@ impl Root {
         cx.notify();
     }
 
-    fn confirm_then(
+    pub(super) fn confirm_then(
         &mut self,
         key: String,
         cx: &mut Context<Self>,
@@ -1903,7 +1904,7 @@ impl Root {
     }
 }
 
-fn field(label: &str, input: gpui::Entity<crate::composer::Composer>) -> gpui::Div {
+pub(super) fn field(label: &str, input: gpui::Entity<crate::composer::Composer>) -> gpui::Div {
     div()
         .flex()
         .items_center()

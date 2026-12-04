@@ -301,7 +301,7 @@ fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
     let profile = if debug { "debug" } else { "release" };
     let mut build = Command::new("cargo");
     build
-        .args(["build", "-p", "talaria-app"])
+        .args(["build", "-p", "talaria-app", "-p", "talaria-status"])
         .current_dir(root());
     if !debug {
         build.arg("--release");
@@ -317,6 +317,12 @@ fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
     fs::copy(
         root().join(format!("target/{profile}/talaria")),
         macos.join("Talaria"),
+    )
+    .map_err(|e| e.to_string())?;
+    // What Claude Code's hooks run (ADR 0017).
+    fs::copy(
+        root().join(format!("target/{profile}/talaria-hook")),
+        macos.join("talaria-hook"),
     )
     .map_err(|e| e.to_string())?;
     let resources = app.join("Contents/Resources");
@@ -348,6 +354,7 @@ fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSAppleEventsUsageDescription</key><string>A program in a Talaria terminal wants to control another app.</string>
   <key>NSMicrophoneUsageDescription</key><string>Talaria, or a program in a Talaria terminal, wants to use the microphone.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Talaria shows faces on your ESP Buddy, if you add one. A program in a Talaria terminal may also use your local network.</string>
   <key>NSDesktopFolderUsageDescription</key><string>A program in a Talaria terminal wants to use your Desktop folder.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>A program in a Talaria terminal wants to use your Documents folder.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>A program in a Talaria terminal wants to use your Downloads folder.</string>
@@ -365,6 +372,7 @@ fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
         sparkle.join("Versions/B/Autoupdate"),
         sparkle.join("Versions/B/Updater.app"),
         sparkle.clone(),
+        macos.join("talaria-hook"),
     ] {
         let mut cs = Command::new("codesign");
         cs.arg("--force");

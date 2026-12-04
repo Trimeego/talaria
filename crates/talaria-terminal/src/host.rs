@@ -392,6 +392,10 @@ fn open(
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "Talaria");
+    let n = reg.next.fetch_add(1, Ordering::SeqCst);
+    let id = format!("{:x}-{n}", now_secs());
+    // Lets Claude Code's hooks say which pane they are in (ADR 0017).
+    cmd.env("TALARIA_PANE", &id);
     // Not this host's own business, nor Rex's: a shell here is not in a Rex pane.
     for k in [
         "REX_BLOCK",
@@ -407,8 +411,6 @@ fn open(
     let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
     let killer = child.clone_killer();
 
-    let n = reg.next.fetch_add(1, Ordering::SeqCst);
-    let id = format!("{:x}-{n}", now_secs());
     let info = Arc::new(Mutex::new(Info {
         id: id.clone(),
         label: label.to_owned(),

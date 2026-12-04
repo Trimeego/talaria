@@ -44,6 +44,7 @@ struct Toast {
 }
 
 mod artifact_view;
+mod buddy_view;
 mod cron_sheet;
 mod endpoint_sheet;
 
@@ -146,6 +147,11 @@ pub struct Root {
     cron_name: Entity<Composer>,
     machine_name: Entity<Composer>,
     machine_alias: Entity<Composer>,
+    /// The ESP Buddy's address, the row of its table being edited (and whose expression is being
+    /// picked: 0 the first, then the steps), and the agent whose character is being picked.
+    buddy_url: Entity<Composer>,
+    buddy_edit: Option<(talaria_core::buddy::Mood, Option<usize>)>,
+    buddy_pick: Option<String>,
     machine_hermes: Entity<Composer>,
     machine_home: Entity<Composer>,
     machine_auto: bool,
@@ -277,6 +283,7 @@ impl Root {
         let palette_box = cx.new(|cx| Composer::new(cx, "Type a command, a session or a screen"));
         let cron_name = cx.new(|cx| Composer::new(cx, "Morning summary"));
         let machine_name = cx.new(|cx| Composer::new(cx, "Lab box"));
+        let buddy_url = cx.new(|cx| Composer::new(cx, "espbuddy.local"));
         let machine_alias = cx.new(|cx| Composer::new(cx, "lab, or me@lab.example.com"));
         let machine_hermes = cx.new(|cx| Composer::new(cx, "hermes (on the login PATH)"));
         let machine_home = cx.new(|cx| Composer::new(cx, "default (~/.hermes)"));
@@ -512,6 +519,11 @@ impl Root {
                 }
             }));
         }
+        subs.push(cx.subscribe(&buddy_url, |this, _, ev: &ComposerEvent, cx| {
+            if matches!(ev, ComposerEvent::Submit(_)) {
+                this.connect_buddy(cx);
+            }
+        }));
         for field in [&ep_name, &ep_url, &ep_key, &ep_model] {
             subs.push(cx.subscribe(field, |this, _, ev: &ComposerEvent, cx| {
                 if matches!(ev, ComposerEvent::Submit(_)) {
@@ -612,6 +624,11 @@ impl Root {
             cron_name,
             machine_name,
             machine_alias,
+            buddy_url,
+            // `TALARIA_DEMO=buddy` shows one row of the table open.
+            buddy_edit: (std::env::var("TALARIA_DEMO").as_deref() == Ok("buddy"))
+                .then_some((talaria_core::buddy::Mood::Approval, None)),
+            buddy_pick: None,
             machine_hermes,
             machine_home,
             machine_auto: false,

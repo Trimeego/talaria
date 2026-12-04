@@ -136,6 +136,16 @@ pub fn handle(m: &mut Model, req: Request, cx: &mut Context<Model>) -> Reply {
             });
             Reply::Later(out)
         }
+        Request::AgentEvent(e) => {
+            // Without a buddy nothing needs to know.
+            if m.buddy.registered() {
+                m.agents.hear(&e, std::time::Instant::now());
+                if m.buddy.config.assigned.keys().any(|k| k.starts_with("t:")) {
+                    cx.notify();
+                }
+            }
+            Reply::Now(json!({ "ok": true }))
+        }
         Request::Sessions => {
             let mut rows: Vec<(f64, Value)> = m
                 .all_states()

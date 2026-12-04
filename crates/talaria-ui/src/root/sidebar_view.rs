@@ -414,6 +414,17 @@ impl Root {
                         )),
                     )
                     .child(
+                        item("buddy", "ESP Buddy…".into(), None).on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.title_menu = None;
+                                this.model
+                                    .read(cx)
+                                    .dispatch(Action::ShowPanel(Some(Panel::Buddy)));
+                                cx.notify();
+                            },
+                        )),
+                    )
+                    .child(
                         item("palette", "Command palette  ⌘K".into(), None).on_click(cx.listener(
                             |this, _, window, cx| {
                                 this.title_menu = None;
@@ -2365,14 +2376,16 @@ impl Root {
         let embedded = talaria_rex::is_embedded(&t.block_id);
         let shown = self.model.read(cx).shown_terminal() == Some(t.block_id.as_str());
         let panes = t.panes.len();
-        // Talaria's own terminals have a ⋯ menu (End); Rex's belong to Rex.
+        // Talaria's own terminals have a ⋯ menu (End); Rex's belong to Rex, and have one only to
+        // give them an ESP Buddy character.
+        let has_menu = embedded || self.model.read(cx).buddy.registered();
         let menu_key = format!("t-{indent}-{}", t.block_id);
         let demo_open = self.session_menu_open.is_none()
             && std::env::var("TALARIA_DEMO_MENU").as_deref() == Ok("terminal");
         let menu_open =
-            embedded && (demo_open || self.session_menu_open.as_deref() == Some(menu_key.as_str()));
+            has_menu && (demo_open || self.session_menu_open.as_deref() == Some(menu_key.as_str()));
         let menu = menu_open.then(|| self.terminal_menu(&t.block_id, panes, indent, cx));
-        let more = embedded.then(|| {
+        let more = has_menu.then(|| {
             let key = menu_key.clone();
             icon_button(format!("term-more-{menu_key}"), "ellipsis", menu_open)
                 .size(px(20.))
@@ -2529,7 +2542,12 @@ impl Root {
             }),
         )
         .danger();
-        panel(indent, vec![Section::new(None, vec![end])])
+        let agent = talaria_core::buddy::terminal_key(block);
+        let mut sections: Vec<Section> = self.character_section(&agent, cx).into_iter().collect();
+        if talaria_rex::is_embedded(block) {
+            sections.push(Section::new(None, vec![end]));
+        }
+        panel(indent, sections)
     }
 
     /// Under an entered project's title: open a terminal, or Claude Code, in its folder.
