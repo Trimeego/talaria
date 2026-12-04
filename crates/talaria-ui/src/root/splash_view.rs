@@ -11,7 +11,7 @@ use crate::theme::{MONO, THEME};
 /// The longest the splash waits before showing the window anyway (which then says what is wrong).
 pub(super) const SPLASH_MAX: std::time::Duration = std::time::Duration::from_secs(12);
 
-static LOGO: LazyLock<Arc<gpui::Image>> = LazyLock::new(|| {
+pub(super) static LOGO: LazyLock<Arc<gpui::Image>> = LazyLock::new(|| {
     Arc::new(gpui::Image::from_bytes(
         gpui::ImageFormat::Png,
         include_bytes!("../../../../xtask/resources/AppIcon-1024.png").to_vec(),
@@ -80,6 +80,13 @@ impl Root {
             this.about = false;
             cx.notify();
         });
+        let news = cx.listener(|this, _, _, cx| {
+            this.about = false;
+            this.model.read(cx).dispatch(crate::Action::ShowPanel(Some(
+                talaria_core::manage::Panel::WhatsNew,
+            )));
+            cx.notify();
+        });
         div()
             .id("about-backdrop")
             .absolute()
@@ -104,7 +111,7 @@ impl Root {
                     .bg(THEME.bg)
                     .shadow_lg()
                     .p_6()
-                    .child(card(None, Some(Box::new(close)))),
+                    .child(card(None, Some((Box::new(close), Box::new(news))))),
             )
             .into_any_element()
     }
@@ -114,7 +121,7 @@ type OnClose = Box<dyn Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) 
 
 /// The shared card: logo, name, version, then either what is loading or a Close button, then the
 /// shortcuts, a few facts and the project's address.
-fn card(loading: Option<&'static str>, on_close: Option<OnClose>) -> gpui::Div {
+fn card(loading: Option<&'static str>, buttons: Option<(OnClose, OnClose)>) -> gpui::Div {
     div()
         .w(px(520.))
         .max_w_full()
@@ -238,18 +245,25 @@ fn card(loading: Option<&'static str>, on_close: Option<OnClose>) -> gpui::Div {
                         .on_click(|_, _, cx| cx.open_url(REPO)),
                 ),
         )
-        .when_some(on_close, |d, close| {
-            d.child(
+        .when_some(buttons, |d, (close, news)| {
+            let button = |id: &'static str, text: &'static str, go: OnClose| {
                 div()
-                    .id("about-close")
+                    .id(id)
                     .cursor_pointer()
                     .px_4()
                     .py_1()
                     .rounded_md()
                     .bg(THEME.user_bg)
                     .text_sm()
-                    .child("Close")
-                    .on_click(close),
+                    .child(text)
+                    .on_click(go)
+            };
+            d.child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(button("about-news", "What's new", news))
+                    .child(button("about-close", "Close", close)),
             )
         })
 }

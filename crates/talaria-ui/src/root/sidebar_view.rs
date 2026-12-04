@@ -573,6 +573,24 @@ impl Root {
                     })
                 })
         };
+        // Inside a project the name, and the room beside it, goes back to all of them.
+        let inside =
+            focus == SideFocus::Projects && self.model.read(cx).state.entered_project.is_some();
+        let back = self.model.clone();
+        let title = div()
+            .id("focus-title")
+            .flex_1()
+            .h(px(22.))
+            .flex()
+            .items_center()
+            .rounded_md()
+            .when(inside, |d| {
+                d.cursor_pointer()
+                    .hover(|d| d.bg(THEME.user_bg))
+                    .tooltip(tip("All projects"))
+                    .on_click(move |_, _, cx| back.read(cx).dispatch(Action::EnterProject(None)))
+            })
+            .child(section_label(label.to_uppercase()));
         div()
             .px_3()
             .pt_3()
@@ -580,7 +598,7 @@ impl Root {
             .flex()
             .items_center()
             .justify_between()
-            .child(section_label(label.to_uppercase()))
+            .child(title)
             .child(
                 div()
                     .flex()

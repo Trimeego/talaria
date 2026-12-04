@@ -1,0 +1,155 @@
+# What's new in Talaria
+
+<!--
+Talaria shows this file on its What's new screen, and each release's section becomes its notes on GitHub.
+
+For agents and people changing Talaria: when a change is something a user would notice, add it under
+"Unreleased" in the same commit. Write for the people who use the app: what they can do now, in plain words,
+one or two sentences. No file names, commit ids or internals, and nothing about a particular company or
+person. Group small related changes into one entry; leave out refactoring and tests.
+
+Each entry is `- **Title.** What it does. (icon)` under New, Better or Fixed, with the icon (a name from
+crates/talaria-ui/assets/icons) in a comment at the end. "Settings → Models" in an entry becomes a link to
+that screen. At a release, "Unreleased" is renamed to the version and date, with a headline below it.
+-->
+
+## Unreleased
+
+## 0.1.10 · 2026-12-04
+
+See what changed, right inside Talaria.
+
+### New
+
+- **What's new.** See what changed in each version, from the gear menu or the About box. <!-- gift -->
+
+### Better
+
+- **An easier way back to all projects.** Click the Projects heading in the sidebar while you are inside a project. <!-- folder -->
+
+## 0.1.9 · 2026-12-04
+
+Only the models you want, and scheduled runs you can tell apart.
+
+### New
+
+- **Pick your models.** Nothing is offered until you tick it, so a session never lands on a model you did not choose. See Settings → Models. <!-- layers -->
+
+### Better
+
+- **Scheduled runs have names.** A run is titled with its task and start time from the moment it begins. <!-- clock -->
+
+### Fixed
+
+- **One row per scheduled run.** A run no longer also shows up as an "Untitled" session. <!-- inbox -->
+- **Long-context models in scheduled tasks.** Models with brackets in their names can be chosen again. <!-- clock -->
+- **Blank artifacts.** An artifact opens even when a model picker was left open. <!-- layout-dashboard -->
+
+## 0.1.8 · 2026-12-04
+
+A proper welcome, one place for settings, and a much faster window.
+
+### New
+
+- **Get started.** One screen checks your setup, connects your Claude subscription and fixes what it can. See Settings → Get started. <!-- rocket -->
+- **A guided tour.** A short walk around the real window, whenever you want it. <!-- telescope -->
+- **Ask a session about Talaria.** Turn on Talaria's helper and your agents know how the app works. <!-- bot -->
+- **Install with one command.** A single line in a terminal, or one download. <!-- package -->
+- **Your own editor.** Open a project in the program you choose. See Settings → Editor. <!-- external-link -->
+
+### Better
+
+- **Faster with long conversations.** Talaria uses a small fraction of the processor it used to while an agent works. <!-- zap -->
+- **Settings in one pane.** Every setting has a section, and the gear menu is short again. <!-- settings -->
+- **Terminals stay in sight.** Open terminals and Claude Code sessions always show on their project's card, and cards fold. <!-- terminal -->
+
+## 0.1.7 · 2026-12-04
+
+A small display on your desk that shows how your agents are doing.
+
+### New
+
+- **ESP Buddy.** A desk display whose face shows when agents are working, waiting for you or finished. See Settings → ESP Buddy. <!-- smartphone -->
+
+### Fixed
+
+- **Typing after a click in an artifact.** The keyboard goes back to Talaria. <!-- wrench -->
+
+## 0.1.6 · 2026-12-03
+
+Projects come first, and everything an agent makes stays with its project.
+
+### New
+
+- **Home.** A place for sessions that belong to no project. <!-- house -->
+
+### Better
+
+- **Artifacts live on their project.** They stay on its card until you dismiss them. <!-- layout-dashboard -->
+- **Sort your projects.** A to Z, or by recent activity. <!-- library -->
+
+## 0.1.5 · 2026-12-03
+
+Agents know how to make artifacts.
+
+### Better
+
+- **Artifacts without setup.** Talaria installs what sessions and Claude Code need to make them, and keeps it current. <!-- lightbulb -->
+
+## 0.1.4 · 2026-12-03
+
+Agents can make pages, documents and dashboards.
+
+### New
+
+- **Artifacts.** Ask a session for a page, a document or a live dashboard and it opens in Talaria. <!-- layout-dashboard -->
+- **Hide a folder.** Keep folders you do not care about out of Projects. <!-- folder -->
+
+### Better
+
+- **Running tools count up.** A long wait no longer looks like a freeze. <!-- clock -->
+
+## 0.1.3 · 2026-12-03
+
+### New
+
+- **A banner when a reply lands.** Talaria tells you when a session finishes while you are in another app. <!-- radio -->
+
+## 0.1.2 · 2026-12-03
+
+Scheduled tasks, usage and costs, and replies you will not miss.
+
+### New
+
+- **Scheduled tasks, redone.** Start from a preset, pick the model and folder, and run one now. <!-- clock -->
+- **Usage.** Tokens and cost by day, model and tool. <!-- gauge -->
+- **Search inside conversations.** Find a session by what was said in it. <!-- telescope -->
+- **Project tools.** Run your own development commands from a project's menu. <!-- wrench -->
+- **Add MCP servers from a catalog.** See Settings → MCP servers. <!-- database -->
+
+### Better
+
+- **Replies wait for you.** A finished session you have not looked at stays marked in green. <!-- star -->
+- **Select and copy.** Drag across any part of a conversation. <!-- file-text -->
+
+## 0.1.1 · 2026-12-03
+
+### New
+
+- **Drag and drop.** Drop files on a terminal or the message box. <!-- file -->
+
+### Better
+
+- **Project cards keep your sessions.** They stay until you dismiss them. <!-- pin -->
+
+## 0.1.0 · 2026-12-03
+
+The first release: a native Mac app for Hermes Agent.
+
+### New
+
+- **Sessions and projects.** Every conversation with your agents, grouped by project. <!-- folder-git-2 -->
+- **Terminals that survive.** Split panes that keep running when you quit Talaria. <!-- terminal -->
+- **Your other machines.** Work with Hermes on a remote computer over SSH. <!-- monitor -->
+- **Branch lanes.** A separate folder for each branch, with its own session. <!-- git-branch -->
+- **Themes and model icons.** Light or dark, in three tints. <!-- heart -->

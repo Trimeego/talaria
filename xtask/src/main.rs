@@ -513,6 +513,13 @@ fn release(args: &[String]) -> Result<(), String> {
     }
     let version = bundle_version();
     let tag = format!("v{version}");
+    // Only a published release needs notes: a local try-out may carry any version.
+    let notes = release_notes(&version);
+    if publish && notes.is_none() {
+        return Err(format!(
+            "CHANGELOG.md has no section for {version}: rename \"Unreleased\" to \"{version} · <date>\""
+        ));
+    }
     if publish {
         let dirty = Command::new("git")
             .args(["status", "--porcelain"])
@@ -595,7 +602,8 @@ fn release(args: &[String]) -> Result<(), String> {
         run(Command::new("gh")
             .args(["release", "create", &tag, "-R", REPO, "--title"])
             .arg(format!("Talaria {version}"))
-            .args(["--generate-notes", "--target", "main"])
+            .args(["--target", "main", "--notes"])
+            .arg(notes.unwrap_or_default())
             .arg(&zip)
             .arg(&latest)
             .arg(&feed)
@@ -605,6 +613,19 @@ fn release(args: &[String]) -> Result<(), String> {
         eprintln!("Not published: run again with --publish to create the GitHub release {tag}.");
     }
     Ok(())
+}
+
+/// A version's section of `CHANGELOG.md`, without its heading and icon comments.
+fn release_notes(version: &str) -> Option<String> {
+    let text = fs::read_to_string(root().join("CHANGELOG.md")).ok()?;
+    let (_, rest) = text.split_once(&format!("\n## {version} · "))?;
+    let (_, body) = rest.split_once('\n')?;
+    let body = body.split("\n## ").next().unwrap_or_default();
+    let lines: Vec<&str> = body
+        .lines()
+        .map(|l| l.split(" <!--").next().unwrap_or(l))
+        .collect();
+    Some(lines.join("\n").trim().to_owned())
 }
 
 /// Sparkle 2, pinned by version and SHA-256 of its release tarball (ADR 0008).
@@ -776,5 +797,16 @@ fn main() -> ExitCode {
             eprintln!("usage: cargo xtask codegen [--check] | bundle [--debug] [--sign] [--notarize] | release [--publish]");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod release_notes_tests {
+    #[test]
+    fn a_versions_notes_are_its_section_only() {
+        let n = super::release_notes("0.1.9").expect("a section");
+        assert!(n.starts_with("Only the models you want") && n.contains("### Fixed"));
+        assert!(!n.contains("<!--") && !n.contains("0.1.8") && !n.contains("\n## "));
+        assert!(super::release_notes("9.9.9").is_none());
     }
 }

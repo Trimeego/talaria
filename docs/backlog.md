@@ -68,6 +68,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- A change log people can read, shown as What's new (gear menu, About box) and used as release notes; the Projects heading goes back to all projects (requested 2026-12-04).
 - Artifacts no longer stay blank when a model picker was left open or nothing else redraws the window (reported 2026-12-04).
 - A scheduled run shows once, named by its task and start time while it runs (requested 2026-12-04).
 - Models are opt-in (requested 2026-12-04): nothing is offered until ticked in Settings → Models; scheduled tasks accept names like `model[1m]`.

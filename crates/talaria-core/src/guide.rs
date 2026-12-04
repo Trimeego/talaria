@@ -71,7 +71,7 @@ pub const TOPICS: &[Topic] = &[
     step("models", "Models", Spot::Main, Some(Panel::Models),
         "Nothing is offered until you tick it. Tick the models your sessions and scheduled tasks can pick from, and choose the one new sessions start with."),
     step("help", "When something is wrong", Spot::Settings, None,
-        "⌘K finds any screen or session by name, and ⌘, opens Settings. Settings → Get started checks your setup and repairs what it can. The Help menu reports an issue. You can also just ask a session: with Talaria's helper turned on, it knows how the app works."),
+        "⌘K finds any screen or session by name, and ⌘, opens Settings. Settings → Get started checks your setup and repairs what it can. The Help menu reports an issue. What's new, in the gear menu, lists what changed in each version. You can also just ask a session: with Talaria's helper turned on, it knows how the app works."),
     ask("providers", "Connecting a model provider",
         "Open Settings → Providers. Add key… stores an API key in Hermes, Sign in… uses an account, and Set up… runs Hermes's own setup in a terminal. Keys are typed there by the user, never given to an agent. A Claude subscription is set up from Settings → Get started."),
     ask("editor", "Choosing the editor",

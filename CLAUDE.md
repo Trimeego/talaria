@@ -69,6 +69,13 @@ Live fixtures come from a throwaway `HERMES_HOME`: look at them before committin
 - Metadata edits use `session.mutate` with an expected revision; on conflict re-snapshot.
 - Tickets are secrets: memory only, never logged, a fresh one per dial.
 
+## What's new (every change a user would notice)
+
+Add it to `CHANGELOG.md` under "Unreleased" in the same commit: human-readable, feature level, for the people who use
+Talaria (the file's own comment has the rules). It is compiled into the app (`talaria_core::changelog`,
+`Panel::WhatsNew`; `TALARIA_DEMO=whats-new`) and becomes the GitHub release notes. At a version bump rename
+"Unreleased" to `<version> · <date>` with a one-line headline and start a new empty "Unreleased"; a test fails otherwise.
+
 ## Backlog
 
 `docs/backlog.md` lists enhancements the user wants mixed in with other work and bug fixes. Add requests there as they come up, check it when choosing what to do next, and move items to Done with their commit.

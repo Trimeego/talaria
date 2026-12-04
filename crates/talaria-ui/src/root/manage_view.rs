@@ -77,6 +77,7 @@ impl Root {
             Panel::Models => self.models_view(cx),
             Panel::Setup => self.setup_view(cx),
             Panel::General => self.general_view(cx),
+            Panel::WhatsNew => self.whats_new_view(cx),
         };
         // The column's width is given exactly, from the scroll area's width last frame: a
         // `w_full().max_w(..)` column in a scroll container is measured at the unclamped width, so
@@ -157,7 +158,11 @@ impl Root {
                     .when(
                         !matches!(
                             panel,
-                            Panel::ModelIcons | Panel::Buddy | Panel::Editor | Panel::General
+                            Panel::ModelIcons
+                                | Panel::Buddy
+                                | Panel::Editor
+                                | Panel::General
+                                | Panel::WhatsNew
                         ),
                         |d| {
                             d.child(link("manage-reload", "Reload", THEME.muted).on_click(

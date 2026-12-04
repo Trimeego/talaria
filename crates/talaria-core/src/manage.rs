@@ -41,11 +41,13 @@ pub enum Panel {
     Setup,
     /// Appearance, terminals and the command (the app's, not a profile's).
     General,
+    /// The change log (`CHANGELOG.md`).
+    WhatsNew,
 }
 
 impl Panel {
     /// Every screen, as the palette lists them.
-    pub const ALL: [Panel; 16] = [
+    pub const ALL: [Panel; 17] = [
         Panel::Inbox,
         Panel::Artifacts,
         Panel::Usage,
@@ -61,15 +63,17 @@ impl Panel {
         Panel::Editor,
         Panel::Setup,
         Panel::General,
+        Panel::WhatsNew,
         Panel::Commands,
     ];
 
     /// The screens the title bar's menu lists: work to look at, not settings.
-    pub const MENU: [Panel; 4] = [
+    pub const MENU: [Panel; 5] = [
         Panel::Inbox,
         Panel::Scheduled,
         Panel::Artifacts,
         Panel::Usage,
+        Panel::WhatsNew,
     ];
 
     /// The sections of Settings, under their headings.
@@ -119,12 +123,16 @@ impl Panel {
             Panel::Models => "Models",
             Panel::Setup => "Get started",
             Panel::General => "General",
+            Panel::WhatsNew => "What's new",
         }
     }
 
     /// The screen's name as `talaria mcp` gives it ("get-started").
     pub fn slug(self) -> String {
-        self.label().to_lowercase().replace(' ', "-")
+        self.label()
+            .to_lowercase()
+            .replace(' ', "-")
+            .replace('\'', "")
     }
 
     pub fn from_slug(slug: &str) -> Option<Panel> {

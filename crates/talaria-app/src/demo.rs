@@ -795,6 +795,7 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             Ok("manage") => s.show_panel(Some(talaria_core::manage::Panel::Scheduled)),
             Ok("machines") => s.show_panel(Some(talaria_core::manage::Panel::Machines)),
             Ok("setup") => s.show_panel(Some(talaria_core::manage::Panel::Setup)),
+            Ok("whats-new") => s.show_panel(Some(talaria_core::manage::Panel::WhatsNew)),
             Ok("general") => s.show_panel(Some(talaria_core::manage::Panel::General)),
             Ok("models") => s.show_panel(Some(talaria_core::manage::Panel::Models)),
             Ok("editor") => s.show_panel(Some(talaria_core::manage::Panel::Editor)),

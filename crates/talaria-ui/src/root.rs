@@ -62,6 +62,7 @@ mod settings_view;
 mod setup_view;
 mod sidebar_view;
 mod splash_view;
+mod whats_new_view;
 
 /// A field to focus at the next render (focusing needs the window, which actions do not have).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
