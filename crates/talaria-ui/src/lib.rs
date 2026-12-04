@@ -337,6 +337,10 @@ pub enum Action {
     HideGroup {
         id: String,
     },
+    /// Fold a project's card in the overview, or open it again (remembered across launches).
+    ToggleFold {
+        id: String,
+    },
     /// Show a hidden folder group again (also Undo for hiding it).
     ShowGroup {
         id: String,

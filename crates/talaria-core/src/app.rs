@@ -360,6 +360,8 @@ pub struct AppState {
     pub cards_seeded: bool,
     /// Folder groups the user hid from the Projects view (saved per profile).
     pub hidden_groups: crate::projects::Hidden,
+    /// Projects whose card the user folded in the overview (saved per profile; open by default).
+    pub folded_projects: std::collections::BTreeSet<String>,
     /// The hidden folder groups Hermes listed in the last tree, for the "hidden folders" line that
     /// shows them again. Never in `projects`.
     pub hidden_projects: Vec<crate::projects::ProjectSummary>,
@@ -438,6 +440,7 @@ impl AppState {
             artifacts_seeded: false,
             cards_seeded: false,
             hidden_groups: Default::default(),
+            folded_projects: Default::default(),
             hidden_projects: Vec::new(),
             unseen: Default::default(),
             reply_counts: Default::default(),
@@ -498,6 +501,13 @@ impl AppState {
             self.enter_project(None);
         }
         true
+    }
+
+    /// Folds a project's card in the overview, or opens it again.
+    pub fn toggle_fold(&mut self, id: &str) {
+        if !self.folded_projects.remove(id) {
+            self.folded_projects.insert(id.to_owned());
+        }
     }
 
     /// Shows a hidden folder group again (also Undo for hiding it).
@@ -779,6 +789,7 @@ impl AppState {
                     artifacts_seeded: self.artifacts_seeded,
                     cards_seeded: self.cards_seeded,
                     hidden_groups: self.hidden_groups.clone(),
+                    folded_projects: self.folded_projects.clone(),
                     unseen: self.unseen.clone(),
                     reply_counts: self.reply_counts.clone(),
                     pinned_artifacts: self.artifacts.pinned().cloned().collect(),
@@ -1899,6 +1910,12 @@ mod tests {
         let adopted = serde_json::json!({ "projects": [node("/w/old", false, 2.0)] });
         b.set_projects_at(&adopted, 10.0);
         assert_eq!(names(&b), [crate::projects::NO_PROJECT, "/w/old"]);
+
+        a.toggle_fold("p_1");
+        let saved = &a.persisted().profiles[&a.profile];
+        assert!(saved.folded_projects.contains("p_1"), "saved until opened");
+        a.toggle_fold("p_1");
+        assert!(a.folded_projects.is_empty());
 
         a.show_group("/w/old");
         assert_eq!(

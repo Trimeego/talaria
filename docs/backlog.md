@@ -68,6 +68,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- The chevron on a project's row folds its card (open by default, remembered per profile; a dot says when something inside calls); the row itself opens the project (requested 2026-12-04).
 - Open terminals and Claude Code sessions always show on their project's card, idle or finished ones too; one of Talaria's own outside every project shows on Home (requested 2026-12-04).
 - Project ⋯ menu: the editor is one program the user sets (Settings → Editor…), called with the project's folder; replaces the built-in Cursor / Zed list (requested 2026-12-04).
 - Artifacts stay with their project (requested 2026-12-04, ADR 0016 amendment): every artifact shows on its one project's card until dismissed (home-folder items on Home), all are listed inside the project, and the sidebar has an Artifacts focus. Fixes clicks on card artifacts doing nothing.

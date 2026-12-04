@@ -763,6 +763,9 @@ impl Root {
         let id = p.id.clone();
         let renaming = self.project_renaming.as_ref().is_some_and(|r| r.id == p.id);
         let menu_id = p.id.clone();
+        let folded = self.model.read(cx).state.folded_projects.contains(&p.id);
+        let attention = folded.then(|| self.folded_attention(p, cx)).flatten();
+        let (fold_model, fold_id) = (self.model.clone(), p.id.clone());
         div()
             .id(SharedString::from(format!("proj-{}", p.id)))
             .group("proj-row")
@@ -806,13 +809,61 @@ impl Root {
                     },
                 )))
             })
-            .child(icon("chevron-right", 12., THEME.muted))
+            .when_some(attention, |d, color| {
+                d.child(div().flex_none().size(px(6.)).rounded_full().bg(color))
+            })
+            .child(
+                icon_button(
+                    "proj-fold",
+                    if folded {
+                        "chevron-right"
+                    } else {
+                        "chevron-down"
+                    },
+                    false,
+                )
+                .size(px(20.))
+                .tooltip(tip(if folded { "Expand" } else { "Collapse" }))
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    fold_model.read(cx).dispatch(Action::ToggleFold {
+                        id: fold_id.clone(),
+                    })
+                }),
+            )
             .on_click(move |_, _, cx| {
                 model
                     .read(cx)
                     .dispatch(Action::EnterProject(Some(id.clone())))
             })
             .into_any_element()
+    }
+
+    /// What a folded project's card would call the user for, as the colour of its dot.
+    fn folded_attention(&self, p: &ProjectSummary, cx: &mut Context<Self>) -> Option<Rgba> {
+        use talaria_core::terminals::TerminalActivity as T;
+        let terminals = self.terminals_of(&p.id, cx);
+        let m = self.model.read(cx);
+        let mut colors: Vec<Rgba> =
+            talaria_core::projects::card_sessions(p, &m.state.dismissed_sessions)
+                .into_iter()
+                .filter_map(|s| match m.state.activity_by_id(&s.id) {
+                    Activity::NeedsInput => Some(THEME.accent),
+                    Activity::Error => Some(THEME.error),
+                    Activity::Working => Some(THEME.working),
+                    Activity::Idle => m.state.unseen_reply(&s.id).then_some(THEME.ok),
+                })
+                .collect();
+        colors.extend(terminals.iter().filter_map(|t| match m.rex.activity(t) {
+            T::NeedsYou(_) => Some(THEME.accent),
+            T::Failed => Some(THEME.error),
+            T::Working => Some(THEME.working),
+            T::Finished => Some(THEME.ok),
+            T::Idle => None,
+        }));
+        [THEME.accent, THEME.error, THEME.ok, THEME.working]
+            .into_iter()
+            .find(|c| colors.contains(c))
     }
 
     /// A conversation found by what was said in it: its title and the matching snippet, the match
@@ -1608,6 +1659,9 @@ impl Root {
             out.extend(self.tool_run_line(p, cx));
             if self.project_menu.as_deref() == Some(p.id.as_str()) {
                 out.push(self.project_editor(p, cx));
+            }
+            if self.model.read(cx).state.folded_projects.contains(&p.id) {
+                continue;
             }
             out.extend(self.job_cards(p, cx));
             // Every artifact made in the project, pinned or not, until dismissed (ADR 0016 amendment).

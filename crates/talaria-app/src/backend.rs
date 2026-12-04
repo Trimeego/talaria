@@ -316,6 +316,7 @@ impl Hub {
                 s.artifacts_seeded = ps.artifacts_seeded;
                 s.cards_seeded = ps.cards_seeded;
                 s.hidden_groups = ps.hidden_groups;
+                s.folded_projects = ps.folded_projects;
                 s.unseen = ps.unseen;
                 s.reply_counts = ps.reply_counts;
                 if s.artifacts.list.is_empty() {
@@ -2818,6 +2819,10 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             let _ = ui.send(UiUpdate::new(move |s| {
                 s.hide_group(&id);
             }));
+            persist(&ui);
+        }
+        Action::ToggleFold { id } => {
+            let _ = ui.send(UiUpdate::new(move |s| s.toggle_fold(&id)));
             persist(&ui);
         }
         Action::ShowGroup { id } => {

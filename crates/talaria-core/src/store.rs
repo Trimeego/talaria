@@ -82,6 +82,9 @@ pub struct ProfileSaved {
     /// Folder groups hidden from the Projects view, by id (`projects::Hidden`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub hidden_groups: std::collections::BTreeSet<String>,
+    /// Projects whose card is folded in the overview, by id.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub folded_projects: std::collections::BTreeSet<String>,
     /// Sessions with a finished turn not looked at yet (`AppState::unseen`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub unseen: std::collections::BTreeSet<String>,

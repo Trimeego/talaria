@@ -153,3 +153,9 @@ A terminal or Claude Code session showed on its project's card only while it had
 that had finished was easy to lose. Now every open terminal is on its project's card until it ends. One of
 Talaria's own that no project claims (its shell is in the home folder, say) shows on Home; Rex terminals no
 project claims stay in Rex, as before. Home still offers no new terminals.
+
+## Amendment (2026-12-04): cards fold
+
+The chevron on a project's row folds its card and opens it again; clicking the row still enters the project.
+Cards are open by default and the choice is saved per profile (`AppState.folded_projects`). A folded row shows
+a dot in the colour of whatever inside calls for the user.
