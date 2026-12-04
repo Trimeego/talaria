@@ -511,7 +511,8 @@ async fn talaria_installs_and_updates_the_plugin_through_hermes() {
 
 /// The path real users take: install from the GitHub subfolder URL Talaria uses (no `.git` in the
 /// installed copy, so Hermes's update re-clones from the recorded source), then an unattended update.
-/// Needs the network. `TALARIA_TEST_EXPECT_VERSION=<v>` also checks the version `main` serves.
+/// Needs the network. `TALARIA_TEST_EXPECT_VERSION=<v>` also checks the version after the update, and
+/// `TALARIA_TEST_FROM_REF=<commit>` installs an older plugin first.
 #[tokio::test]
 #[ignore = "needs hermes, the network and a prepared temp HERMES_HOME"]
 async fn the_github_install_updates_unattended() {
@@ -543,7 +544,11 @@ async fn the_github_install_updates_unattended() {
         .send_within(
             "POST",
             "/api/dashboard/agent-plugins/install",
-            Some(&json!({ "identifier": SOURCE, "enable": true })),
+            // `TALARIA_TEST_FROM_REF=<commit>`: start from an older plugin, as an existing user has.
+            Some(&match std::env::var("TALARIA_TEST_FROM_REF") {
+                Ok(r) => json!({ "identifier": SOURCE, "enable": true, "ref": r }),
+                Err(_) => json!({ "identifier": SOURCE, "enable": true }),
+            }),
             Duration::from_secs(240),
         )
         .await
