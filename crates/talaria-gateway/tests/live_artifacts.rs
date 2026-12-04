@@ -508,3 +508,88 @@ async fn talaria_installs_and_updates_the_plugin_through_hermes() {
     }
     let _ = std::fs::remove_dir_all(&repo);
 }
+
+/// The path real users take: install from the GitHub subfolder URL Talaria uses (no `.git` in the
+/// installed copy, so Hermes's update re-clones from the recorded source), then an unattended update.
+/// Needs the network. `TALARIA_TEST_EXPECT_VERSION=<v>` also checks the version `main` serves.
+#[tokio::test]
+#[ignore = "needs hermes, the network and a prepared temp HERMES_HOME"]
+async fn the_github_install_updates_unattended() {
+    use std::sync::Arc;
+    use talaria_gateway::rest::{Rest, Tickets};
+    const SOURCE: &str =
+        "https://github.com/Trimeego/talaria/tree/main/hermes-plugin/talaria-artifacts";
+    let home = home();
+    let _ = std::process::Command::new("hermes")
+        .args(["plugins", "remove", "talaria-artifacts"])
+        .env("HERMES_HOME", &home)
+        .output();
+    let attacher = LocalAttacher {
+        env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
+        timeout: Duration::from_secs(90),
+        ..LocalAttacher::default()
+    };
+    // SAFETY: set before the tickets process starts; the test's threads do not read it.
+    unsafe { std::env::set_var("HERMES_HOME", &home) };
+    let (sup, mut rx) = Supervisor::spawn(WsConnector { attacher }, SupervisorConfig::default());
+    wait_connected(&mut rx).await;
+    let rest = Rest::new(
+        &sup.gateway_url().unwrap(),
+        "default",
+        Arc::new(Tickets::local(None).unwrap()),
+    )
+    .unwrap();
+    let installed = rest
+        .send_within(
+            "POST",
+            "/api/dashboard/agent-plugins/install",
+            Some(&json!({ "identifier": SOURCE, "enable": true })),
+            Duration::from_secs(240),
+        )
+        .await
+        .expect("install");
+    assert_eq!(
+        installed["ok"],
+        json!(true),
+        "install refused: {}",
+        installed["error"]
+    );
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let first = loop {
+        match artifacts::list(&sup, 0).await {
+            Ok(c) => break c,
+            Err(_) if Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(500)).await
+            }
+            Err(e) => panic!("not reachable after install: {e}"),
+        }
+    };
+    eprintln!("installed from GitHub, reports {:?}", first.plugin_version);
+    let updated = rest
+        .send_within(
+            "POST",
+            "/api/dashboard/agent-plugins/talaria-artifacts/update",
+            Some(&json!({})),
+            Duration::from_secs(240),
+        )
+        .await
+        .expect("update");
+    eprintln!(
+        "update: ok={} unchanged={} scan_blocked={} consent_required={} gateway_reloaded={}",
+        updated["ok"],
+        updated["unchanged"],
+        updated["scan_blocked"],
+        updated["consent_required"],
+        updated["gateway_reloaded"]
+    );
+    assert_eq!(
+        updated["ok"],
+        json!(true),
+        "update refused: {}",
+        updated["error"]
+    );
+    if let Ok(want) = std::env::var("TALARIA_TEST_EXPECT_VERSION") {
+        let after = artifacts::list(&sup, 0).await.expect("list");
+        assert_eq!(after.plugin_version.as_deref(), Some(want.as_str()));
+    }
+}

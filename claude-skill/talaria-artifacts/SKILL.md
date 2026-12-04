@@ -13,6 +13,8 @@ with `hermes artifacts`.
    dashboards as a page plus data, and the limits. Read it each time; do not rely on memory.
    - If `hermes` is not found, or `artifacts` is not a known command, the plugin is not installed: tell the
      user to install it from Talaria (Settings → Artifacts) and stop.
+   - If `artifacts` is known but `guide` is not, the plugin is an older copy: tell the user that opening
+     Talaria brings it up to date, then try again.
    - If the user names a Hermes profile, put `-p PROFILE` before `artifacts` in every command.
 2. Write the page or document to a scratch file (not into the repository unless the user wants it there).
 3. From the project's folder, run

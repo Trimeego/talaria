@@ -837,9 +837,14 @@ impl Root {
                  when and how: Install copies it to ~/.claude/skills/talaria-artifacts.",
                 Some("Install for Claude Code"),
             ),
-            Some(SkillState::Different) => (
-                "Claude Code has a different copy of the skill (an older Talaria's, or your own \
-                 edit). Update replaces it with this Talaria's.",
+            Some(SkillState::Edited) => (
+                "Claude Code's copy of the skill has been edited, so Talaria leaves it alone. \
+                 Update replaces it with this Talaria's.",
+                Some("Update the Skill"),
+            ),
+            // Replaced at startup; still here only if that failed.
+            Some(SkillState::Stale) => (
+                "Claude Code has an older Talaria's copy of the skill.",
                 Some("Update the Skill"),
             ),
             Some(SkillState::Current) => (

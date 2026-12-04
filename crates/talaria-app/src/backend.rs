@@ -590,6 +590,15 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
         hub.ensure(&k);
     }
 
+    // An untouched Claude Code skill from an older Talaria is brought up to date (an edited one waits
+    // for the user's click on Settings → Artifacts; nothing is installed unasked).
+    tokio::task::spawn_blocking(|| {
+        if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
+            if talaria_core::claude_skill::keep_current(&home) {
+                tracing::info!("updated the Claude Code skill for artifacts");
+            }
+        }
+    });
     while let Some(Dispatch { profile, action }) = actions.recv().await {
         if !talaria_core::machines::is_valid_key(&profile) {
             tracing::warn!("dropping an action for an invalid profile name");

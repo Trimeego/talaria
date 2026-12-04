@@ -102,8 +102,9 @@ plugins can add model tools, gateway RPC methods and CLI commands, and keep a pe
   sends Claude Code to `hermes artifacts guide` for the rules, so the two cannot drift apart. It covers
   creating, changing and refreshing data, and running from the project's folder so a pin lands on that
   project's card. Talaria bundles it, and Settings → Artifacts offers "Install for Claude Code". That
-  writes `~/.claude/skills/talaria-artifacts/SKILL.md` on this Mac when the user clicks. A copy that differs
-  (an older Talaria's, or the user's own edit) is offered as Update, never replaced silently. Projects that
+  writes `~/.claude/skills/talaria-artifacts/SKILL.md` on this Mac when the user clicks, with a fingerprint
+  of what it wrote beside it. At startup, Talaria replaces an untouched copy from an older Talaria on its
+  own. A copy the user edited is left alone and offered as Update. Nothing is installed without a click. Projects that
   want it in their repository can copy it into their own `.claude/skills/`.
 - Tests check that every `hermes artifacts …` command the guide, the skill and the CLI's help name exists,
   with only known flags.
@@ -119,7 +120,9 @@ plugins can add model tools, gateway RPC methods and CLI commands, and keep a pe
   - Talaria never passes `force` or `accept_capabilities`. A scan hold or a consent request comes back as
     a plain message, and Hermes's own command in a terminal stays as the fallback for this Mac.
   - The bundled version is the plugin on `main` at release time, so bump `plugin.yaml` whenever the
-    plugin changes. Live-tested: an install from a source, then an update after the source moved on,
+    plugin changes. **`main` is live for users:** an update fetches whatever `main` holds, not what a
+    release bundled. Never push a half-done plugin to `main`, and keep the plugin's RPC methods, answers
+    and tools additive, because a newer plugin must keep answering older Talarias. Live-tested: an install from a source, then an update after the source moved on,
     reached a running gateway without a restart. The real app updated a 0.1.0 copy on its own.
 
 ## Later
