@@ -52,10 +52,14 @@ mod endpoint_sheet;
 type McpFields = Vec<(String, Entity<Composer>)>;
 mod install_view;
 mod manage_view;
+mod models_view;
 mod palette_view;
 mod panes_view;
 mod row_menu;
+mod row_window;
 mod select_text;
+mod settings_view;
+mod setup_view;
 mod sidebar_view;
 mod splash_view;
 
@@ -150,6 +154,22 @@ pub struct Root {
     /// The ESP Buddy's address, the row of its table being edited (and whose expression is being
     /// picked: 0 the first, then the steps), and the agent whose character is being picked.
     buddy_url: Entity<Composer>,
+    /// What each message of the open conversation measured (`row_window`), the session and width that
+    /// holds for, and whether last frame left some out.
+    row_heights: row_window::Heights,
+    row_heights_for: (Option<String>, Option<gpui::Pixels>),
+    rows_left_out: bool,
+    /// ⌘A waits for a frame with every message in it.
+    sel_all_waits: bool,
+    /// A redraw for the working marks' fade is on its way.
+    pulse_tick: bool,
+    /// The section of Settings looked at last, and whether its list was beside it last frame.
+    settings_last: Option<talaria_core::manage::Panel>,
+    settings_side: bool,
+    /// The tour's step, while it runs.
+    tour: Option<usize>,
+    /// The providers unfolded on Settings → Models.
+    models_open: std::collections::HashSet<String>,
     /// The program typed on Settings → Editor.
     editor_box: Entity<Composer>,
     buddy_edit: Option<(talaria_core::buddy::Mood, Option<usize>)>,
@@ -304,6 +324,17 @@ impl Root {
         let ep_key = cx.new(|cx| Composer::new(cx, "Paste the API key").secret());
         let ep_model = cx.new(|cx| Composer::new(cx, "The model's id, e.g. qwen3-32b"));
         let mut subs = vec![cx.observe(&model, |this, model, cx| {
+            // Get started, once, when Hermes first answers (before that, its install card shows).
+            let m = model.read(cx);
+            if !m.view.welcomed
+                && matches!(m.state.conn, Some(ConnState::Connected { .. }))
+                && std::env::var_os("TALARIA_DEMO").is_none()
+            {
+                model.update(cx, |m, cx| {
+                    m.set_view(cx, |v| v.welcomed = true);
+                    m.dispatch(Action::ShowPanel(Some(talaria_core::manage::Panel::Setup)));
+                });
+            }
             // Switching sessions: keep what was typed for the old one, show the new one's draft.
             let selected = model.read(cx).state.selected.clone();
             if selected != this.draft_for {
@@ -636,6 +667,23 @@ impl Root {
             machine_alias,
             buddy_url,
             editor_box,
+            row_heights: Default::default(),
+            row_heights_for: (None, None),
+            rows_left_out: false,
+            sel_all_waits: false,
+            pulse_tick: false,
+            settings_last: None,
+            settings_side: false,
+            // `TALARIA_DEMO_TOUR=<step>` shows the tour.
+            tour: std::env::var("TALARIA_DEMO_TOUR")
+                .ok()
+                .and_then(|n| n.parse().ok())
+                .filter(|n| *n < talaria_core::guide::tour().len()),
+            // `TALARIA_DEMO=models` shows one provider unfolded.
+            models_open: (std::env::var("TALARIA_DEMO").as_deref() == Ok("models"))
+                .then(|| "anthropic".to_owned())
+                .into_iter()
+                .collect(),
             // `TALARIA_DEMO=buddy` shows one row of the table open.
             buddy_edit: (std::env::var("TALARIA_DEMO").as_deref() == Ok("buddy"))
                 .then_some((talaria_core::buddy::Mood::Approval, None)),
@@ -2191,6 +2239,10 @@ impl Root {
             cx.notify();
             return;
         }
+        if self.tour.is_some() && ev.keystroke.key == "escape" {
+            self.tour_to(None, cx);
+            return;
+        }
         let m = &ev.keystroke.modifiers;
         if !m.platform || m.shift || m.alt {
             return;
@@ -2557,7 +2609,15 @@ impl Root {
                     .tooltip(crate::root::sidebar_view::tip(detail)),
             )
         });
-        let options = state.model_options.clone();
+        let options = state.model_options.as_ref().map(|o| {
+            state.models.filter(
+                o,
+                (
+                    view.provider.as_deref().unwrap_or_default(),
+                    view.model.as_deref().unwrap_or_default(),
+                ),
+            )
+        });
         let banner = match &state.conn {
             Some(ConnState::Reconnecting { .. }) => Some((
                 "Reconnecting to Hermes… messages you send wait and go out when it is back.",
@@ -2569,12 +2629,7 @@ impl Root {
         };
         let banner = banner.map(|(t, c, retry)| (t.to_owned(), c, retry));
         let picker = picker_open.then(|| self.picker(&view, options.as_ref(), cx));
-        let rows: Vec<gpui::AnyElement> = view
-            .transcript
-            .rows
-            .iter()
-            .map(|r| self.row(r, &view, cx))
-            .collect();
+        let rows = self.transcript_rows(&view, cx);
         let prompts = self.prompts(&view);
         // The reading column: up to 780 wide, centred. Its width is given exactly, from the
         // transcript's width in the last frame: a `w_full` column clamped by `max_w` had its text
@@ -2856,6 +2911,25 @@ impl Root {
     }
 }
 
+/// `TALARIA_PERF=1` prints how often the window is drawn, each second it is.
+fn perf_tick() {
+    use std::{sync::Mutex, time::Instant};
+    static ON: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("TALARIA_PERF").is_some());
+    static SEEN: Mutex<Option<(Instant, u32)>> = Mutex::new(None);
+    if !*ON {
+        return;
+    }
+    let mut seen = SEEN.lock().unwrap();
+    let (since, n) = seen.get_or_insert_with(|| (Instant::now(), 0));
+    *n += 1;
+    let t = since.elapsed().as_secs_f32();
+    if t >= 1. {
+        eprintln!("draws/s {:.0}", *n as f32 / t);
+        *seen = None;
+    }
+}
+
 /// Whether the transcript should keep following new output: only when the reader is at (or within
 /// 48 px of) the end, or there is nothing to scroll. gpui's offset runs from 0 at the top to `-max`
 /// at the bottom, so `max + offset_y` is the distance from the end.
@@ -2936,9 +3010,110 @@ fn spans_runs(
     (text, runs)
 }
 
+impl Root {
+    /// The conversation's messages; those far from the visible part as blanks (`row_window`). All of
+    /// them while text is selected, since a selection reaches across rows.
+    fn transcript_rows(
+        &mut self,
+        view: &SessionView,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
+        let holds_for = (Some(view.session_id.clone()), self.col_w);
+        if self.row_heights_for != holds_for {
+            self.row_heights.clear();
+            self.row_heights_for = holds_for;
+        }
+        let rows = &view.transcript.rows;
+        let sigs: Vec<u64> = rows
+            .iter()
+            .map(|r| row_window::signature(r, view.expanded.contains(&r.key())))
+            .collect();
+        let heights: Vec<Option<f32>> = rows
+            .iter()
+            .zip(&sigs)
+            .map(|(r, s)| self.row_heights.get(r.key(), *s))
+            .collect();
+        let shown = f32::from(self.scroll.bounds().size.height);
+        let all = self.text_sel.is_some() || self.sel_all_waits || shown <= 0.;
+        let draw = if all {
+            vec![true; rows.len()]
+        } else {
+            let top = -f32::from(self.scroll.offset().y);
+            row_window::drawn(&heights, top, shown, self.stick)
+        };
+        self.rows_left_out = draw.contains(&false);
+        rows.iter()
+            .enumerate()
+            .map(|(i, r)| {
+                if let (false, Some(h)) = (draw[i], heights[i]) {
+                    return div().flex_none().h(px(h)).into_any_element();
+                }
+                let (seen, key, sig) = (self.row_heights.clone(), r.key(), sigs[i]);
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .child(self.row(r, view, cx))
+                    .child(
+                        gpui::canvas(
+                            move |b, _, _| seen.set(key, sig, f32::from(b.size.height)),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .size_full(),
+                    )
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// Redraws for the working marks' fade a few times a second, while one is drawn. (An animation
+    /// would redraw the whole window at the display's rate for as long as any agent works.)
+    fn tick_pulse(&mut self, cx: &mut Context<Self>) {
+        PULSING.store(false, std::sync::atomic::Ordering::Relaxed);
+        let me = cx.entity();
+        cx.defer(move |cx| {
+            me.update(cx, |this, cx| {
+                if this.pulse_tick || !PULSING.load(std::sync::atomic::Ordering::Relaxed) {
+                    return;
+                }
+                this.pulse_tick = true;
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(PULSE_STEP))
+                        .await;
+                    let _ = this.update(cx, |t, cx| {
+                        t.pulse_tick = false;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            })
+        });
+    }
+}
+
+/// A working mark was drawn this frame.
+static PULSING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+const PULSE_STEP: u64 = 300;
+
+/// The working marks' opacity now: a fade of 1.2 seconds in steps.
+fn pulse() -> f32 {
+    PULSING.store(true, std::sync::atomic::Ordering::Relaxed);
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    [1.0, 0.7, 0.4, 0.7][(ms / PULSE_STEP % 4) as usize]
+}
+
 impl gpui::Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.sel_begin_frame();
+        perf_tick();
+        self.tick_pulse(cx);
+        self.sel_begin_frame(cx);
         // A selection belongs to the session it was made in (row keys repeat between sessions).
         let selected_now = self.model.read(cx).state.selected.clone();
         if selected_now != self.sel_session {
@@ -3221,6 +3396,20 @@ impl gpui::Render for Root {
                 this.model
                     .update(cx, |m, cx| m.set_view(cx, |v| v.swap_side()))
             }))
+            .on_action(
+                cx.listener(|this, _: &crate::actions::Settings, _, cx| this.open_settings(cx)),
+            )
+            .on_action(cx.listener(|this, _: &crate::actions::GetStarted, _, cx| {
+                this.model
+                    .read(cx)
+                    .dispatch(Action::ShowPanel(Some(talaria_core::manage::Panel::Setup)))
+            }))
+            .on_action(
+                cx.listener(|this, _: &crate::actions::TakeTour, _, cx| this.tour_to(Some(0), cx)),
+            )
+            .on_action(cx.listener(|_, _: &crate::actions::ReportIssue, _, cx| {
+                cx.open_url(&talaria_core::guide::issue_url("", ""))
+            }))
             .on_action(cx.listener(|this, _: &crate::actions::About, _, cx| {
                 this.about = true;
                 this.title_menu = None;
@@ -3235,22 +3424,33 @@ impl gpui::Render for Root {
             return root.child(self.splash_view(step)).into_any_element();
         }
         root.child(self.title_bar(cx))
+            .children(self.tour_offer(cx))
             .child({
                 use talaria_core::projects::SidebarPlace;
                 let place = self.model.read(cx).view.sidebar;
                 let body = div().flex_1().min_h_0().flex();
                 // The main pane may shrink below its content (a long code line, a long folder path);
                 // otherwise a narrow window pushes it past the window's edge.
-                let main = div().flex_1().min_w_0().h_full().flex().child(
-                    // A flex item would again refuse to shrink below its content.
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .flex()
-                        .flex_col()
-                        .child(self.main_area(cx)),
-                );
+                let main = div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .child(
+                        // A flex item would again refuse to shrink below its content.
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .flex_col()
+                            .child(self.main_area(cx)),
+                    )
+                    .when(
+                        self.tour_spot() == Some(talaria_core::guide::Spot::Main),
+                        |d| d.child(setup_view::outline()),
+                    );
                 match place {
                     SidebarPlace::Left => body.child(self.sidebar(cx)).child(main),
                     SidebarPlace::Right => body.child(main).child(self.sidebar(cx)),
@@ -3259,6 +3459,7 @@ impl gpui::Render for Root {
             })
             .children(self.title_menu_view(cx))
             .when(self.palette.is_some(), |d| d.child(self.palette_view(cx)))
+            .when_some(self.tour, |d, n| d.child(self.tour_view(n, cx)))
             .when(self.about, |d| d.child(self.about_view(cx)))
             .into_any_element()
     }
@@ -3291,8 +3492,7 @@ fn copy_button(
 
 /// A fixed-size status marker so titles stay aligned. Orange is reserved for "needs you"; green
 /// marks a finished turn the user has not looked at (`unseen`).
-fn status_dot(id: &str, activity: Activity, unseen: bool) -> gpui::AnyElement {
-    use gpui::{Animation, AnimationExt};
+fn status_dot(activity: Activity, unseen: bool) -> gpui::AnyElement {
     let dot = div().mt(px(5.)).size(px(8.)).rounded_full();
     if unseen && activity == Activity::Idle {
         return dot.bg(THEME.ok).into_any_element();
@@ -3300,32 +3500,17 @@ fn status_dot(id: &str, activity: Activity, unseen: bool) -> gpui::AnyElement {
     match activity {
         Activity::NeedsInput => dot.bg(THEME.accent).into_any_element(),
         Activity::Error => dot.bg(THEME.error).into_any_element(),
-        Activity::Working => dot
-            .bg(THEME.working)
-            .with_animation(
-                SharedString::from(format!("pulse-{id}")),
-                Animation::new(std::time::Duration::from_millis(1200)).repeat(),
-                |d, t| d.opacity(0.35 + 0.65 * (1.0 - (2.0 * t - 1.0).abs())),
-            )
-            .into_any_element(),
+        Activity::Working => dot.bg(THEME.working).opacity(pulse()).into_any_element(),
         Activity::Idle => dot.into_any_element(),
     }
 }
 
 /// A session's leading mark, in a 12-pixel column like a terminal row's icon so titles line up: its
 /// model's icon tinted by its state (as terminal icons are), or the status dot when it has none.
-fn session_mark(
-    id: &str,
-    model_icon: Option<&str>,
-    activity: Activity,
-    unseen: bool,
-) -> gpui::AnyElement {
-    use gpui::{Animation, AnimationExt};
+fn session_mark(model_icon: Option<&str>, activity: Activity, unseen: bool) -> gpui::AnyElement {
     let col = div().w(px(12.)).flex_none().flex().justify_center();
     let Some(name) = model_icon else {
-        return col
-            .child(status_dot(id, activity, unseen))
-            .into_any_element();
+        return col.child(status_dot(activity, unseen)).into_any_element();
     };
     let color = match activity {
         Activity::NeedsInput => THEME.accent,
@@ -3336,12 +3521,7 @@ fn session_mark(
     };
     let mark = col.mt(px(3.)).child(crate::icons::icon(name, 12., color));
     if activity == Activity::Working {
-        mark.with_animation(
-            SharedString::from(format!("pulse-icon-{id}")),
-            Animation::new(std::time::Duration::from_millis(1200)).repeat(),
-            |d, t| d.opacity(0.35 + 0.65 * (1.0 - (2.0 * t - 1.0).abs())),
-        )
-        .into_any_element()
+        mark.opacity(pulse()).into_any_element()
     } else {
         mark.into_any_element()
     }

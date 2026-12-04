@@ -15,7 +15,8 @@ const USAGE: &str = "usage:
   talaria open [<session>]                bring Talaria forward, on a session
   talaria send <text> [--session <id> | --new]
                                           send a prompt (text '-' reads standard input)
-  talaria sessions [--json]               recent sessions";
+  talaria sessions [--json]               recent sessions
+  talaria mcp                             an MCP server that helps agents help you with Talaria";
 
 /// Runs a CLI subcommand if `args` (after the program name) is one. `None` means start the app.
 pub fn run(args: &[String]) -> Option<u8> {
@@ -37,6 +38,7 @@ pub fn run(args: &[String]) -> Option<u8> {
                 watch,
             ))))
         }
+        Some("mcp") => Some(crate::mcp::serve()),
         Some(cmd @ ("open" | "send" | "sessions")) => {
             // `--help` before any `--` is a question, never text to send (`send -- --help` sends it).
             if args[1..]

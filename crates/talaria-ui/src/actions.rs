@@ -15,6 +15,10 @@ actions!(
         CommandPalette,
         InstallCli,
         About,
+        Settings,
+        GetStarted,
+        TakeTour,
+        ReportIssue,
         CheckForUpdates,
         SwitchProfile,
         ToggleSidebar,
@@ -127,6 +131,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-shift-n", NewSessionInFolder, None),
         KeyBinding::new("cmd-f", FindSessions, None),
         KeyBinding::new("cmd-k", CommandPalette, None),
+        KeyBinding::new("cmd-,", Settings, None),
         KeyBinding::new("cmd-shift-p", SwitchProfile, None),
         KeyBinding::new("cmd-b", ToggleSidebar, None),
         KeyBinding::new("cmd-\\", SwapSidebar, None),
@@ -165,6 +170,7 @@ pub fn init(cx: &mut App) {
                 // Handled by the app when Sparkle is in the bundle; greyed out otherwise.
                 MenuItem::action("Check for Updates…", CheckForUpdates),
                 MenuItem::separator(),
+                MenuItem::action("Settings…", Settings),
                 MenuItem::action("Install Command Line Tool…", InstallCli),
                 MenuItem::separator(),
                 MenuItem::os_submenu("Services", gpui::SystemMenuType::Services),
@@ -233,6 +239,15 @@ pub fn init(cx: &mut App) {
             items: vec![
                 MenuItem::action("Minimize", Minimize),
                 MenuItem::action("Zoom", Zoom),
+            ],
+        },
+        Menu {
+            name: "Help".into(),
+            items: vec![
+                MenuItem::action("Get Started", GetStarted),
+                MenuItem::action("Take the Tour", TakeTour),
+                MenuItem::separator(),
+                MenuItem::action("Report an Issue…", ReportIssue),
             ],
         },
     ]);

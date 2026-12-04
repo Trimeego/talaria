@@ -6,6 +6,7 @@ use gpui::{
     div, prelude::*, px, AnyElement, AnyView, Context, FontWeight, Render, Rgba, SharedString,
     Styled, Window,
 };
+use talaria_core::guide::Spot;
 use talaria_core::{
     app::{Section, SessionRow},
     manage::Panel,
@@ -209,6 +210,10 @@ impl Root {
                     "layout-dashboard",
                     menu == Some(TitleMenu::Layout),
                 )
+                .relative()
+                .when(self.tour_spot() == Some(Spot::Layout), |d| {
+                    d.child(super::setup_view::outline())
+                })
                 .tooltip(tip("Layout"))
                 .on_click(
                     cx.listener(|this, _, _, cx| this.toggle_title_menu(TitleMenu::Layout, cx)),
@@ -217,6 +222,9 @@ impl Root {
             .child(
                 div()
                     .relative()
+                    .when(self.tour_spot() == Some(Spot::Settings), |d| {
+                        d.child(super::setup_view::outline())
+                    })
                     .child(
                         icon_button("tb-settings", "settings", menu == Some(TitleMenu::Settings))
                             .tooltip(tip("Settings and management"))
@@ -333,7 +341,7 @@ impl Root {
             }
             TitleMenu::Settings => {
                 list = list.right(px(8.));
-                for p in Panel::NAV {
+                for p in Panel::MENU {
                     let model = self.model.clone();
                     let label = if p == Panel::Inbox && new_runs > 0 {
                         format!("{}  ·  {new_runs} new", p.label())
@@ -348,91 +356,11 @@ impl Root {
                         },
                     )));
                 }
-                list = list.child(div().my_1().h(px(1.)).bg(THEME.border));
-                {
-                    use talaria_core::terminals::TerminalBackend as B;
-                    for b in [B::Embedded, B::Rex] {
-                        let model = self.model.clone();
-                        let key = format!("tb-{b:?}");
-                        list = list.child(
-                            item(&key, b.label().to_owned(), Some(view.terminals == b)).on_click(
-                                cx.listener(move |this, _, _, cx| {
-                                    model.update(cx, |m, cx| m.set_view(cx, |v| v.terminals = b));
-                                    this.title_menu = None;
-                                }),
-                            ),
-                        );
-                    }
-                }
-                list = list.child(div().my_1().h(px(1.)).bg(THEME.border));
-                for a in talaria_core::projects::Appearance::ALL {
-                    let model = self.model.clone();
-                    list = list.child(
-                        item(
-                            &format!("ap-{a:?}"),
-                            a.label().to_owned(),
-                            Some(view.appearance == a),
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                model.update(cx, |m, cx| m.set_view(cx, |v| v.appearance = a));
-                                this.title_menu = None;
-                                window.refresh();
-                            },
-                        )),
-                    );
-                }
-                list = list.child(div().my_1().h(px(1.)).bg(THEME.border));
-                for t in talaria_core::projects::Tint::ALL {
-                    let model = self.model.clone();
-                    list = list.child(
-                        item(
-                            &format!("tint-{t:?}"),
-                            t.label().to_owned(),
-                            Some(crate::theme::tint() == t.index()),
-                        )
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                model.update(cx, |m, cx| m.set_view(cx, |v| v.tint = t));
-                                this.title_menu = None;
-                                window.refresh();
-                            },
-                        )),
-                    );
-                }
                 list = list
                     .child(div().my_1().h(px(1.)).bg(THEME.border))
                     .child(
-                        item("model-icons", "Model icons…".into(), None).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.title_menu = None;
-                                this.model
-                                    .read(cx)
-                                    .dispatch(Action::ShowPanel(Some(Panel::ModelIcons)));
-                                cx.notify();
-                            },
-                        )),
-                    )
-                    .child(item("editor", "Editor…".into(), None).on_click(cx.listener(
-                        |this, _, window, cx| {
-                            this.title_menu = None;
-                            this.model
-                                .read(cx)
-                                .dispatch(Action::ShowPanel(Some(Panel::Editor)));
-                            this.editor_box.update(cx, |c, _| c.focus(window));
-                            cx.notify();
-                        },
-                    )))
-                    .child(
-                        item("buddy", "ESP Buddy…".into(), None).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.title_menu = None;
-                                this.model
-                                    .read(cx)
-                                    .dispatch(Action::ShowPanel(Some(Panel::Buddy)));
-                                cx.notify();
-                            },
-                        )),
+                        item("settings", "Settings…  ⌘,".into(), None)
+                            .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx))),
                     )
                     .child(
                         item("palette", "Command palette  ⌘K".into(), None).on_click(cx.listener(
@@ -440,23 +368,6 @@ impl Root {
                                 this.title_menu = None;
                                 window
                                     .dispatch_action(Box::new(crate::actions::CommandPalette), cx);
-                            },
-                        )),
-                    )
-                    .child(
-                        item("cli", "Install the talaria command".into(), None).on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.title_menu = None;
-                                window.dispatch_action(Box::new(crate::actions::InstallCli), cx);
-                            }),
-                        ),
-                    )
-                    .child(
-                        item("about", "About Talaria".into(), None).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.title_menu = None;
-                                this.about = true;
-                                cx.notify();
                             },
                         )),
                     );
@@ -561,7 +472,7 @@ impl Root {
             .items_start()
             .when(selected, |d| d.bg(THEME.panel))
             .hover(|d| d.bg(THEME.panel))
-            .child(session_mark(id, model_icon.as_deref(), activity, unseen))
+            .child(session_mark(model_icon.as_deref(), activity, unseen))
             .child(
                 div()
                     .flex_1()
@@ -3081,6 +2992,10 @@ impl Root {
             )
             .child(list)
             .child(self.profile_rail(cx))
+            .relative()
+            .when(self.tour_spot() == Some(Spot::Sidebar), |d| {
+                d.child(super::setup_view::outline())
+            })
     }
 }
 

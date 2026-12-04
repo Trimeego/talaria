@@ -44,7 +44,7 @@ const DRAG_START: f32 = 4.0;
 
 impl Root {
     /// Starts a frame: the pieces registered last frame become the ones the mouse is mapped to.
-    pub(super) fn sel_begin_frame(&mut self) {
+    pub(super) fn sel_begin_frame(&mut self, cx: &mut Context<Self>) {
         let drawn = std::mem::take(self.sel_pieces.get_mut());
         self.sel_order = drawn
             .iter()
@@ -52,6 +52,18 @@ impl Root {
             .map(|(i, p)| (p.key.clone(), i))
             .collect();
         self.sel_shown = drawn;
+        // Set again while drawing, when this frame shows a conversation and leaves some of it out.
+        let left_out = std::mem::take(&mut self.rows_left_out);
+        if self.sel_all_waits {
+            if left_out {
+                // This frame draws every message; the next can select them.
+                let me = cx.entity();
+                cx.defer(move |cx| me.update(cx, |_, cx| cx.notify()));
+            } else {
+                self.sel_all_waits = false;
+                self.sel_all(cx);
+            }
+        }
         // TALARIA_DEMO_SELECT=1 selects from the second piece to the fourth, for screenshots
         // (synthetic drags do not reach the window).
         if self.text_sel.is_none()
@@ -275,6 +287,10 @@ impl Root {
 
     /// ⌘A in the transcript: every piece.
     pub(super) fn sel_all(&mut self, cx: &mut Context<Self>) {
+        if self.rows_left_out {
+            self.sel_all_waits = true;
+            return cx.notify();
+        }
         let (Some(first), Some(last)) = (self.sel_shown.first(), self.sel_shown.last()) else {
             return;
         };

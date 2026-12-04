@@ -339,6 +339,8 @@ pub struct AppState {
     /// Text a command asked to put in a session's composer (`/undo`). The window takes it once.
     pub prefill: Option<(String, String)>,
     pub open: HashMap<String, SessionView>,
+    /// Sessions looked at, the latest first (`release_idle`).
+    recent: Vec<String>,
     pub selected: Option<String>,
     /// Composer drafts by session, kept while the user looks at another one.
     pub drafts: HashMap<String, String>,
@@ -360,6 +362,8 @@ pub struct AppState {
     pub cards_seeded: bool,
     /// Folder groups the user hid from the Projects view (saved per profile).
     pub hidden_groups: crate::projects::Hidden,
+    /// The models sessions may pick (saved per profile).
+    pub models: crate::models::Selectable,
     /// Projects whose card the user folded in the overview (saved per profile; open by default).
     pub folded_projects: std::collections::BTreeSet<String>,
     /// The hidden folder groups Hermes listed in the last tree, for the "hidden folders" line that
@@ -385,6 +389,9 @@ pub struct AppState {
     pub artifacts: crate::artifacts::Artifacts,
     list_generation: u64,
 }
+
+/// How many conversations stay open behind the one on screen (`AppState::release_idle`).
+const KEPT_OPEN: usize = 12;
 
 impl Default for AppState {
     fn default() -> Self {
@@ -430,6 +437,7 @@ impl AppState {
             session_usage: Default::default(),
             prefill: None,
             open: HashMap::new(),
+            recent: Vec::new(),
             selected: None,
             drafts: HashMap::new(),
             created_here: Default::default(),
@@ -441,6 +449,7 @@ impl AppState {
             cards_seeded: false,
             hidden_groups: Default::default(),
             folded_projects: Default::default(),
+            models: Default::default(),
             hidden_projects: Vec::new(),
             unseen: Default::default(),
             reply_counts: Default::default(),
@@ -790,6 +799,7 @@ impl AppState {
                     cards_seeded: self.cards_seeded,
                     hidden_groups: self.hidden_groups.clone(),
                     folded_projects: self.folded_projects.clone(),
+                    models: self.models.clone(),
                     unseen: self.unseen.clone(),
                     reply_counts: self.reply_counts.clone(),
                     pinned_artifacts: self.artifacts.pinned().cloned().collect(),
@@ -1057,8 +1067,35 @@ impl AppState {
     pub fn select(&mut self, session_id: &str) {
         self.session_mut(session_id);
         self.selected = Some(session_id.to_owned());
+        self.recent.retain(|id| id != session_id);
+        self.recent.insert(0, session_id.to_owned());
         self.show_panel(None); // picking a conversation leaves any management screen
         self.mark_looked();
+    }
+
+    /// Lets go of conversations looked at before the latest [`KEPT_OPEN`], when nothing is going on in
+    /// them, and returns their ids (the gateway need not restore them after a reconnect). Selecting
+    /// one opens it again. Without this every conversation read since launch stays in memory.
+    pub fn release_idle(&mut self) -> Vec<String> {
+        let older = self.recent.split_off(self.recent.len().min(KEPT_OPEN));
+        let mut gone = Vec::new();
+        for id in older {
+            let busy = self.created_here.contains(&id)
+                || self.open.get(&id).is_some_and(|v| {
+                    v.activity() != Activity::Idle
+                        || !v.inputs.is_empty()
+                        || !v.attachments.is_empty()
+                        || v.model_confirm.is_some()
+                });
+            if busy {
+                self.recent.push(id);
+            } else {
+                self.open.remove(&id);
+                self.session_usage.remove(&id);
+                gone.push(id);
+            }
+        }
+        gone
     }
 
     /// Whether the user is looking at this session now: the window is in front, the session is
@@ -1376,6 +1413,25 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn old_idle_conversations_are_let_go_and_busy_ones_kept() {
+        let mut a = AppState::new();
+        for i in 0..20 {
+            a.select(&format!("s{i}"));
+        }
+        a.session_mut("s1").running = true;
+        a.session_mut("s2")
+            .attached("a.png".into(), "/g/a.png".into());
+        let gone = a.release_idle();
+        assert_eq!(gone, ["s7", "s6", "s5", "s4", "s3", "s0"]);
+        assert!(a.open.contains_key("s1") && a.open.contains_key("s2"));
+        assert!(a.open.contains_key("s19") && !a.open.contains_key("s0"));
+        a.session_mut("s1").running = false;
+        assert_eq!(a.release_idle(), ["s1"], "once it is done");
+        a.select("s0");
+        assert!(!a.open["s0"].resumed, "opened again when picked");
+    }
 
     fn row(id: &str, title: &str, active: f64, pinned: bool) -> CanonicalSessionListRow {
         serde_json::from_value(json!({

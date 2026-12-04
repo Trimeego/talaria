@@ -589,11 +589,15 @@ fn release(args: &[String]) -> Result<(), String> {
     fs::write(&feed, appcast).map_err(|e| e.to_string())?;
     eprintln!("Update: {}\nAppcast: {}", zip.display(), feed.display());
     if publish {
+        // The README's download link: the same file under a name that never changes.
+        let latest = dir.join("Talaria.zip");
+        fs::copy(&zip, &latest).map_err(|e| e.to_string())?;
         run(Command::new("gh")
             .args(["release", "create", &tag, "-R", REPO, "--title"])
             .arg(format!("Talaria {version}"))
             .args(["--generate-notes", "--target", "main"])
             .arg(&zip)
+            .arg(&latest)
             .arg(&feed)
             .current_dir(root()))?;
         eprintln!("Published {tag}.");

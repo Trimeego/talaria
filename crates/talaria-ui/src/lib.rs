@@ -201,6 +201,20 @@ pub enum Action {
     SetView(talaria_core::projects::ViewPrefs),
     /// The icons chosen for models changed (remembered across launches).
     SetModelIcons(talaria_core::model_icons::ModelIcons),
+    /// Set the Claude subscription up (Get started), or stop doing so.
+    SetUpClaudeSubscription,
+    CancelClaudeSetup,
+    /// Add `talaria mcp` to Hermes and Claude Code.
+    AddHelper,
+    /// The models sessions may pick changed (remembered per profile).
+    SetModels(talaria_core::models::Selectable),
+    /// Use this model for the profile's new sessions.
+    SetDefaultModel {
+        provider: String,
+        model: String,
+        /// The user said yes to what Hermes asked about it.
+        confirmed: bool,
+    },
     /// Open projects in this program from now on (a command's name or a path; None: no editor).
     SetEditor(Option<String>),
     /// The ESP Buddy (ADR 0017).

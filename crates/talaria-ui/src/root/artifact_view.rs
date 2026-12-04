@@ -107,6 +107,7 @@ impl Root {
     pub(super) fn overlay_open(&self) -> bool {
         self.palette.is_some()
             || self.about
+            || self.tour.is_some()
             || self.title_menu.is_some()
             || self.artifact_menu
             || self.toast.is_some()

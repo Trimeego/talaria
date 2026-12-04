@@ -122,6 +122,8 @@ fn hsla(c: libghostty_vt::color::Rgb) -> Hsla {
     .into()
 }
 
+const DRAW_EVERY: std::time::Duration = std::time::Duration::from_millis(25);
+
 impl TerminalView {
     /// A view of host terminal `id`; it attaches on its first frame.
     pub fn new(id: String, cx: &mut App) -> Option<Self> {
@@ -237,6 +239,9 @@ impl TerminalView {
                         cx.notify();
                     })
                     .is_err();
+                // Output after a pause (a typed key's echo) shows at once; a stream of it is drawn at
+                // most 40 times a second, since each draw is the whole window's.
+                cx.background_executor().timer(DRAW_EVERY).await;
                 if gone {
                     return;
                 }

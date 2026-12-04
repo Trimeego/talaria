@@ -213,9 +213,14 @@ impl Root {
     /// The panel, over the right side of the screen, sliding in when it opens.
     pub(super) fn cron_sheet_view(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let sheet = self.cron_sheet.as_ref()?;
-        let manage = &self.model.read(cx).state.manage;
+        let state = &self.model.read(cx).state;
+        let manage = &state.manage;
         let note = manage.notes.get("cron:new").cloned();
-        let models = manage.cron_models.clone();
+        let in_use = sheet.model.clone().unwrap_or_default();
+        let models = manage
+            .cron_models
+            .as_ref()
+            .map(|o| state.models.filter(o, (&in_use.0, &in_use.1)));
         let editing = sheet.job.as_ref();
         let title = if editing.is_some() {
             "Change scheduled task"

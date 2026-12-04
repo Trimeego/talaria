@@ -37,6 +37,8 @@ pub enum Request {
         #[serde(default)]
         new: bool,
     },
+    /// Bring the app forward on a screen (`Panel::slug`).
+    Screen { screen: String },
     /// Recent sessions across profiles.
     Sessions,
     /// A Claude Code hook says what kind of work it is doing (ADR 0017): names only.
@@ -72,6 +74,11 @@ impl Request {
                 } else {
                     Ok(())
                 }
+            }
+            Request::Screen { screen }
+                if talaria_core::manage::Panel::from_slug(screen).is_none() =>
+            {
+                Err("no such screen".into())
             }
             Request::AgentEvent(e) => {
                 let long = [&e.terminal, &e.session, &e.event]

@@ -10,6 +10,11 @@ pub fn default_bin_dir() -> PathBuf {
         .join(".local/bin")
 }
 
+/// Whether `<dir>/talaria` runs something.
+pub fn installed(dir: &Path) -> bool {
+    dir.join("talaria").exists()
+}
+
 /// Links `<dir>/talaria` to `exe`. Returns what happened in plain words, or why it did not.
 pub fn install_link(exe: &Path, dir: &Path) -> Result<String, String> {
     let link = dir.join("talaria");

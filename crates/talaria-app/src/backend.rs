@@ -37,6 +37,7 @@ type Apply = Box<dyn FnOnce(&mut AppState) + Send>;
 
 /// A change to app state, produced off the UI thread.
 mod artifacts;
+mod setup;
 
 pub enum UiUpdate {
     /// A change to one profile's state. Applied to that profile's state whether or not it is on screen.
@@ -317,6 +318,7 @@ impl Hub {
                 s.cards_seeded = ps.cards_seeded;
                 s.hidden_groups = ps.hidden_groups;
                 s.folded_projects = ps.folded_projects;
+                s.models = ps.models;
                 s.unseen = ps.unseen;
                 s.reply_counts = ps.reply_counts;
                 if s.artifacts.list.is_empty() {
@@ -2071,6 +2073,71 @@ async fn rest_call(
         .map_err(|e| e.to_string())
 }
 
+/// The profile's models and its default (no session: what new ones start with).
+async fn load_models(sup: &Supervisor, ui: &Ui) {
+    let params = talaria_protocol::types::ModelOptionsParams::default();
+    match sup
+        .call::<talaria_protocol::methods::ModelOptions>(&params)
+        .await
+    {
+        Ok(r) => {
+            let o = talaria_core::app::ModelOptions::from_result(&r);
+            let _ = ui.send(UiUpdate::new(move |s| s.manage.cron_models = Some(o)));
+        }
+        Err(e) => tracing::warn!("model.options without a session: {e}"),
+    }
+}
+
+/// Makes a model the profile's default for new sessions, offering it if it was hidden.
+async fn set_default_model(
+    sup: &Supervisor,
+    ui: &Ui,
+    provider: String,
+    model: String,
+    confirmed: bool,
+) -> Result<(), String> {
+    use talaria_core::models::{default_answer, default_body, SetDefault};
+    const KEY: &str = "model:default";
+    busy(ui, KEY, true);
+    let body = default_body(&provider, &model, confirmed);
+    let r = match rest_call(ui, sup, "POST", "/api/model/set", Some(body)).await {
+        Ok(v) => default_answer(&v),
+        Err(e) => SetDefault::Failed(e),
+    };
+    busy(ui, KEY, false);
+    let (ask, out) = match r {
+        SetDefault::Done => (None, Ok(())),
+        SetDefault::Confirm(why) => (Some((provider, model, why.clone())), Err(why)),
+        SetDefault::Failed(e) => (None, Err(e)),
+    };
+    note(
+        ui,
+        KEY,
+        if ask.is_some() {
+            None
+        } else {
+            out.clone().err()
+        },
+    );
+    let _ = ui.send(UiUpdate::new(move |s| s.manage.confirm_default = ask));
+    load_models(sup, ui).await;
+    if out.is_ok() {
+        // By the name Hermes stored it under: the default is always one sessions can pick.
+        let _ = ui.send(UiUpdate::new(|s| {
+            let Some(o) = &s.manage.cron_models else {
+                return;
+            };
+            if let Some(p) = o.providers.iter().find(|p| p.slug == o.provider) {
+                if !s.models.allows(&p.slug, &o.model) {
+                    s.models.set(&p.slug, &p.models, &o.model, true);
+                }
+            }
+        }));
+        persist(ui);
+    }
+    out
+}
+
 /// Fetches what a management screen lists. The Inbox is the session list's scheduled runs.
 async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
     use talaria_core::manage;
@@ -2087,6 +2154,9 @@ async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
         | Panel::ModelIcons
         | Panel::Artifacts
         | Panel::Buddy
+        | Panel::Models
+        | Panel::Setup
+        | Panel::General
         | Panel::Editor => {}
     }));
     match panel {
@@ -2100,6 +2170,9 @@ async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
             }
             artifacts::refresh(sup, ui).await;
         }
+        Panel::Models => load_models(sup, ui).await,
+        Panel::Setup => setup::check(sup, ui).await,
+        Panel::General => setup::check_command(ui),
         Panel::Usage => {
             let (tx, rx) = tokio::sync::oneshot::channel();
             let _ = ui.send(UiUpdate::new(move |s| {
@@ -2558,10 +2631,16 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             let sel = id.clone();
             let _ = ui.send(UiUpdate::new(move |s| {
                 s.select(&sel);
-                let _ = tx.send(s.open.get(&sel).is_some_and(|v| v.resumed));
+                let released = s.release_idle();
+                let resumed = s.open.get(&sel).is_some_and(|v| v.resumed);
+                let _ = tx.send((resumed, released));
             }));
             persist(&ui); // its reply is seen now
-            if rx.await.unwrap_or(false) {
+            let (resumed, released) = rx.await.unwrap_or_default();
+            for old in released {
+                sup.close_session(&old);
+            }
+            if resumed {
                 refresh_session_usage(sup, &ui, &id).await;
             } else {
                 open(sup, &ui, &id).await;
@@ -2968,18 +3047,20 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             load_panel(sup, &ui, Panel::Scheduled).await;
             refresh_list(sup, &ui).await;
         }
-        Action::LoadCronModels => {
-            let params = talaria_protocol::types::ModelOptionsParams::default();
-            match sup
-                .call::<talaria_protocol::methods::ModelOptions>(&params)
-                .await
-            {
-                Ok(r) => {
-                    let o = talaria_core::app::ModelOptions::from_result(&r);
-                    let _ = ui.send(UiUpdate::new(move |s| s.manage.cron_models = Some(o)));
-                }
-                Err(e) => tracing::warn!("model.options for tasks: {e}"),
-            }
+        Action::LoadCronModels => load_models(sup, &ui).await,
+        Action::SetUpClaudeSubscription => setup::claude_subscription(sup, &ui).await,
+        Action::CancelClaudeSetup => setup::cancel(&ui),
+        Action::AddHelper => setup::add_helper(sup, &ui).await,
+        Action::SetModels(models) => {
+            let _ = ui.send(UiUpdate::new(move |s| s.models = models));
+            persist(&ui);
+        }
+        Action::SetDefaultModel {
+            provider,
+            model,
+            confirmed,
+        } => {
+            let _ = set_default_model(sup, &ui, provider, model, confirmed).await;
         }
         Action::SetToolset { name, enabled } => {
             let key = format!("toolset:{name}");

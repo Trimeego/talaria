@@ -68,6 +68,9 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Performance review (requested 2026-12-04): long conversations draw only what is near the visible part, working marks no longer redraw the window 60 times a second, terminal output is drawn at most 40 times a second, old idle conversations are released.
+- **Getting a team's developers started** (requested 2026-12-04): Settings → Models, the Claude subscription set up
+  from Get started, a tour, `talaria mcp`, and an install script (ADR 0018).
 - The chevron on a project's row folds its card (open by default, remembered per profile; a dot says when something inside calls); the row itself opens the project (requested 2026-12-04).
 - Open terminals and Claude Code sessions always show on their project's card, idle or finished ones too; one of Talaria's own outside every project shows on Home (requested 2026-12-04).
 - Project ⋯ menu: the editor is one program the user sets (Settings → Editor…), called with the project's folder; replaces the built-in Cursor / Zed list (requested 2026-12-04).

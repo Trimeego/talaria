@@ -92,6 +92,14 @@ pub fn handle(m: &mut Model, req: Request, cx: &mut Context<Model>) -> Reply {
             cx.activate(true);
             Reply::Now(json!({ "ok": true, "message": "Opened Talaria." }))
         }
+        Request::Screen { screen } => {
+            let Some(p) = talaria_core::manage::Panel::from_slug(&screen) else {
+                return Reply::Now(json!({ "ok": false, "error": "no such screen" }));
+            };
+            m.dispatch(Action::ShowPanel(Some(p)));
+            cx.activate(true);
+            Reply::Now(json!({ "ok": true }))
+        }
         Request::Send {
             text,
             session_id,

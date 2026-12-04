@@ -291,10 +291,12 @@ pub const ROUTES: &[(&str, &str)] = &[
     ),
     ("get", "/api/mcp/catalog"),
     ("post", "/api/mcp/catalog/install"),
+    ("post", "/api/mcp/servers"),
     ("get", "/api/sessions/search"),
     ("get", "/api/analytics/usage"),
     ("get", "/api/analytics/models"),
     ("get", "/api/sessions/{session_id}"),
+    ("post", "/api/model/set"),
     ("post", "/api/dashboard/agent-plugins/install"),
     ("post", "/api/dashboard/agent-plugins/{name}/update"),
 ];

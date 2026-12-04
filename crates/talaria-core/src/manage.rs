@@ -35,11 +35,17 @@ pub enum Panel {
     Buddy,
     /// The code editor projects open in (the app's, not a profile's).
     Editor,
+    /// Which models sessions may pick, and the default (a profile's).
+    Models,
+    /// Get started: the setup checklist (ADR 0018).
+    Setup,
+    /// Appearance, terminals and the command (the app's, not a profile's).
+    General,
 }
 
 impl Panel {
     /// Every screen, as the palette lists them.
-    pub const ALL: [Panel; 13] = [
+    pub const ALL: [Panel; 16] = [
         Panel::Inbox,
         Panel::Artifacts,
         Panel::Usage,
@@ -48,25 +54,52 @@ impl Panel {
         Panel::Tools,
         Panel::Mcp,
         Panel::Providers,
+        Panel::Models,
         Panel::Machines,
         Panel::ModelIcons,
         Panel::Buddy,
         Panel::Editor,
+        Panel::Setup,
+        Panel::General,
         Panel::Commands,
     ];
 
-    /// The screens listed under the sidebar (Commands is reached by `/help` and the palette).
-    pub const NAV: [Panel; 9] = [
+    /// The screens the title bar's menu lists: work to look at, not settings.
+    pub const MENU: [Panel; 4] = [
         Panel::Inbox,
+        Panel::Scheduled,
         Panel::Artifacts,
         Panel::Usage,
-        Panel::Scheduled,
-        Panel::Skills,
-        Panel::Tools,
-        Panel::Mcp,
-        Panel::Providers,
-        Panel::Machines,
     ];
+
+    /// The sections of Settings, under their headings.
+    pub const SETTINGS: [(&'static str, &'static [Panel]); 2] = [
+        (
+            "Talaria",
+            &[
+                Panel::Setup,
+                Panel::General,
+                Panel::Editor,
+                Panel::ModelIcons,
+                Panel::Buddy,
+            ],
+        ),
+        (
+            "Agents",
+            &[
+                Panel::Models,
+                Panel::Providers,
+                Panel::Skills,
+                Panel::Tools,
+                Panel::Mcp,
+                Panel::Machines,
+            ],
+        ),
+    ];
+
+    pub fn is_setting(self) -> bool {
+        Panel::SETTINGS.iter().any(|(_, ps)| ps.contains(&self))
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -83,7 +116,19 @@ impl Panel {
             Panel::Artifacts => "Artifacts",
             Panel::Buddy => "ESP Buddy",
             Panel::Editor => "Editor",
+            Panel::Models => "Models",
+            Panel::Setup => "Get started",
+            Panel::General => "General",
         }
+    }
+
+    /// The screen's name as `talaria mcp` gives it ("get-started").
+    pub fn slug(self) -> String {
+        self.label().to_lowercase().replace(' ', "-")
+    }
+
+    pub fn from_slug(slug: &str) -> Option<Panel> {
+        Panel::ALL.into_iter().find(|p| p.slug() == slug)
     }
 }
 
@@ -170,6 +215,12 @@ pub struct Manage {
     pub info: BTreeMap<String, String>,
     /// The models a scheduled task can pin, from `model.options`.
     pub cron_models: Option<crate::app::ModelOptions>,
+    /// The Claude subscription's setup (Get started).
+    pub claude: crate::onboarding::Claude,
+    /// The `talaria` command is linked (None until looked at).
+    pub cli_installed: Option<bool>,
+    /// A default model Hermes wants confirmed first: provider, model and why.
+    pub confirm_default: Option<(String, String, String)>,
     /// The Inbox's previous "seen" time while the Inbox is open, so runs that were new on arrival keep
     /// their marker for the visit.
     pub inbox_prev: Option<f64>,
@@ -592,6 +643,17 @@ pub fn newest(rows: &[SessionRow]) -> Option<f64> {
 #[cfg(test)]
 mod sign_in_tests {
     use super::*;
+
+    #[test]
+    fn every_screen_has_one_place() {
+        for p in Panel::ALL {
+            let places = usize::from(Panel::MENU.contains(&p)) + usize::from(p.is_setting());
+            // Commands is `/help` and the palette's.
+            assert_eq!(places, usize::from(p != Panel::Commands), "{p:?}");
+            assert_eq!(Panel::from_slug(&p.slug()), Some(p));
+        }
+    }
+
     use serde_json::json;
 
     #[test]

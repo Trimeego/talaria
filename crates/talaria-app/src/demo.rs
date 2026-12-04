@@ -693,6 +693,21 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             s.select("code");
             let v = s.session_mut("code");
             v.title = Some("Retry examples".into());
+            // `TALARIA_DEMO_ROWS=<n>`: the exchange repeated, to measure a long conversation.
+            let n = std::env::var("TALARIA_DEMO_ROWS")
+                .ok()
+                .and_then(|n| n.parse::<u64>().ok())
+                .unwrap_or(0);
+            let base = v.transcript.rows.clone();
+            for i in 1..=n {
+                for (j, mut r) in base.iter().cloned().enumerate() {
+                    use talaria_core::transcript::Row;
+                    if let Row::User { key, .. } | Row::Assistant { key, .. } = &mut r {
+                        key.0 = 1_000 + i * 10 + j as u64;
+                    }
+                    v.transcript.rows.push(r);
+                }
+            }
             v.model = Some("claude-sonnet-5-5".into());
         }));
         return;
@@ -778,6 +793,9 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
         match std::env::var("TALARIA_DEMO").as_deref() {
             Ok("manage") => s.show_panel(Some(talaria_core::manage::Panel::Scheduled)),
             Ok("machines") => s.show_panel(Some(talaria_core::manage::Panel::Machines)),
+            Ok("setup") => s.show_panel(Some(talaria_core::manage::Panel::Setup)),
+            Ok("general") => s.show_panel(Some(talaria_core::manage::Panel::General)),
+            Ok("models") => s.show_panel(Some(talaria_core::manage::Panel::Models)),
             Ok("editor") => s.show_panel(Some(talaria_core::manage::Panel::Editor)),
             Ok("buddy") => s.show_panel(Some(talaria_core::manage::Panel::Buddy)),
             Ok("model-icons") => s.show_panel(Some(talaria_core::manage::Panel::ModelIcons)),

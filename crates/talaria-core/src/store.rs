@@ -82,6 +82,9 @@ pub struct ProfileSaved {
     /// Folder groups hidden from the Projects view, by id (`projects::Hidden`).
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub hidden_groups: std::collections::BTreeSet<String>,
+    /// The models sessions may pick (Settings → Models).
+    #[serde(default, skip_serializing_if = "crate::models::Selectable::is_empty")]
+    pub models: crate::models::Selectable,
     /// Projects whose card is folded in the overview, by id.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub folded_projects: std::collections::BTreeSet<String>,

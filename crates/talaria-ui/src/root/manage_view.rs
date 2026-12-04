@@ -74,10 +74,18 @@ impl Root {
             Panel::Artifacts => self.artifacts_view(cx),
             Panel::Buddy => self.buddy_view(cx),
             Panel::Editor => self.editor_view(cx),
+            Panel::Models => self.models_view(cx),
+            Panel::Setup => self.setup_view(cx),
+            Panel::General => self.general_view(cx),
         };
         // The column's width is given exactly, from the scroll area's width last frame: a
         // `w_full().max_w(..)` column in a scroll container is measured at the unclamped width, so
         // its content came out too short and the last lines could not be reached.
+        let beside = panel.is_setting() && self.settings_beside();
+        self.settings_side = beside;
+        if panel.is_setting() {
+            self.settings_last = Some(panel);
+        }
         let avail = self.manage_scroll.bounds().size.width - px(48.);
         let col_w = (avail > px(200.)).then(|| avail.min(px(760.)));
         if col_w != self.manage_col_w {
@@ -97,7 +105,10 @@ impl Root {
             _ => None,
         };
         let m_new = cx.entity();
-        div()
+        let list = panel
+            .is_setting()
+            .then(|| self.settings_list(panel, beside, cx));
+        let screen = div()
             .flex_1()
             .flex()
             .flex_col()
@@ -144,7 +155,10 @@ impl Root {
                     })
                     // The app's own choices: nothing to reload.
                     .when(
-                        !matches!(panel, Panel::ModelIcons | Panel::Buddy | Panel::Editor),
+                        !matches!(
+                            panel,
+                            Panel::ModelIcons | Panel::Buddy | Panel::Editor | Panel::General
+                        ),
                         |d| {
                             d.child(link("manage-reload", "Reload", THEME.muted).on_click(
                                 move |_, _, cx| m_reload.read(cx).dispatch(Action::ReloadPanel),
@@ -175,7 +189,16 @@ impl Root {
                         .child(body)
                     }),
             )
-            .children(sheet)
+            .children(sheet);
+        // Settings: its sections beside the open one, or above it in a narrow pane.
+        div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .when(!beside, |d| d.flex_col())
+            .children(list)
+            .child(screen)
             .into_any_element()
     }
 

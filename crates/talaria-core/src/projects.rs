@@ -615,6 +615,12 @@ pub struct ViewPrefs {
     /// 1 once Projects became the default focus (prefs saved before then showed Recent; see `migrate`).
     #[serde(default)]
     pub focus_v: u8,
+    /// Get started has been shown once.
+    #[serde(default)]
+    pub welcomed: bool,
+    /// The tour was run, or its offer dismissed: it is not offered again.
+    #[serde(default)]
+    pub toured: bool,
 }
 
 impl ViewPrefs {

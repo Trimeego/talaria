@@ -8,6 +8,7 @@ pub mod cli;
 pub mod control;
 mod hub;
 pub mod install;
+pub mod mcp;
 mod server;
 mod time;
 

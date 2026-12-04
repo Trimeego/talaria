@@ -7,8 +7,21 @@ Talaria is a fast, keyboard-friendly desktop home for your Hermes sessions: on t
 reach over SSH. It talks to the Hermes gateway's own protocol, so everything you do in Talaria is the same session
 you would see in any other Hermes client.
 
-> **Status: early, pre-release.** Talaria is under active development and has no signed release yet. Expect
-> rough edges. A user manual and a quickstart guide will follow once the first release is ready.
+> **Status: early.** Talaria is under active development. Expect rough edges.
+
+## Install
+
+In a terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Trimeego/talaria/main/scripts/install.sh | bash
+```
+
+Or [download Talaria](https://github.com/Trimeego/talaria/releases/latest/download/Talaria.zip), open the zip and
+drag the app to Applications. It needs macOS 13 or later on Apple silicon, is notarized by Apple, and updates itself.
+
+The first time it opens, **Get started** connects Hermes Agent, your Claude subscription or another provider, and
+your editor. **Help → Take the Tour** shows you around. Something wrong? **Help → Report an Issue…**
 
 ## The name
 
