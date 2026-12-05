@@ -46,6 +46,7 @@ struct Toast {
     undo: Option<Action>,
 }
 
+mod artifact_bridge_view;
 mod artifact_view;
 mod buddy_view;
 mod cron_sheet;
@@ -88,6 +89,12 @@ pub struct Root {
     /// The artifact header's ⋯ menu is open; its Delete was clicked once.
     artifact_menu: bool,
     confirm_artifact_delete: bool,
+    /// A page asked to run an action the user has not allowed yet: the sheet asking them.
+    artifact_ask: Option<artifact_bridge_view::AskRun>,
+    /// The open artifact's Activity screen is shown.
+    artifact_activity: bool,
+    /// The page version whose activity was asked for (once per version).
+    activity_asked: Option<String>,
     artifact_scroll: gpui::ScrollHandle,
     artifact_col_w: Option<f32>,
     demo_artifact_done: bool,
@@ -716,6 +723,21 @@ impl Root {
             let _ = this.update(cx, |_, cx| cx.notify());
         })
         .detach();
+        // Requests from artifact pages (`window.talaria`) arrive on the main thread, from WebKit.
+        let web: std::rc::Rc<std::cell::RefCell<crate::web_view::WebPane>> = Default::default();
+        let (page_tx, mut page_rx) = tokio::sync::mpsc::unbounded_channel();
+        web.borrow_mut().set_inbox(page_tx);
+        cx.spawn(async move |this, cx| {
+            while let Some((key, message)) = page_rx.recv().await {
+                if this
+                    .update(cx, |root, cx| root.page_message(key, message, cx))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        })
+        .detach();
         let demo = std::env::var("TALARIA_DEMO").ok();
         Self {
             model,
@@ -764,7 +786,10 @@ impl Root {
             search_box,
             renaming: None,
             toast: None,
-            web: Default::default(),
+            web,
+            artifact_ask: None,
+            artifact_activity: false,
+            activity_asked: None,
             web_page: None,
             web_pdf: None,
             web_data: None,
@@ -3281,6 +3306,8 @@ impl gpui::Render for Root {
                 .map(|o| o.id.clone());
             if let Some(id) = open {
                 self.demo_artifact_done = true;
+                // `TALARIA_DEMO_ACTIVITY=1`: its Activity screen is open.
+                self.artifact_activity = std::env::var_os("TALARIA_DEMO_ACTIVITY").is_some();
                 self.model.update(cx, |m, _| {
                     m.artifact = Some(id);
                     m.state.selected = None;

@@ -113,6 +113,8 @@ impl Root {
             || self.toast.is_some()
             || self.session_menu_open.is_some()
             || self.project_appearance.is_some()
+            || self.artifact_ask.is_some()
+            || self.artifact_activity
         // Not `picker_for`: a model picker is drawn in its own session, never over an artifact, and one left
         // open there kept every artifact blank.
     }
@@ -167,6 +169,7 @@ impl Root {
     }
 
     pub(super) fn artifact_pane(&mut self, id: &str, cx: &mut Context<Self>) -> gpui::AnyElement {
+        self.deliver_page_replies(cx);
         let model = self.model.clone();
         let (meta, open) = {
             let st = &model.read(cx).state.artifacts;
@@ -229,6 +232,12 @@ impl Root {
             .and_then(|i| i.checked_sub(1))
             .and_then(|i| versions.get(i).copied());
         let next = pos.and_then(|i| versions.get(i + 1).copied());
+        let chip = if shown_version == newest {
+            self.sessions_chip(id, shown_version, cx)
+        } else {
+            None
+        };
+        let is_html = a.kind == Kind::Html;
 
         let header = div()
             .flex_none()
@@ -270,6 +279,7 @@ impl Root {
                             .child(sub.join(" · ")),
                     ),
             )
+            .when_some(chip, |d, c| d.child(c))
             .when(versions.len() > 1, |d| {
                 d.child(step("prev", prev)).child(step("next", next))
             })
@@ -480,6 +490,16 @@ impl Root {
                         cx.notify();
                     })),
                 )
+                .when(is_html, |d| {
+                    d.child(
+                        menu_item(
+                            "art-activity",
+                            "Activity…",
+                            Some("What changed its data and the sessions it started."),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.open_activity(cx))),
+                    )
+                })
                 .child(
                     menu_item("art-rename", "Rename…", None).on_click(cx.listener(
                         move |this, _, window, cx| {
@@ -519,6 +539,8 @@ impl Root {
                 )
         });
 
+        let ask = self.ask_sheet(cx);
+        let activity = self.activity_sheet(cx);
         div()
             .flex_1()
             .min_w_0()
@@ -530,6 +552,8 @@ impl Root {
             .when_some(banner, |d, b| d.child(b))
             .child(div().flex_1().min_h_0().flex().flex_col().child(body))
             .when_some(menu, |d, m| d.child(m))
+            .when_some(ask, |d, s| d.child(s))
+            .when_some(activity, |d, s| d.child(s))
             .into_any_element()
     }
 }
@@ -540,6 +564,7 @@ fn demo_check(pane: &Rc<std::cell::RefCell<web_view::WebPane>>, window: &gpui::W
     thread_local! {
         static STARTED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
         static DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        static SCRIPTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
     let Some(dir) = std::env::var_os("TALARIA_DEMO_WEBCHECK") else {
         return false;
@@ -557,6 +582,16 @@ fn demo_check(pane: &Rc<std::cell::RefCell<web_view::WebPane>>, window: &gpui::W
         .unwrap_or(4);
     let started = STARTED.with(|s| *s.get().get_or_insert_with(std::time::Instant::now));
     STARTED.with(|s| s.set(Some(started)));
+    // `TALARIA_DEMO_WEBCHECK_SCRIPT=<js>` runs in the page halfway (it acts as the page would, e.g.
+    // calling `talaria.update`, since synthetic clicks do not reach the window).
+    if started.elapsed() >= std::time::Duration::from_millis(wait * 500)
+        && !SCRIPTED.with(|s| s.get())
+    {
+        SCRIPTED.with(|s| s.set(true));
+        if let Ok(js) = std::env::var("TALARIA_DEMO_WEBCHECK_SCRIPT") {
+            pane.borrow().eval(&js);
+        }
+    }
     if started.elapsed() < std::time::Duration::from_secs(wait) {
         return true;
     }

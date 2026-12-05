@@ -9,7 +9,7 @@ Hermes gateway through a clarify question, then a dangerous command (which needs
   - last message is the clarify result    -> call `terminal` with a command Hermes treats as dangerous
   - last message is the terminal result   -> plain text "Stub turn complete."
 """
-import json, sys, time, uuid
+import json, os, sys, time, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DANGEROUS = "rm -rf /tmp/talaria-stub-target"
@@ -96,6 +96,12 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))) or b"{}")
         model = body.get("model", "stub-model")
+        # STUB_SYSTEM_OUT=<file>: keep the system prompt and tool names a turn got (for a test to read).
+        if os.environ.get("STUB_SYSTEM_OUT") and body.get("tools"):  # the agent's turn, not a title call
+            system = "\n".join(str(m.get("content", "")) for m in body.get("messages", []) if m.get("role") == "system")
+            tools = [t.get("function", {}).get("name", "") for t in body.get("tools", []) or []]
+            with open(os.environ["STUB_SYSTEM_OUT"], "w") as f:
+                json.dump({"system": system, "tools": tools}, f)
         d = decide(body.get("messages", []))
         stream = bool(body.get("stream"))
         out = completion(model, d, stream)

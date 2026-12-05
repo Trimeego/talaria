@@ -100,6 +100,9 @@ pub struct ProfileSaved {
     /// The pinned artifacts as last read, so the sidebar lists them while Hermes is away (ADR 0016).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pinned_artifacts: Vec<crate::artifacts::Artifact>,
+    /// Artifacts whose actions the user allowed, with the page version allowed (a new page asks again).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub artifact_approvals: BTreeMap<String, i64>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

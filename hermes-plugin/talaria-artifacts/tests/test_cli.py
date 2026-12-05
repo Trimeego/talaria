@@ -60,7 +60,7 @@ class CliTest(unittest.TestCase):
             self.assertTrue(named, name)
             self.assertLessEqual(named, known, f"{name} names commands the CLI lacks")
             for flag in re.findall(r"artifacts [a-z-]+[^\n`]*?(--[a-z-]+)", text):
-                self.assertIn(flag, ("--title", "--file", "--data", "--json", "--base-version"), name)
+                self.assertIn(flag, ("--title", "--file", "--data", "--json", "--base-version", "--base-data-version", "--since"), name)
 
     def test_the_plugin_reports_its_manifest_version(self):
         self.assertRegex(pkg.VERSION, r"^\d+\.\d+\.\d+$")
@@ -84,3 +84,28 @@ class CliTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SessionNoteTest(unittest.TestCase):
+    def test_every_session_gets_a_short_note_naming_real_tools(self):
+        note = guide.SESSION_NOTE
+        self.assertLess(len(note), 2000)
+        tools = set(re.findall(r"\bartifact_[a-z_]+", note))
+        manifest = (PKG / "plugin.yaml").read_text(encoding="utf-8")
+        for t in tools:
+            self.assertIn(f"  - {t}\n", manifest, t)
+        self.assertIn("artifact_guide", tools)
+
+    def test_register_adds_the_note_and_the_guide_tool(self):
+        class Ctx:
+            def __init__(self):
+                self.tools, self.sections = [], []
+            def register_tool(self, name, **kw): self.tools.append(name)
+            def register_rpc(self, *a, **kw): pass
+            def register_cli_command(self, **kw): pass
+            def register_system_prompt_section(self, id, content, **kw): self.sections.append((id, content))
+        ctx = Ctx()
+        pkg.register(ctx)
+        self.assertIn("artifact_guide", ctx.tools)
+        self.assertIn("artifact_patch_data", ctx.tools)
+        self.assertEqual(ctx.sections, [("talaria-artifacts", guide.SESSION_NOTE)])

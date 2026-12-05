@@ -1159,6 +1159,130 @@ log('mode: '+document.compatMode);
     )
 }
 
+/// The demo's data changes and runs, for its Activity screen.
+static DEMO_ACTIVITY: std::sync::Mutex<Option<talaria_core::artifact_bridge::Activity>> =
+    std::sync::Mutex::new(None);
+
+/// An interactive artifact's requests in a demo: ticks change the open artifact's data here, a run
+/// starts nothing. Any other action comes back for the next handler.
+pub fn answer_artifact(
+    a: talaria_ui::Action,
+    ui: &UnboundedSender<UiUpdate>,
+) -> Option<talaria_ui::Action> {
+    use talaria_core::artifact_bridge::{self as bridge, DataChange, OpSummary, Run};
+    use talaria_ui::Action;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
+    let log = move |f: &dyn Fn(&mut bridge::Activity)| {
+        let mut g = DEMO_ACTIVITY.lock().unwrap();
+        f(g.get_or_insert_with(|| bridge::Activity {
+            page_version: 3,
+            changes: vec![DataChange {
+                data_version: 12,
+                actor: "agent".into(),
+                at: now - 600.0,
+                replaced: true,
+                ops: vec![],
+            }],
+            runs: vec![],
+        }));
+    };
+    let send = |f: Box<dyn FnOnce(&mut talaria_core::app::AppState) + Send>| {
+        let _ = ui.send(UiUpdate::from_box(f));
+    };
+    match a {
+        Action::PatchArtifactData {
+            key, req, changes, ..
+        } => {
+            let ops: Vec<OpSummary> = changes
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|c| OpSummary {
+                    op: c["op"].as_str().unwrap_or("").into(),
+                    path: c["path"].as_array().cloned().unwrap_or_default(),
+                })
+                .collect();
+            send(Box::new(move |s| {
+                let Some(f) = s.artifacts.open.as_mut().and_then(|o| o.fetched.as_mut()) else {
+                    return;
+                };
+                let answer = match bridge::apply(f.data.as_ref().unwrap_or(&Value::Null), &changes)
+                {
+                    Ok(d) => {
+                        f.data = Some(d);
+                        f.data_version += 1;
+                        f.artifact.data_version = f.data_version;
+                        let dv = f.data_version;
+                        log(&|a| {
+                            a.changes.insert(
+                                0,
+                                DataChange {
+                                    data_version: dv,
+                                    actor: "user".into(),
+                                    at: now,
+                                    replaced: false,
+                                    ops: ops.clone(),
+                                },
+                            )
+                        });
+                        serde_json::json!({ "ok": true, "data_version": dv })
+                    }
+                    Err(e) => bridge::refused(&e),
+                };
+                s.artifacts.reply(key, req, answer);
+            }));
+        }
+        Action::RunArtifactAction {
+            key, req, action, ..
+        } => {
+            log(&|a| {
+                a.runs.insert(
+                    0,
+                    Run {
+                        action: action.clone(),
+                        session_id: "demo-run".into(),
+                        at: now,
+                    },
+                )
+            });
+            let act = DEMO_ACTIVITY.lock().unwrap().clone();
+            send(Box::new(move |s| {
+                s.artifacts.reply(
+                    key,
+                    req,
+                    serde_json::json!({ "ok": true, "session_id": "demo-run" }),
+                );
+                if let Some(o) = s.artifacts.open.as_mut() {
+                    o.activity = act;
+                }
+            }));
+        }
+        Action::AllowArtifactActions { id, version } => {
+            send(Box::new(move |s| {
+                s.artifacts.approvals.insert(id, version);
+            }));
+        }
+        Action::RevokeArtifactActions(id) => {
+            send(Box::new(move |s| {
+                s.artifacts.approvals.remove(&id);
+            }));
+        }
+        Action::LoadArtifactActivity { .. } => {
+            log(&|_| {});
+            let act = DEMO_ACTIVITY.lock().unwrap().clone();
+            send(Box::new(move |s| {
+                if let Some(o) = s.artifacts.open.as_mut() {
+                    o.activity = act;
+                }
+            }));
+        }
+        a => return Some(a),
+    }
+    None
+}
+
 static FOR_PHONE: std::sync::OnceLock<talaria_core::artifacts::Fetched> =
     std::sync::OnceLock::new();
 
@@ -1191,7 +1315,55 @@ pub fn answer_phone(a: talaria_ui::Action) {
     crate::control::finish(ticket, v);
 }
 
-/// `TALARIA_DEMO_ARTIFACT=board|notes|hostile:<port>`: made-up artifacts, two pinned (one on Kraft's
+/// A to-do page that saves its ticks through `window.talaria` and offers one action.
+const DEMO_TODO: &str = r#"<!doctype html><html><head><meta charset="utf-8"><style>
+:root{--bg:#fff;--fg:#1d1d1f;--muted:#6e6e73;--line:#e5e5ea;--accent:#0a84ff}
+@media (prefers-color-scheme:dark){:root{--bg:#1c1c1e;--fg:#f2f2f7;--muted:#98989d;--line:#38383a}}
+body{font:14px -apple-system,system-ui,sans-serif;background:var(--bg);color:var(--fg);margin:24px;max-width:640px}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:22px 0 6px}
+li{list-style:none;display:flex;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
+ul{padding:0;margin:0} .done span{text-decoration:line-through;color:var(--muted)}
+button{margin-left:auto;font:12px -apple-system;border:1px solid var(--line);background:none;color:var(--fg);border-radius:6px;padding:3px 8px}
+#note{color:var(--muted);font-size:12px;margin-top:16px}
+</style></head><body><h1>Daily actions</h1><div id="lists"></div><div id="note"></div><script>
+const live = !!window.talaria;
+function row(it, group) {
+  const li = document.createElement('li'); li.className = it.done ? 'done' : '';
+  const box = document.createElement('input'); box.type = 'checkbox'; box.checked = !!it.done; box.disabled = !live;
+  box.onchange = async () => {
+    try { await talaria.update([{op:'set', path:[group, {id: it.id}, 'done'], value: box.checked}]); }
+    catch (e) { document.getElementById('note').textContent = e.message; draw(window.artifactData); }
+  };
+  const t = document.createElement('span'); t.textContent = it.text;
+  li.append(box, t);
+  if (group === 'followups' && live) {
+    const b = document.createElement('button'); b.textContent = it.draft ? 'Drafted' : 'Draft reply';
+    b.onclick = async () => {
+      try { await talaria.run('draft-followup', {item: it.id}); b.textContent = 'Drafting…'; }
+      catch (e) { document.getElementById('note').textContent = e.message; }
+    };
+    li.append(b);
+  }
+  return li;
+}
+function draw(d) {
+  if (!d) return;
+  const root = document.getElementById('lists'); root.textContent = '';
+  for (const [group, title] of [['actions','Actions'],['followups','Follow-ups']]) {
+    const h = document.createElement('h2'); h.textContent = title; root.append(h);
+    const ul = document.createElement('ul'); (d[group] || []).forEach(it => ul.append(row(it, group))); root.append(ul);
+  }
+  if (!live) document.getElementById('note').textContent = 'Read-only here.';
+}
+draw(window.artifactData);
+addEventListener('artifactdata', e => draw(e.detail));
+</script></body></html>"#;
+
+const DEMO_TODO_DATA: &str = r#"{"actions":[{"id":"a1","text":"Send the week 49 release notes","done":true},{"id":"a2","text":"Review the lab budget","done":false},{"id":"a3","text":"Book the buildbox upgrade window","done":false}],"followups":[{"id":"f1","text":"Reply to the vendor about the renewal","done":false},{"id":"f2","text":"Check in with design on the icon picker","done":false}]}"#;
+
+const DEMO_TODO_ACTIONS: &str = r#"[{"name":"draft-followup","title":"Draft a reply","prompt":"Draft a short reply for the follow-up named in the values and save it in that item's draft field.","params":{"item":{"type":"string","max_length":20,"required":true}}}]"#;
+
+/// `TALARIA_DEMO_ARTIFACT=board|notes|todo|hostile:<port>`: made-up artifacts, two pinned (one on Kraft's
 /// card), and the named one open in the main pane.
 pub fn demo_artifacts(ui: &UnboundedSender<UiUpdate>) {
     use talaria_core::artifacts::{Artifact, Body, Changes, Fetched, Kind};
@@ -1249,6 +1421,15 @@ pub fn demo_artifacts(ui: &UnboundedSender<UiUpdate>) {
             86400.0,
         ),
         art(
+            "a_todo",
+            "Daily actions and follow-ups",
+            Kind::Html,
+            true,
+            "",
+            "session",
+            600.0,
+        ),
+        art(
             "a_hostile",
             "Sandbox check",
             Kind::Html,
@@ -1262,6 +1443,11 @@ pub fn demo_artifacts(ui: &UnboundedSender<UiUpdate>) {
         Some(("hostile", port)) => ("a_hostile", Body::Text(demo_hostile(port)), None),
         _ if which == "pdf" => ("a_pdf", Body::Pdf(demo_pdf()), None),
         _ if which == "notes" => ("a_notes", Body::Text(DEMO_NOTES.into()), None),
+        _ if which == "todo" => (
+            "a_todo",
+            Body::Text(DEMO_TODO.into()),
+            serde_json::from_str::<Value>(DEMO_TODO_DATA).ok(),
+        ),
         _ => (
             "a_board",
             Body::Text(DEMO_BOARD.into()),
@@ -1279,6 +1465,11 @@ pub fn demo_artifacts(ui: &UnboundedSender<UiUpdate>) {
         data_version: artifact.data_version,
         data,
         body,
+        actions: if id == "a_todo" {
+            serde_json::from_str(DEMO_TODO_ACTIONS).unwrap_or_default()
+        } else {
+            Vec::new()
+        },
         artifact,
     };
     let _ = FOR_PHONE.set(fetched.clone());
@@ -1295,6 +1486,10 @@ pub fn demo_artifacts(ui: &UnboundedSender<UiUpdate>) {
         if open {
             s.artifacts.open(id, None);
             s.artifacts.fetched(id, None, Ok(fetched), None);
+        }
+        // `TALARIA_DEMO_ALLOWED=1`: the to-do's actions are already allowed.
+        if std::env::var_os("TALARIA_DEMO_ALLOWED").is_some() {
+            s.artifacts.approvals.insert("a_todo".into(), 3);
         }
     });
     let _ = ui.send(UiUpdate::from_box(f));

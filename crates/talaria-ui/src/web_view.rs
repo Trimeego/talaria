@@ -7,7 +7,9 @@
 //!   frames are cancelled; with no UI delegate `window.open` does nothing;
 //! - an ephemeral data store per view: no cookies, storage or cache on disk or between artifacts.
 //!
-//! No message handler is registered: a page cannot call Talaria (the bridge is a later phase).
+//! One message handler, `talaria`, takes the page's requests (`assets/web/bridge.js`, `window.talaria`):
+//! main frame only, text only, size-capped, passed on as is to `talaria_core::artifact_bridge`, which
+//! checks them. The artifact a message is about is the one on screen, never one the page names.
 //! A native view draws above gpui, so the pane hides it while any overlay is open (`hide`).
 
 use std::cell::{Cell, RefCell};
@@ -28,8 +30,8 @@ use objc2_foundation::{
 };
 use objc2_web_kit::{
     WKContentRuleList, WKContentRuleListStore, WKNavigationAction, WKNavigationActionPolicy,
-    WKNavigationDelegate, WKUserScript, WKUserScriptInjectionTime, WKWebView,
-    WKWebViewConfiguration, WKWebsiteDataStore,
+    WKNavigationDelegate, WKScriptMessage, WKScriptMessageHandler, WKUserContentController,
+    WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -89,6 +91,62 @@ thread_local! {
 /// Run first in every frame: no WebRTC (it can reach any host), camera, microphone or location, and no
 /// link takes a click (WebKit connects to its host before the navigation guard is asked).
 const FIRST: &str = include_str!("../assets/web/guard.js");
+
+/// `window.talaria`, in the main frame after the guard.
+const BRIDGE: &str = include_str!("../assets/web/bridge.js");
+
+/// The handler's name in `webkit.messageHandlers`.
+const HANDLER: &str = "talaria";
+
+/// Where page messages go: the pane's owner reads them (with the content key loaded when each came).
+pub type Inbox = tokio::sync::mpsc::UnboundedSender<(String, String)>;
+
+pub struct BridgeIvars {
+    inbox: RefCell<Option<Inbox>>,
+    /// The content key of the page loaded now.
+    loaded: RefCell<Option<String>>,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "TalariaArtifactBridge"]
+    #[ivars = BridgeIvars]
+    struct Bridge;
+
+    unsafe impl NSObjectProtocol for Bridge {}
+
+    unsafe impl WKScriptMessageHandler for Bridge {
+        #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+        fn received(&self, _controller: &WKUserContentController, message: &WKScriptMessage) {
+            if !unsafe { message.frameInfo().isMainFrame() } {
+                return;
+            }
+            let body = unsafe { message.body() };
+            let Ok(text) = body.downcast::<NSString>() else {
+                return;
+            };
+            let text = text.to_string();
+            if text.len() > talaria_core::artifact_bridge::MAX_MESSAGE {
+                return;
+            }
+            let key = self.ivars().loaded.borrow().clone();
+            if let (Some(tx), Some(key)) = (self.ivars().inbox.borrow().as_ref(), key) {
+                let _ = tx.send((key, text));
+            }
+        }
+    }
+);
+
+impl Bridge {
+    fn new(mtm: MainThreadMarker, inbox: Option<Inbox>) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(BridgeIvars {
+            inbox: RefCell::new(inbox),
+            loaded: RefCell::new(None),
+        });
+        unsafe { msg_send![super(this), init] }
+    }
+}
 
 pub struct GuardIvars {
     /// Navigations still allowed: one per load Talaria starts.
@@ -163,6 +221,8 @@ pub enum State {
 pub struct WebPane {
     view: Option<Retained<WKWebView>>,
     guard: Option<Retained<NavigationGuard>>,
+    bridge: Option<Retained<Bridge>>,
+    inbox: Option<Inbox>,
     loaded: Option<String>,
     dark: Option<bool>,
     hidden: bool,
@@ -206,6 +266,11 @@ fn release_keyboard(view: &WKWebView) {
 }
 
 impl WebPane {
+    /// Where the page's `window.talaria` requests go (set once, before the first `show`).
+    pub fn set_inbox(&mut self, inbox: Inbox) {
+        self.inbox = Some(inbox);
+    }
+
     /// Shows `content` over `bounds` (window coordinates), creating the view and loading as needed.
     pub fn show(
         &mut self,
@@ -252,6 +317,22 @@ impl WebPane {
                 );
                 config.userContentController().addUserScript(&script);
             }
+            let bridge = Bridge::new(mtm, self.inbox.clone());
+            unsafe {
+                let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                    WKUserScript::alloc(mtm),
+                    &NSString::from_str(BRIDGE),
+                    WKUserScriptInjectionTime::AtDocumentStart,
+                    true,
+                );
+                let ucc = config.userContentController();
+                ucc.addUserScript(&script);
+                ucc.addScriptMessageHandler_name(
+                    ProtocolObject::from_ref(&*bridge),
+                    &NSString::from_str(HANDLER),
+                );
+            }
+            self.bridge = Some(bridge);
             let view = unsafe {
                 WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), NSRect::ZERO, &config)
             };
@@ -318,6 +399,9 @@ impl WebPane {
                 }
             }
             self.loaded = Some(content.key().to_owned());
+            if let Some(b) = &self.bridge {
+                *b.ivars().loaded.borrow_mut() = self.loaded.clone();
+            }
         }
         State::Shown
     }
@@ -348,9 +432,15 @@ impl WebPane {
         if let Some(view) = self.view.take() {
             release_keyboard(&view);
             unsafe {
+                view.configuration()
+                    .userContentController()
+                    .removeScriptMessageHandlerForName(&NSString::from_str(HANDLER));
                 view.setNavigationDelegate(None);
                 view.removeFromSuperview();
             }
+        }
+        if let Some(b) = self.bridge.take() {
+            *b.ivars().inbox.borrow_mut() = None;
         }
         self.guard = None;
         self.loaded = None;

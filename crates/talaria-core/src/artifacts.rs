@@ -29,6 +29,8 @@ pub struct Open {
     pub offline: bool,
     pub loading: bool,
     pub error: Option<String>,
+    /// What happened while the shown page version was live (its Activity screen), once read.
+    pub activity: Option<crate::artifact_bridge::Activity>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -49,6 +51,11 @@ pub struct Artifacts {
     pub plugin_busy: bool,
     /// What went wrong installing the Claude Code skill.
     pub skill_note: Option<String>,
+    /// Artifacts whose actions the user allowed, by id, with the page version allowed (saved per
+    /// profile). A new version of the page asks again.
+    pub approvals: std::collections::BTreeMap<String, i64>,
+    /// Answers waiting for a page: (content key, request id, answer). The pane hands them over.
+    pub replies: Vec<(String, u64, serde_json::Value)>,
 }
 
 /// The plugin version this Talaria bundles (its `plugin.yaml`); an older copy is updated on its own.
@@ -213,6 +220,7 @@ impl Artifacts {
             offline: false,
             loading: true,
             error: None,
+            activity: None,
         });
     }
 
@@ -253,6 +261,34 @@ impl Artifacts {
     }
 }
 
+impl Artifacts {
+    /// Whether the user allowed this version of the artifact's actions.
+    pub fn allowed(&self, id: &str, version: i64) -> bool {
+        self.approvals.get(id) == Some(&version)
+    }
+
+    /// Queues an answer for the page `key` shows.
+    pub fn reply(&mut self, key: String, req: u64, answer: serde_json::Value) {
+        self.replies.push((key, req, answer));
+    }
+
+    /// New data the page itself saved: the open artifact and the list take it.
+    pub fn data_saved(&mut self, a: Artifact, data_version: i64, data: Option<serde_json::Value>) {
+        if let Some(f) = self
+            .open
+            .as_mut()
+            .and_then(|o| o.fetched.as_mut())
+            .filter(|f| f.artifact.id == a.id && f.data_version < data_version)
+        {
+            f.data_version = data_version;
+            f.data = data;
+            f.artifact.data_version = data_version;
+            f.artifact.data_updated = a.data_updated;
+        }
+        self.replace(a);
+    }
+}
+
 /// Changes when the page must load again: the artifact or its version.
 pub fn content_key(f: &Fetched) -> String {
     format!("{}:{}", f.artifact.id, f.version)
@@ -277,8 +313,11 @@ pub fn source_label(a: &Artifact) -> String {
 pub fn refresh_prompt(a: &Artifact) -> String {
     format!(
         "Refresh the Talaria artifact \"{}\" (id {}). Read it with artifact_read to see the data its page \
-         draws, gather the latest values, then call artifact_set_data with the same shape. Do not change \
-         the page itself. Reply with one line saying what changed.",
+         draws and user_changes (what the user changed on the page: ticks, notes, status). Gather the latest \
+         values. Keep the user's changes: change only what is new with artifact_patch_data, or, to replace \
+         everything, merge their changes in and call artifact_set_data with base_data_version set to the \
+         data_version you read. Keep the same shape and do not change the page itself. Reply with one line \
+         saying what changed.",
         a.title.replace('"', "'"),
         a.id
     )
@@ -304,7 +343,7 @@ pub const INSTALL_SOURCE: &str =
 pub fn is_artifact_tool(name: &str) -> bool {
     matches!(
         name,
-        "artifact_create" | "artifact_update" | "artifact_set_data"
+        "artifact_create" | "artifact_update" | "artifact_set_data" | "artifact_patch_data"
     )
 }
 
@@ -381,6 +420,7 @@ mod tests {
             body: Body::Text("<p>".into()),
             data_version: x.data_version,
             data: None,
+            actions: Vec::new(),
         }
     }
 

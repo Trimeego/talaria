@@ -691,3 +691,150 @@ fn talaria_core_free_parse(v: &Value) -> (std::collections::HashMap<String, Vec<
     }
     (out, ())
 }
+
+/// Interactive artifacts (ADR 0016 amendment): the page's change saved as the user's over plugin RPC, what
+/// an agent then sees and may not undo, the activity log, and the note every new session gets.
+#[tokio::test]
+#[ignore]
+async fn interactive_artifacts_against_a_real_gateway() {
+    let home = home();
+    let seen = std::env::temp_dir().join(format!("talaria-system-{}.json", std::process::id()));
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/stub_llm.py");
+    let _stub = tokio::process::Command::new("python3")
+        .arg(script)
+        .arg(PORT.to_string())
+        .arg("artifacts")
+        .env("STUB_SYSTEM_OUT", &seen)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("stub model");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let dir = std::env::temp_dir().join(format!("talaria-todo-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (page, data) = (dir.join("todo.html"), dir.join("todo.json"));
+    std::fs::write(&page, "<!doctype html><title>todo</title><p>x</p>").unwrap();
+    std::fs::write(
+        &data,
+        r#"{"items":[{"id":"t1","done":false},{"id":"t2","done":false}]}"#,
+    )
+    .unwrap();
+    let line = hermes(
+        &home,
+        &[
+            "artifacts",
+            "create",
+            "--title",
+            "Todo",
+            "--file",
+            page.to_str().unwrap(),
+            "--data",
+            data.to_str().unwrap(),
+            "--json",
+        ],
+    );
+    let id = serde_json::from_str::<Value>(line.trim()).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let attacher = LocalAttacher {
+        env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
+        timeout: Duration::from_secs(90),
+        ..LocalAttacher::default()
+    };
+    let (sup, mut rx) = Supervisor::spawn(WsConnector { attacher }, SupervisorConfig::default());
+    wait_connected(&mut rx).await;
+
+    // The page ticks t2: the person's change.
+    let changes =
+        json!([{ "op": "set", "path": ["items", { "id": "t2" }, "done"], "value": true }]);
+    let (a, dv, after) = artifacts::patch_data(&sup, &id, &changes)
+        .await
+        .expect("patch");
+    assert_eq!(dv, 2);
+    assert_eq!(a.data_version, 2);
+    assert_eq!(after.unwrap()["items"][1]["done"], json!(true));
+    let bad = json!([{ "op": "set", "path": ["items", { "id": "nope" }, "done"], "value": true }]);
+    assert!(matches!(
+        artifacts::patch_data(&sup, &id, &bad).await,
+        Err(artifacts::ArtifactError::Refused(_))
+    ));
+
+    // An agent sees it, and a whole replacement that ignores it is refused.
+    let theirs: Value =
+        serde_json::from_str(&hermes(&home, &["artifacts", "user-changes", &id])).unwrap();
+    assert_eq!(theirs[0]["data_version"], json!(2));
+    std::fs::write(&data, r#"{"items":[]}"#).unwrap();
+    let out = std::process::Command::new("hermes")
+        .args([
+            "artifacts",
+            "set-data",
+            &id,
+            "--file",
+            data.to_str().unwrap(),
+        ])
+        .env("HERMES_HOME", &home)
+        .output()
+        .unwrap();
+    assert!(
+        !out.status.success(),
+        "a replacement over the user's change must be refused"
+    );
+    assert!(String::from_utf8_lossy(&out.stderr).contains("user_changes"));
+
+    // Runs and changes show in the page version's activity.
+    let fetched = artifacts::get(&sup, &id, None).await.unwrap();
+    artifacts::record_run(&sup, &id, fetched.version, "draft-reply", "s_test")
+        .await
+        .expect("record_run");
+    let act = artifacts::activity(&sup, &id, fetched.version)
+        .await
+        .expect("activity");
+    assert_eq!(act.runs[0].action, "draft-reply");
+    assert_eq!(act.changes[0].actor, "user");
+    assert_eq!(act.changes.last().unwrap().actor, "cli");
+
+    // A new session's prompt carries the note, and its tools include the new ones.
+    let params: CanonicalCreateParams = serde_json::from_value(json!({})).unwrap();
+    let snap = sup
+        .call::<SessionCreate>(&params)
+        .await
+        .expect("session.create");
+    sup.open_session(&snap.session_id).await.expect("open");
+    talaria_gateway::prompt::submit(&sup, &PromptIntent::new(&snap.session_id, "hello")).await;
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while !seen.exists() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let got: Value =
+        serde_json::from_str(&std::fs::read_to_string(&seen).expect("the stub saw a turn"))
+            .unwrap();
+    let _ = std::fs::remove_file(&seen);
+    let _ = std::fs::remove_dir_all(&dir);
+    let system = got["system"].as_str().unwrap();
+    assert!(
+        system.contains("Talaria artifacts:"),
+        "the session note is missing; tools {:?}; system ends {:?}",
+        got["tools"],
+        &system[system.len().saturating_sub(1500)..]
+    );
+    let tools: Vec<&str> = got["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    // Hermes may list plugin tools directly or keep them behind its tool search (then only the note
+    // tells the model they exist).
+    let listed = ["artifact_patch_data", "artifact_guide", "artifact_read"]
+        .iter()
+        .all(|t| tools.contains(t));
+    assert!(
+        listed || tools.contains(&"tool_search"),
+        "no way to reach the artifact tools: {tools:?}"
+    );
+    assert!(system.contains("artifact_guide"));
+}

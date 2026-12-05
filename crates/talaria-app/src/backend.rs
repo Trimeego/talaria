@@ -327,6 +327,7 @@ impl Hub {
                 if s.artifacts.list.is_empty() {
                     s.artifacts.list = ps.pinned_artifacts;
                 }
+                s.artifacts.approvals = ps.artifact_approvals;
             }));
         }
         self.forward(profile, sup.clone(), msgs);
@@ -2002,6 +2003,86 @@ async fn edit(sup: &Supervisor, ui: &Ui, id: &str, m: Mutation) -> Option<serde_
 
 /// Creates a session (in `cwd` when chosen), opens and selects it. Returns its id.
 /// `show`: the window moves to it. A session started on a phone leaves the window alone.
+/// Starts one of an artifact's declared actions in a background session (ADR 0016 amendment). Checked
+/// again here against what Hermes holds now: the user allowed this page version, the action is still
+/// declared there, the values fit, and the artifact is under its cap with no run of it still working.
+async fn run_artifact_action(
+    sup: &Supervisor,
+    ui: &Ui,
+    id: &str,
+    version: i64,
+    action: &str,
+    values: std::collections::BTreeMap<String, serde_json::Value>,
+) -> Result<String, String> {
+    use talaria_core::artifact_bridge as bridge;
+    let last = artifacts::run_gate(&ui.profile, id)?;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let (aid, last2) = (id.to_owned(), last.clone());
+    let _ = ui.send(UiUpdate::new(move |s| {
+        let busy = last2.is_some_and(|sid| {
+            matches!(
+                s.activity_by_id(&sid),
+                talaria_core::session::Activity::Working
+            )
+        });
+        let _ = tx.send((s.artifacts.allowed(&aid, version), busy));
+    }));
+    let (allowed, busy) = rx.await.unwrap_or((false, false));
+    if !allowed {
+        return Err("The user has not allowed this artifact to start sessions.".into());
+    }
+    if busy {
+        return Err("This artifact's last session is still working.".into());
+    }
+    let f = artifacts_fetch_current(sup, id).await?;
+    if f.version != version {
+        return Err("The page changed since the user allowed it; open it again.".into());
+    }
+    let act = f
+        .actions
+        .iter()
+        .find(|a| a.name == action)
+        .ok_or("This artifact has no such action.")?;
+    let as_map: serde_json::Map<String, serde_json::Value> = values.into_iter().collect();
+    let values = bridge::check_values(act, &as_map)?;
+    let prompt = bridge::run_prompt(&f.artifact.title, id, act, &values);
+    // Counted before the session starts, so a page cannot slip runs in while one is starting.
+    artifacts::note_run(&ui.profile, id, None);
+    let cwd = Some(f.artifact.cwd.clone()).filter(|c| !c.is_empty());
+    let Some(session) = create_session(sup, ui, cwd, false).await else {
+        return Err("Hermes did not start a session.".into());
+    };
+    artifacts::note_run(&ui.profile, id, Some(session.clone()));
+    let display = format!("{} (from the artifact “{}”)", act.title, f.artifact.title);
+    submit(sup, ui, &session, prompt, Some(display), false).await;
+    if gateway_record_run(sup, id, version, action, &session)
+        .await
+        .is_err()
+    {
+        tracing::warn!("could not record an artifact's run");
+    }
+    Ok(session)
+}
+
+async fn artifacts_fetch_current(
+    sup: &Supervisor,
+    id: &str,
+) -> Result<talaria_core::artifacts::Fetched, String> {
+    talaria_gateway::artifacts::get(sup, id, None)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+async fn gateway_record_run(
+    sup: &Supervisor,
+    id: &str,
+    version: i64,
+    action: &str,
+    session: &str,
+) -> Result<(), talaria_gateway::artifacts::ArtifactError> {
+    talaria_gateway::artifacts::record_run(sup, id, version, action, session).await
+}
+
 async fn create_session(
     sup: &Supervisor,
     ui: &Ui,
@@ -2628,6 +2709,43 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         Action::RenameArtifact { id, title } => artifacts::rename(sup, &ui, &id, &title).await,
         Action::DeleteArtifact(id) => artifacts::delete(sup, &ui, &id).await,
         Action::OpenArtifactInBrowser(id) => artifacts::open_in_browser(sup, &ui, &id).await,
+        Action::PatchArtifactData {
+            id,
+            key,
+            req,
+            changes,
+        } => artifacts::patch_data(sup, &ui, &id, key, req, changes).await,
+        Action::RunArtifactAction {
+            id,
+            version,
+            key,
+            req,
+            action,
+            values,
+        } => {
+            let answer = run_artifact_action(sup, &ui, &id, version, &action, values).await;
+            let answer = match answer {
+                Ok(session) => serde_json::json!({ "ok": true, "session_id": session }),
+                Err(why) => talaria_core::artifact_bridge::refused(&why),
+            };
+            let _ = ui.send(UiUpdate::new(move |s| s.artifacts.reply(key, req, answer)));
+            artifacts::load_activity(sup, &ui, &id, version).await;
+        }
+        Action::AllowArtifactActions { id, version } => {
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.artifacts.approvals.insert(id, version);
+            }));
+            persist(&ui);
+        }
+        Action::RevokeArtifactActions(id) => {
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.artifacts.approvals.remove(&id);
+            }));
+            persist(&ui);
+        }
+        Action::LoadArtifactActivity { id, version } => {
+            artifacts::load_activity(sup, &ui, &id, version).await
+        }
         Action::LoadProjects => refresh_projects(sup, &ui).await,
         Action::CreateProject { folder } => {
             let call = talaria_core::projects::create_call(&folder);

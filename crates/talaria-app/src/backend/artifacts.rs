@@ -404,3 +404,93 @@ pub(super) async fn open_in_browser(sup: &Supervisor, ui: &Ui, id: &str) {
 pub(super) fn weak(sup: &Arc<Supervisor>) -> Weak<Supervisor> {
     Arc::downgrade(sup)
 }
+
+/// Saves what the page changed in its data (the user's own change) and answers the page.
+pub(super) async fn patch_data(
+    sup: &Supervisor,
+    ui: &Ui,
+    id: &str,
+    key: String,
+    req: u64,
+    changes: serde_json::Value,
+) {
+    use talaria_core::artifact_bridge::refused;
+    let answer = match gw::patch_data(sup, id, &changes).await {
+        Ok((a, dv, data)) => {
+            let _ = ui.send(UiUpdate::new(move |s| s.artifacts.data_saved(a, dv, data)));
+            serde_json::json!({ "ok": true, "data_version": dv })
+        }
+        Err(gw::ArtifactError::NotInstalled) => refused(
+            "This profile's artifacts plugin is too old to save changes from the page; Talaria updates it on its own.",
+        ),
+        Err(gw::ArtifactError::Call(_)) => {
+            refused("Talaria cannot reach this profile's Hermes, so the change was not saved.")
+        }
+        Err(e) => refused(&e.to_string()),
+    };
+    let _ = ui.send(UiUpdate::new(move |s| s.artifacts.reply(key, req, answer)));
+}
+
+/// When each artifact's runs started this session, by (profile, artifact): the hourly cap.
+/// Per (profile, artifact): when its runs started, and its last run's session.
+type Runs = HashMap<(String, String), (Vec<f64>, Option<String>)>;
+static RUNS: Mutex<Option<Runs>> = Mutex::new(None);
+
+fn now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
+/// Whether another run may start: the cap, and not while the last run's session is still working.
+/// Returns the last run's session id for the caller to check.
+pub(super) fn run_gate(profile: &str, id: &str) -> Result<Option<String>, String> {
+    let runs = RUNS.lock().unwrap();
+    let Some((started, last)) = runs
+        .as_ref()
+        .and_then(|m| m.get(&(profile.to_owned(), id.to_owned())))
+    else {
+        return Ok(None);
+    };
+    talaria_core::artifact_bridge::run_allowed(started, now())?;
+    Ok(last.clone())
+}
+
+pub(super) fn note_run(profile: &str, id: &str, session: Option<String>) {
+    let mut runs = RUNS.lock().unwrap();
+    let e = runs
+        .get_or_insert_with(HashMap::new)
+        .entry((profile.to_owned(), id.to_owned()))
+        .or_default();
+    e.0.retain(|t| now() - t < 3600.0);
+    e.0.push(now());
+    if session.is_some() {
+        e.1 = session;
+    }
+}
+
+/// Reads the shown page version's activity for its Activity screen.
+pub(super) async fn load_activity(sup: &Supervisor, ui: &Ui, id: &str, version: i64) {
+    match gw::activity(sup, id, version).await {
+        Ok(act) => {
+            let id = id.to_owned();
+            let _ = ui.send(UiUpdate::new(move |s| {
+                if let Some(o) = s.artifacts.open.as_mut().filter(|o| o.id == id) {
+                    o.activity = Some(act);
+                }
+            }));
+        }
+        Err(gw::ArtifactError::NotInstalled) => {
+            let id = id.to_owned();
+            let _ = ui.send(UiUpdate::new(move |s| {
+                if let Some(o) = s.artifacts.open.as_mut().filter(|o| o.id == id) {
+                    o.activity = Some(talaria_core::artifact_bridge::Activity {
+                        page_version: version,
+                        ..Default::default()
+                    });
+                }
+            }));
+        }
+        Err(e) => error(ui, e),
+    }
+}

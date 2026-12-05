@@ -26,4 +26,11 @@ To change one: `hermes artifacts list` to find it, `hermes artifacts cat ID > pa
 `hermes artifacts update ID --file page.html --base-version N` (N from `hermes artifacts show ID`). To
 refresh a dashboard's numbers, only replace its data: `hermes artifacts set-data ID --file data.json`.
 
+Pages can be interactive: the user's ticks and edits are saved in the artifact's data through
+`window.talaria.update`, as the guide shows. Before changing the data of such a page, run
+`hermes artifacts user-changes ID` and keep what the user changed: make small changes with
+`hermes artifacts patch-data ID --file changes.json` rather than replacing it all (a whole replacement is
+refused once the user has changed something since). Declare actions (pages that start sessions) only when
+the guide's conditions hold: every run spends the user's tokens.
+
 Never put secrets (keys, tokens, passwords) in an artifact: it is stored in Hermes and shown on screen.

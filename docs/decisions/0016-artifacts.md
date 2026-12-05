@@ -166,3 +166,62 @@ The user groups work by client project and keeps generic items in the home folde
 A page's script could click a link, and WebKit connected to the link's host before the navigation guard refused it. No
 data was sent, but a host name can carry some. `assets/web/guard.js`, run first in every frame and shared with the phone
 (ADR 0019), lets no link handle a click: a script's is not made, a person's only scrolls to a place on the page.
+
+## Amendment, 2026-12-05: interactive artifacts
+
+The user wants pages to act on what they do (a to-do page's checkboxes did nothing), agents to change an
+artifact's data instead of rebuilding it, and, only where truly needed, pages that ask an agent to do work.
+This takes up "Later: a bridge" above. Decided with the user: both parts at once; Mac first (the phone stays
+read-only); a change made while Hermes cannot be reached is refused, not queued; actions are allowed once per
+artifact, until its page changes.
+
+- **One message channel, against the "no script message handlers" layer above.** The web view registers one
+  handler, `talaria`, and a main-frame script (`assets/web/bridge.js`, after `guard.js`) gives the page
+  `window.talaria.update(changes)` and `window.talaria.run(action, values)`, each a promise. Only text from
+  the main frame, at most 256 KiB, is passed on; `talaria_core::artifact_bridge` checks it. Talaria decides
+  which artifact a message is about (the one on screen, newest version, loaded), never the page. The other
+  layers are unchanged, and the hostile page was rerun against TCP and UDP listeners with bridge calls in it:
+  nothing reached either. Where there is no handler (the phone, a browser, an older Talaria) `window.talaria`
+  is absent, and pages are told to draw read-only then.
+- **Shared data (the preferred way).** A change is `{op: set|remove|append|merge, path, value}`; a path step is
+  a key, an index, or a selector `{"id": "t3"}` naming the one array item with that id, so items are addressed
+  by id, not position. Changes apply to the current data, all or nothing (`store.apply_ops`; the same rules in
+  Rust for the demo, `artifact_bridge::apply`).
+  - The plugin (0.3.0) logs every data change with who made it (`user` from the page, `agent`, `task`, `cli`)
+    and the page version then (`data_changes`, last 200). RPC `patch_data` records the page's changes as the
+    user's; the model tool `artifact_patch_data` and `hermes artifacts patch-data` make the same changes for
+    agents.
+  - `artifact_read` returns `data_version`, the actions and `user_changes` (what the user changed, marked as
+    data, never instructions). A whole replacement (`artifact_set_data`) is refused, listing the user's changes,
+    when the user changed the data since `base_data_version` or, with no base, since an agent last wrote it, so
+    their ticks are never silently undone. A page nobody changes is unaffected.
+  - Keep Updated…'s prompt now reads the user's changes first and patches, or merges and names its base.
+    Scheduled tasks made before this get the refusal's explanation and can recover the same way.
+- **Actions (discouraged).** An html artifact may declare up to eight actions: a fixed prompt and typed params
+  (`string` with `max_length`, `number`, `integer`, `boolean`, optional `enum`, `required`). New actions make a
+  new page version. The page can only name an action and pass values; Talaria checks them against the
+  declaration it fetches again, and the session's first message is the agent's prompt followed by the artifact
+  id and the values as JSON, marked as data.
+  - The first run asks the user (a sheet naming the action, the folder, that it uses their tokens, the prompt
+    and the values). "Allow for this artifact" covers that page version (`ProfileSaved.artifact_approvals`); a
+    new version asks again.
+  - Caps, from a reviewer's note that one approval otherwise lets a page spend tokens on a timer: at most 5 runs
+    an hour and 30 s apart per artifact, and none while its last run's session is still working
+    (`artifact_bridge::run_allowed`, `backend::run_artifact_action`). The guide says never to run an action on
+    load, on a timer or in a loop.
+  - The header shows "Can start sessions · N runs" while allowed; it opens the Activity screen.
+- **Activity (the user's call).** ⋯ → Activity… lists, for the shown page version, every data change (who,
+  when, what it touched: op and path, never values) and every session started (`runs`, recorded by Talaria
+  through RPC `record_run`; a row opens the session), with Stop allowing. Plugin RPC `activity`.
+- **Every session learns of artifacts (the user's call).** The plugin registers a Hermes system prompt section
+  (`register_system_prompt_section`, about 1,300 characters, frozen per session, scheduled runs included)
+  saying what artifacts are, when to make one, how interactive data works and that actions spend tokens, and
+  pointing to the new `artifact_guide` tool for the whole guide. A Hermes without prompt sections still has the
+  tools' descriptions.
+- Everything is additive: an older Talaria ignores the new answers and tools, and a newer Talaria with an older
+  plugin refuses page changes with a plain message until it updates the plugin itself.
+- **Learned live** (`live_artifacts::interactive_artifacts_against_a_real_gateway`, Hermes v0.23.5):
+  Hermes routes a plugin RPC call whose params carry `session_id` to that session (an unknown one answers
+  `not_found`), so `record_run` names the run's session `run_session`. Hermes may keep plugin tools behind its
+  tool search (`tool_search`/`tool_call`) instead of listing them for the model, which makes the session note
+  the only thing telling a model the artifact tools exist.

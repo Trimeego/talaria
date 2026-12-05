@@ -67,7 +67,7 @@ pub const TOPICS: &[Topic] = &[
     step("scheduled", "Work on a schedule", Spot::Main, Some(Panel::Scheduled),
         "A scheduled task runs a prompt at set times. Press + to make one, from a preset if you like. Its results wait in the Inbox and on the project's card."),
     step("artifacts", "Things agents make for you", Spot::Main, Some(Panel::Artifacts),
-        "Ask a session for a page, a document or a dashboard and it opens here. Pin the ones you use often."),
+        "Ask a session for a page, a document or a dashboard and it opens here. Pin the ones you use often. Pages can be interactive: what you tick or change in one is saved for you and for the agents that update it. A page that asks to start a session asks you first; ⋯ → Activity lists what changed it and every session it started."),
     step("models", "Models", Spot::Main, Some(Panel::Models),
         "Nothing is offered until you tick it. Tick the models your sessions and scheduled tasks can pick from, and choose the one new sessions start with."),
     step("help", "When something is wrong", Spot::Settings, None,

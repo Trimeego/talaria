@@ -863,6 +863,7 @@ impl AppState {
                     unseen: self.unseen.clone(),
                     reply_counts: self.reply_counts.clone(),
                     pinned_artifacts: self.artifacts.pinned().cloned().collect(),
+                    artifact_approvals: self.artifacts.approvals.clone(),
                 },
             )]
             .into(),

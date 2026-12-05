@@ -87,11 +87,14 @@ fn main() {
     }
     if std::env::var_os("TALARIA_DEMO").is_some() {
         // Canned sessions, no gateway: for looking at the interface.
+        let demo_ui = ui_tx.clone();
         demo::run(ui_tx);
         rt.spawn(async move {
             let mut rx: tokio::sync::mpsc::UnboundedReceiver<talaria_ui::Dispatch> = actions_rx;
             while let Some(d) = rx.recv().await {
-                demo::answer_phone(d.action);
+                if let Some(a) = demo::answer_artifact(d.action, &demo_ui) {
+                    demo::answer_phone(a);
+                }
             }
         });
     } else {

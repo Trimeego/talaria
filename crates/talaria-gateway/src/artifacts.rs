@@ -18,6 +18,7 @@ pub const TOOLS: &[&str] = &[
     "artifact_create",
     "artifact_update",
     "artifact_set_data",
+    "artifact_patch_data",
     "artifact_list",
     "artifact_read",
 ];
@@ -70,6 +71,68 @@ pub struct Changes {
     pub plugin_version: Option<String>,
 }
 
+/// A value an action's page may pass (plugin 0.3.0, ADR 0016 amendment: interactive artifacts).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Param {
+    /// `string`, `number`, `integer` or `boolean`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(rename = "enum", skip_serializing_if = "Option::is_none")]
+    pub choices: Option<Vec<Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_length: Option<usize>,
+    pub required: bool,
+}
+
+/// A fixed prompt the artifact's page may ask Talaria to run in a background session.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ArtifactAction {
+    pub name: String,
+    pub title: String,
+    pub prompt: String,
+    pub params: std::collections::BTreeMap<String, Param>,
+}
+
+/// One data change in an artifact's activity: who made it and what it touched (no values).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct DataChange {
+    pub data_version: i64,
+    /// `user` (from the page), `agent`, `task` or `cli`.
+    pub actor: String,
+    pub at: f64,
+    /// The whole data was replaced.
+    pub replaced: bool,
+    pub ops: Vec<OpSummary>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct OpSummary {
+    pub op: String,
+    pub path: Vec<Value>,
+}
+
+/// A background session started for one of the page's actions.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Run {
+    pub action: String,
+    pub session_id: String,
+    pub at: f64,
+}
+
+/// What happened while one version of the page was live, newest first.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(default)]
+pub struct Activity {
+    pub page_version: i64,
+    pub changes: Vec<DataChange>,
+    pub runs: Vec<Run>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Body {
     Text(String),
@@ -84,6 +147,8 @@ pub struct Fetched {
     pub body: Body,
     pub data_version: i64,
     pub data: Option<Value>,
+    /// The page's declared actions (empty before plugin 0.3.0).
+    pub actions: Vec<ArtifactAction>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,6 +230,7 @@ pub fn parse_fetched(mut v: Value) -> Result<Fetched, ArtifactError> {
             .map(|a| a.iter().filter_map(Value::as_i64).collect())
             .unwrap_or_default(),
         data_version: v["data_version"].as_i64().unwrap_or(0),
+        actions: serde_json::from_value(v["actions"].take()).unwrap_or_default(),
         data,
         body,
         artifact,
@@ -203,6 +269,43 @@ pub async fn rename(sup: &Supervisor, id: &str, title: &str) -> Result<Artifact,
     serde_json::from_value(v["artifact"].take()).map_err(|_| ArtifactError::Malformed)
 }
 
+/// Small changes to an artifact's data from its page: the person's own (`actor: user`). Returns the
+/// artifact, the new data version and the new data.
+pub async fn patch_data(
+    sup: &Supervisor,
+    id: &str,
+    changes: &Value,
+) -> Result<(Artifact, i64, Option<Value>), ArtifactError> {
+    let mut v = call(sup, "patch_data", json!({ "id": id, "changes": changes })).await?;
+    let a: Artifact =
+        serde_json::from_value(v["artifact"].take()).map_err(|_| ArtifactError::Malformed)?;
+    let dv = v["data_version"].as_i64().unwrap_or(a.data_version);
+    let data = match v["data"].take() {
+        Value::Null => None,
+        d => Some(d),
+    };
+    Ok((a, dv, data))
+}
+
+/// Notes a session started for one of the page's actions, for the artifact's activity.
+pub async fn record_run(
+    sup: &Supervisor,
+    id: &str,
+    version: i64,
+    action: &str,
+    session_id: &str,
+) -> Result<(), ArtifactError> {
+    // Not `session_id`: Hermes routes a call carrying one to that session.
+    let p = json!({ "id": id, "version": version, "action": action, "run_session": session_id });
+    call(sup, "record_run", p).await.map(|_| ())
+}
+
+/// What happened while one version of the page was live.
+pub async fn activity(sup: &Supervisor, id: &str, version: i64) -> Result<Activity, ArtifactError> {
+    let v = call(sup, "activity", json!({ "id": id, "version": version })).await?;
+    serde_json::from_value(v).map_err(|_| ArtifactError::Malformed)
+}
+
 pub async fn delete(sup: &Supervisor, id: &str) -> Result<(), ArtifactError> {
     call(sup, "delete", json!({ "id": id })).await.map(|_| ())
 }
@@ -226,6 +329,12 @@ mod tests {
         .unwrap();
         assert_eq!(f.body, Body::Pdf(b"%PDF-".to_vec()));
         assert_eq!(f.data, None);
+        assert!(f.actions.is_empty());
+        let g = parse_fetched(json!({ "ok": true, "artifact": { "id": "a_4", "version": 2 },
+            "content": "<p>x</p>", "actions": [{ "name": "draft", "title": "Draft", "prompt": "Do it.",
+            "params": { "item": { "type": "string", "max_length": 40, "required": true } } }] }))
+        .unwrap();
+        assert_eq!(g.actions[0].params["item"].max_length, Some(40));
         assert_eq!(
             check(json!({ "ok": false, "error": "no such artifact" })),
             Err(ArtifactError::Refused("no such artifact".into()))

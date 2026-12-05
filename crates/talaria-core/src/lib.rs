@@ -2,6 +2,7 @@
 //! state changes and effects; the UI only reads state and dispatches actions.
 
 pub mod app;
+pub mod artifact_bridge;
 pub mod artifact_page;
 pub mod artifacts;
 pub mod attention;

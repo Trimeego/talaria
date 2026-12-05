@@ -293,6 +293,36 @@ pub enum Action {
         title: String,
     },
     DeleteArtifact(String),
+    /// Save changes the artifact's page made to its data (the user's own, ADR 0016 amendment). The
+    /// answer goes back to the page `key` showed, as request `req`.
+    PatchArtifactData {
+        id: String,
+        key: String,
+        req: u64,
+        changes: serde_json::Value,
+    },
+    /// Start one of the artifact's declared actions in a background session (already allowed by the
+    /// user for page `version`; values already checked). The answer goes to the page as for a patch.
+    RunArtifactAction {
+        id: String,
+        version: i64,
+        key: String,
+        req: u64,
+        action: String,
+        values: std::collections::BTreeMap<String, serde_json::Value>,
+    },
+    /// The user allowed this version of the artifact's page to start sessions (saved per profile).
+    AllowArtifactActions {
+        id: String,
+        version: i64,
+    },
+    /// The artifact may no longer start sessions.
+    RevokeArtifactActions(String),
+    /// Read what happened while this version of the page was live (its Activity screen).
+    LoadArtifactActivity {
+        id: String,
+        version: i64,
+    },
     /// Write the artifact to a temporary file and open it in the default browser (out of the sandbox).
     OpenArtifactInBrowser(String),
     /// Install and enable the talaria-artifacts plugin in a Talaria terminal (this Mac's profiles).

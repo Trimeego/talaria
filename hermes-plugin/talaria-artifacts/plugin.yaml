@@ -1,5 +1,5 @@
 name: talaria-artifacts
-version: 0.2.1
+version: 0.3.0
 description: >-
   Versioned artifacts (HTML dashboards, Markdown, PDF) that any model, scheduled task or the command
   line can make, for Talaria to show and pin. Stored per profile in this plugin's data folder.
@@ -8,5 +8,7 @@ provides_tools:
   - artifact_create
   - artifact_update
   - artifact_set_data
+  - artifact_patch_data
   - artifact_list
   - artifact_read
+  - artifact_guide

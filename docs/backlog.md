@@ -61,7 +61,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 ## Later
 
 - Artifacts, check by hand (screen recording was unavailable, so only WebKit's own snapshots were seen): the header, ⋯ menu, Rename, Keep Updated… opening the sheet filled in, the sidebar Pinned section and project-card rows, Settings → Artifacts with the install offer, the Open card on tool rows, the web view's place on resize and with the sidebar on the right, and hiding under overlays. Then a real model making an artifact, Claude Code through `hermes artifacts create`, and plugin RPC over an SSH remote.
-- Artifacts, next phases (ADR 0016 "Later"): a consented bridge from a page to Talaria and Hermes data in the MCP Apps dialect, and export as an MCP App.
+- Artifacts, next phases: interactive pages on the phone (its web view has no `talaria` handler yet, so pages are read-only there), and export as an MCP App.
 - Universal binary (Apple Silicon and Intel) for releases.
 - Signing and notarizing in CI (GitHub Actions secrets). CI today only runs fmt, codegen drift, clippy and tests
   (green since 2026-12-02); releases are still built locally with `cargo xtask release`.
@@ -76,6 +76,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Interactive artifacts (requested 2026-12-05, ADR 0016 amendment): a page saves the user's ticks and edits to its data through `window.talaria.update`; agents change data with `artifact_patch_data` and see `user_changes`, and a whole replacement cannot undo unread user changes; pages may declare actions that start a background session after the user allows the artifact (capped, logged); ⋯ → Activity lists every data change and run; every Hermes session and scheduled task gets a short note on artifacts and an `artifact_guide` tool.
 - Project icons from about 2,700 (all of Lucide and Font Awesome Free's brand logos), searched in a popover from the project's icon, with Hermes Desktop's closest written to Hermes; the project ⋯ menu and the popover close on a click away (requested 2026-12-05).
 - Talaria on the phone, first version (requested 2026-12-04, ADR 0019): an iPhone app (and one iPad screen) paired by QR code over Tailscale built into both ends: needs-you first, projects, sessions, live terminals that reshape to the phone (tap to type), artifacts, new work, scheduled tasks, photos and files, Face ID; "Available on the go" and removing a phone on Settings → Phone. Also fixes a page script in an artifact making WebKit connect to a link's host.
 - The window opens at the size and place it was left (requested 2026-12-04).
