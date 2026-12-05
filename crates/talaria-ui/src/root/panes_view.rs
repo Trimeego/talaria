@@ -220,6 +220,12 @@ impl Root {
             }
             _ => folder,
         };
+        let face = {
+            let agent = talaria_core::buddy::terminal_key(block);
+            m.buddy.face(&agent).map(|f| {
+                crate::root::face_badge("terminal-face", f, m.buddy.character_name(&agent))
+            })
+        };
         let pane_error = m.rex.pane_error.clone();
         let n = panes.len();
         let zoomed = tree.zoomed.is_some() && n > 1;
@@ -249,6 +255,7 @@ impl Root {
             .gap_2()
             .border_b_1()
             .border_color(THEME.border)
+            .children(face)
             .child(div().text_sm().text_color(THEME.text).child(name))
             .child(
                 div()

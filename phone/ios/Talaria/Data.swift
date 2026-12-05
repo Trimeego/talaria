@@ -13,6 +13,8 @@ struct Profile: Codable, Hashable, Identifiable {
 struct Item: Codable, Hashable, Identifiable {
     let p: String, id: String, state: String, title: String
     var at: Double, why: String? = nil, new: Bool? = nil, project: String? = nil, text: String? = nil
+    /// Its ESP Buddy character's face, by name (`face` asks the Mac for the picture).
+    var face: String? = nil
     var key: At { At(p: p, id: id) }
 }
 struct Project: Codable, Hashable, Identifiable {
@@ -22,7 +24,7 @@ struct Project: Codable, Hashable, Identifiable {
 }
 struct Term: Codable, Hashable, Identifiable {
     let id: String, panes: [String], p: String, title: String, state: String
-    var label: String? = nil, new: Bool? = nil, why: String? = nil, project: String? = nil
+    var label: String? = nil, new: Bool? = nil, why: String? = nil, project: String? = nil, face: String? = nil
 }
 struct Art: Codable, Hashable, Identifiable {
     let p: String, id: String, title: String, kind: String

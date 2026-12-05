@@ -198,6 +198,20 @@ struct Trouble: LocalizedError { let words: String; var errorDescription: String
         }
     }
 
+    /// ESP Buddy faces the Mac sent, by name; a name it would not give is not asked for again this run.
+    var faces: [String: UIImage] = [:]
+    @ObservationIgnored private var facesAsked: Set<String> = []
+
+    /// Fetches a face once. Any failure (an older Mac, a bad picture) only leaves the usual icon.
+    func loadFace(_ name: String) async {
+        guard faces[name] == nil, !facesAsked.contains(name), reach == .live, faces.count < 64 else { return }
+        facesAsked.insert(name)
+        guard let r = try? await ask("face", ["name": name]), let b = r["png"] as? String, b.count < 400_000,
+              let d = Data(base64Encoded: b), let img = UIImage(data: d),
+              img.size.width > 0, img.size.width <= 512, img.size.height <= 512 else { return }
+        faces[name] = img
+    }
+
     /// Asks the Mac for something and waits for its answer, over a new connection if this one drops.
     @discardableResult func ask(_ op: String, _ v: [String: Any] = [:]) async throws -> [String: Any] {
         let n = UUID().uuidString

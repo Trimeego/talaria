@@ -276,6 +276,46 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             let mut look = Mood::Approval.default_look();
             look.steps[2].intensity = 80;
             c.looks.set(Mood::Approval, look);
+            // Made-up faces (plain shapes, made the way real ones are) on two sessions and a terminal.
+            let dir =
+                std::env::temp_dir().join(format!("talaria-demo-faces-{}", std::process::id()));
+            let _ = std::fs::create_dir_all(&dir);
+            for (i, (id, rgb)) in [
+                ("alley_cat", [230, 140, 40]),
+                ("cyclops", [70, 160, 220]),
+                ("kawaii_pet", [220, 90, 170]),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let pic = image::RgbaImage::from_fn(240, 240, |x, y| {
+                    let (dx, dy) = (x as i32 - 120, y as i32 - 120);
+                    let eye = |ex: i32| (x as i32 - ex).pow(2) + (y as i32 - 100).pow(2) < 220;
+                    if eye(90) && i != 1 || eye(150) && i != 1 || i == 1 && eye(120) {
+                        image::Rgba([20, 20, 30, 255])
+                    } else if dx * dx + dy * dy < 110 * 110 {
+                        image::Rgba([rgb[0], rgb[1], rgb[2], 255])
+                    } else {
+                        image::Rgba([0, 0, 0, 0])
+                    }
+                });
+                let mut png = std::io::Cursor::new(Vec::new());
+                if pic.write_to(&mut png, image::ImageFormat::Png).is_ok() {
+                    if let Some(icon) = crate::buddy::face_icon(png.get_ref()) {
+                        let path = dir.join(format!("{id}.face.png"));
+                        if std::fs::write(&path, icon).is_ok() {
+                            b.faces.insert(id.to_owned(), path);
+                        }
+                    }
+                }
+            }
+            use talaria_core::buddy::{session_key, terminal_key};
+            c.assigned
+                .insert(session_key("default", "ask"), "alley_cat".into());
+            c.assigned
+                .insert(session_key("default", "bad"), "cyclops".into());
+            c.assigned
+                .insert(terminal_key("talaria:demo"), "kawaii_pet".into());
             (b.config, b.link) = (std::sync::Arc::new(c), Link::Connected);
         })));
     }

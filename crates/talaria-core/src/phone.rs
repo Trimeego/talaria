@@ -277,6 +277,10 @@ pub enum Ask {
     Tasks {
         p: String,
     },
+    /// An ESP Buddy character's small face, by the `face` name a listed session or terminal carries.
+    Face {
+        name: String,
+    },
     /// `run`, `pause` or `resume` one scheduled task.
     Task {
         p: String,
@@ -300,6 +304,7 @@ impl Ask {
         let ok = match self {
             Ask::Watch { at: None } => true,
             Ask::Watch { at: Some(a) } | Ask::Stop { at: a } | Ask::Artifact { at: a } => at(a),
+            Ask::Face { name } => id(name),
             Ask::Send { at: a, text: t } => at(a) && text(t),
             Ask::New {
                 p,
@@ -406,11 +411,28 @@ fn session_item(st: &AppState, r: &SessionRow, projects: &[&ProjectSummary]) -> 
     m
 }
 
+/// The name the phone asks for an assigned character's face by (`Ask::Face`): its file name, which changes
+/// with the character, so a phone may keep a face it has by name.
+fn face_name(buddy: &crate::buddy::View, agent: &str) -> Option<String> {
+    let f = buddy.face(agent)?.file_name()?.to_str()?;
+    Some(f.strip_suffix(".face.png").unwrap_or(f).to_owned())
+}
+
+/// The face file a phone asked for by name, among the made ones; None for any other name.
+pub fn face_file(buddy: &crate::buddy::View, name: &str) -> Option<std::path::PathBuf> {
+    buddy
+        .faces
+        .values()
+        .find(|p| p.file_name().and_then(|f| f.to_str()) == Some(&format!("{name}.face.png")))
+        .cloned()
+}
+
 /// The lists: every profile's sessions, projects and artifacts, and this Mac's terminals.
 pub fn home<'a>(
     states: impl IntoIterator<Item = &'a AppState>,
     terminals: &RexView,
     shown: &str,
+    buddy: &crate::buddy::View,
 ) -> Value {
     let (mut profiles, mut sessions, mut projects, mut artifacts) =
         (vec![], vec![], vec![], vec![]);
@@ -426,7 +448,10 @@ pub fn home<'a>(
         profiles.push(p);
         let all: Vec<&ProjectSummary> = st.projects.iter().flatten().collect();
         for r in st.sessions.iter().filter(|r| r.is_recent()).take(100) {
-            sessions.push(session_item(st, r, &all));
+            let mut m = session_item(st, r, &all);
+            let agent = crate::buddy::session_key(&st.profile, &r.session_id);
+            opt(&mut m, "face", face_name(buddy, &agent));
+            sessions.push(m);
         }
         for p in &all {
             let mut m = json!({ "p": st.profile, "id": p.id, "name": p.name, "at": p.last_active });
@@ -498,6 +523,11 @@ pub fn home<'a>(
                 m["why"] = json!(a.label());
             }
             opt(&mut m, "project", owner.get(&t.block_id));
+            opt(
+                &mut m,
+                "face",
+                face_name(buddy, &crate::buddy::terminal_key(&t.block_id)),
+            );
             m
         })
         .collect();
@@ -644,6 +674,40 @@ pub fn session(profile: &str, v: &SessionView, sent: &mut Sent) -> Value {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn faces_go_by_file_name_and_only_made_ones_are_given() {
+        let mut b = crate::buddy::View::default();
+        let mut c = crate::buddy::Config {
+            url: Some("http://buddy.local".into()),
+            ..Default::default()
+        };
+        c.characters
+            .extend(crate::buddy::Character::new("cat", "Cat", Some("e1")));
+        let agent = crate::buddy::session_key("default", "s1");
+        c.assigned.insert(agent.clone(), "cat".into());
+        b.config = std::sync::Arc::new(c);
+        b.faces
+            .insert("cat".into(), "/x/buddy/cat-e1.face.png".into());
+        assert_eq!(face_name(&b, &agent).as_deref(), Some("cat-e1"));
+        assert_eq!(
+            face_file(&b, "cat-e1"),
+            Some("/x/buddy/cat-e1.face.png".into())
+        );
+        assert_eq!(face_file(&b, "../cat-e1"), None);
+        assert_eq!(face_file(&b, "dog-e1"), None);
+        assert!(Ask::Face {
+            name: "../../etc".into()
+        }
+        .check()
+        .is_err());
+        assert!(Ask::Face {
+            name: "cat-e1".into()
+        }
+        .check()
+        .is_ok());
+    }
+
     use super::*;
 
     fn hello(pair: Option<&str>, token: Option<&str>) -> Hello {

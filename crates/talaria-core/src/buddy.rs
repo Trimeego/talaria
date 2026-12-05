@@ -350,6 +350,9 @@ pub struct View {
     pub note: Option<String>,
     /// Pictures fetched so far, by character id.
     pub pictures: BTreeMap<String, std::path::PathBuf>,
+    /// Small icons Talaria made from them (`FACE_SIZE` square PNGs), by character id: what a session or
+    /// terminal assigned that character shows in place of its usual icon. Missing means the usual icon.
+    pub faces: BTreeMap<String, std::path::PathBuf>,
     /// The agent whose character was picked last, and how many picks there were.
     pub introduce: Option<(String, u64)>,
     /// A face the user asked to see, how long it takes, and how many were asked for.
@@ -357,10 +360,37 @@ pub struct View {
     pub hooks: HookState,
 }
 
+/// The side of the small icon made from a character's picture, in pixels.
+pub const FACE_SIZE: u32 = 64;
+
 impl View {
     /// Whether anything about a buddy shows outside its settings screen.
     pub fn registered(&self) -> bool {
         self.config.url.is_some()
+    }
+
+    /// The small icon of the character assigned to `agent` (`session_key` or `terminal_key`), when there
+    /// is a registered buddy, an assignment and a made icon. Anything missing: None, the usual icon.
+    pub fn face(&self, agent: &str) -> Option<&std::path::Path> {
+        if !self.registered() {
+            return None;
+        }
+        let id = self.config.assigned.get(agent)?;
+        // Only a character the registered device has (a stale assignment from another device shows nothing).
+        if !self.config.characters.iter().any(|c| &c.id == id) {
+            return None;
+        }
+        self.faces.get(id).map(|p| p.as_path())
+    }
+
+    /// The assigned character's name, for a tooltip.
+    pub fn character_name(&self, agent: &str) -> Option<&str> {
+        let id = self.config.assigned.get(agent)?;
+        self.config
+            .characters
+            .iter()
+            .find(|c| &c.id == id)
+            .map(|c| c.name.as_str())
     }
 }
 

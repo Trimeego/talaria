@@ -325,3 +325,31 @@ fn a_turn_that_ends_quietly_is_not_news_unless_a_hook_says_so_at_once() {
         Mood::DoneQuick
     );
 }
+
+#[test]
+fn a_face_shows_only_with_a_buddy_an_assignment_and_a_made_icon() {
+    let mut v = View::default();
+    let agent = session_key("default", "s1");
+    let mut c = Config {
+        url: Some("http://buddy.local".into()),
+        ..Config::default()
+    };
+    c.characters.extend(Character::new("cat", "Cat", None));
+    c.assigned.insert(agent.clone(), "cat".into());
+    v.config = std::sync::Arc::new(c.clone());
+    assert_eq!(v.face(&agent), None, "no icon made yet");
+    v.faces.insert("cat".into(), "/tmp/cat.face.png".into());
+    assert_eq!(
+        v.face(&agent),
+        Some(std::path::Path::new("/tmp/cat.face.png"))
+    );
+    assert_eq!(v.character_name(&agent), Some("Cat"));
+    assert_eq!(v.face(&session_key("default", "other")), None);
+    c.characters.clear(); // another device, without that character
+    v.config = std::sync::Arc::new(c.clone());
+    assert_eq!(v.face(&agent), None);
+    c.characters.extend(Character::new("cat", "Cat", None));
+    c.url = None; // no buddy registered
+    v.config = std::sync::Arc::new(c);
+    assert_eq!(v.face(&agent), None);
+}

@@ -410,6 +410,9 @@ impl Root {
             .icon_for(live.or(model))
             .filter(|i| crate::icons::is_icon(i))
             .map(str::to_owned);
+        // An ESP Buddy character's face, when this session has one (only a fun extra: missing, the usual icon).
+        let agent = talaria_core::buddy::session_key(&m.state.profile, id);
+        let face = m.buddy.face(&agent).map(|p| p.to_path_buf());
         let selected = self.model.read(cx).state.selected.as_deref() == Some(id);
         // The ⋯ menu (sessions only: a terminal row has no row and no card).
         let has_menu = row.is_some() || card.is_some();
@@ -472,7 +475,12 @@ impl Root {
             .items_start()
             .when(selected, |d| d.bg(THEME.panel))
             .hover(|d| d.bg(THEME.panel))
-            .child(session_mark(model_icon.as_deref(), activity, unseen))
+            .child(session_mark(
+                face.as_deref(),
+                model_icon.as_deref(),
+                activity,
+                unseen,
+            ))
             .child(
                 div()
                     .flex_1()
@@ -2734,7 +2742,36 @@ impl Root {
             .gap_2()
             .items_start()
             .hover(|d| d.bg(THEME.panel))
-            .child(div().mt(px(3.)).child(icon(glyph, 12., color)))
+            .child({
+                let agent = talaria_core::buddy::terminal_key(&t.block_id);
+                let face = self
+                    .model
+                    .read(cx)
+                    .buddy
+                    .face(&agent)
+                    .map(|p| p.to_path_buf());
+                match face {
+                    Some(f) => {
+                        let status = (!matches!(activity, A::Idle)).then_some(color);
+                        let g = glyph;
+                        crate::root::face_mark(
+                            &f,
+                            status,
+                            matches!(activity, A::Working),
+                            move || {
+                                div()
+                                    .mt(px(2.))
+                                    .child(icon(g, 12., color))
+                                    .into_any_element()
+                            },
+                        )
+                    }
+                    None => div()
+                        .mt(px(3.))
+                        .child(icon(glyph, 12., color))
+                        .into_any_element(),
+                }
+            })
             .child(
                 div()
                     .flex_1()

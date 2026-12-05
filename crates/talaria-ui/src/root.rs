@@ -2734,6 +2734,12 @@ impl Root {
             Activity::NeedsInput => ("Needs your input", THEME.accent),
             Activity::Error => ("Last turn failed", THEME.error),
         };
+        let header_face = {
+            let agent = talaria_core::buddy::session_key(&state.profile, &view.session_id);
+            let b = &model.read(cx).buddy;
+            b.face(&agent)
+                .map(|f| face_badge("header-face", f, b.character_name(&agent)))
+        };
         let renaming = self.renaming.as_deref() == Some(view.session_id.as_str());
         let picker_open = self.picker_for.as_deref() == Some(view.session_id.as_str());
         let cwd_text = view.cwd.as_deref().map(tidy_path);
@@ -2866,6 +2872,7 @@ impl Root {
                                         .flex()
                                         .gap_2()
                                         .items_center()
+                                        .children(header_face)
                                         .child(
                                             div()
                                                 .truncate()
@@ -3681,7 +3688,25 @@ fn status_dot(activity: Activity, unseen: bool) -> gpui::AnyElement {
 
 /// A session's leading mark, in a 12-pixel column like a terminal row's icon so titles line up: its
 /// model's icon tinted by its state (as terminal icons are), or the status dot when it has none.
-fn session_mark(model_icon: Option<&str>, activity: Activity, unseen: bool) -> gpui::AnyElement {
+fn session_mark(
+    face: Option<&std::path::Path>,
+    model_icon: Option<&str>,
+    activity: Activity,
+    unseen: bool,
+) -> gpui::AnyElement {
+    if let Some(face) = face {
+        let status = match activity {
+            Activity::NeedsInput => Some(THEME.accent),
+            Activity::Error => Some(THEME.error),
+            Activity::Working => Some(THEME.working),
+            Activity::Idle if unseen => Some(THEME.ok),
+            Activity::Idle => None,
+        };
+        let icon = model_icon.map(str::to_owned);
+        return face_mark(face, status, activity == Activity::Working, move || {
+            session_mark(None, icon.as_deref(), activity, unseen)
+        });
+    }
     let col = div().w(px(12.)).flex_none().flex().justify_center();
     let Some(name) = model_icon else {
         return col.child(status_dot(activity, unseen)).into_any_element();
@@ -3699,6 +3724,72 @@ fn session_mark(model_icon: Option<&str>, activity: Activity, unseen: bool) -> g
     } else {
         mark.into_any_element()
     }
+}
+
+/// An ESP Buddy character's small face in place of a row's usual icon (ADR 0017 amendment): 16 px in the
+/// 12 px icon column (it overflows a little either side, so titles stay aligned), with a dot of the status
+/// colour at its corner unless idle. A face that cannot be drawn shows `usual` instead.
+pub(crate) fn face_mark(
+    face: &std::path::Path,
+    status: Option<gpui::Rgba>,
+    working: bool,
+    usual: impl Fn() -> gpui::AnyElement + 'static,
+) -> gpui::AnyElement {
+    use gpui::StyledImage;
+    let pic = gpui::img(face.to_path_buf())
+        .size(px(16.))
+        .rounded_sm()
+        .with_fallback(usual);
+    let dot = status.map(|c| {
+        div()
+            .absolute()
+            .right(px(-2.))
+            .bottom(px(-2.))
+            .size(px(6.))
+            .rounded_full()
+            .bg(c)
+            .border_1()
+            .border_color(THEME.bg)
+    });
+    let mark = div().relative().size(px(16.)).child(pic).children(dot);
+    let mark = if working {
+        mark.opacity(pulse().max(0.6))
+    } else {
+        mark
+    };
+    div()
+        .w(px(12.))
+        .flex_none()
+        .flex()
+        .justify_center()
+        .mt(px(1.))
+        .child(mark)
+        .into_any_element()
+}
+
+/// A header's ESP Buddy face (18 px), named in a tooltip; nothing when it cannot be drawn.
+pub(crate) fn face_badge(
+    id: &'static str,
+    face: &std::path::Path,
+    name: Option<&str>,
+) -> gpui::AnyElement {
+    use gpui::StyledImage;
+    let label = match name {
+        Some(n) => format!("ESP Buddy character: {n}"),
+        None => "ESP Buddy character".to_owned(),
+    };
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(18.))
+        .child(
+            gpui::img(face.to_path_buf())
+                .size(px(18.))
+                .rounded_sm()
+                .with_fallback(|| div().into_any_element()),
+        )
+        .tooltip(crate::root::sidebar_view::tip(label))
+        .into_any_element()
 }
 
 /// A running tool's time so far, in whole seconds so it does not flicker: `7s`, `1m 05s`, `1h 02m`.

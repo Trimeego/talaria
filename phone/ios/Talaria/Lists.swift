@@ -75,11 +75,35 @@ struct Group1<C: View>: View {
 
 func tone(_ state: String, _ new: Bool?) -> Color { state == "needs" ? Ink.accent : state == "failed" ? Ink.error : state == "working" ? Ink.working : new == true ? Ink.ok : Ink.muted }
 
+/// A row's icon: its ESP Buddy character's face when it has one and the Mac sent it (a dot of the state's
+/// colour at its corner), else the usual symbol. Only a fun extra: anything missing means the symbol.
+struct Mark: View {
+    let icon: String, color: Color
+    var face: String? = nil, size: CGFloat = 24, quiet = false
+    @Environment(Store.self) private var store
+    var body: some View {
+        Group {
+            if let face, let img = store.faces[face] {
+                Image(uiImage: img).resizable().scaledToFit().frame(width: size, height: size)
+                    .clipShape(.rect(cornerRadius: 5))
+                    .overlay(alignment: .bottomTrailing) {
+                        if !quiet { Circle().fill(color).frame(width: 8, height: 8).overlay(Circle().stroke(Ink.bg, lineWidth: 1.5)).offset(x: 2, y: 2) }
+                    }
+            } else {
+                Image(systemName: icon).foregroundStyle(color)
+            }
+        }
+        .frame(width: size)
+        .task(id: face) { if let face { await store.loadFace(face) } }
+    }
+}
+
 struct Row1: View {
     let icon: String, title: String, about: String, at: String, color: Color
+    var face: String? = nil, quiet = true
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: icon).foregroundStyle(color).frame(width: 24)
+            Mark(icon: icon, color: color, face: face, quiet: quiet)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).fontWeight(.medium).lineLimit(1)
                 if !about.isEmpty { Text(about).font(.footnote).foregroundStyle(color).lineLimit(1) }
@@ -99,6 +123,7 @@ enum Work: Identifiable {
     var new: Bool { switch self { case .session(let s): s.new == true; case .terminal(let t): t.new == true } }
     var place: Place { switch self { case .session(let s): .session(s.key); case .terminal(let t): .terminal(t.panes[0], t.title) } }
     var title: String { switch self { case .session(let s): s.title; case .terminal(let t): t.title } }
+    var face: String? { switch self { case .session(let s): s.face; case .terminal(let t): t.face } }
     var color: Color { tone(state, new) }
     var words: String {
         let why = switch self { case .session(let s): s.why; case .terminal(let t): t.why }
@@ -120,7 +145,7 @@ struct WorkRow: View {
         case .session(let s): ("bubble.left", s.at, store.name(s.p, s.project))
         case .terminal(let t): ("terminal", 0, store.name(t.p, t.project))
         }
-        Open(place: w.place) { Row1(icon: icon, title: w.title, about: [w.words, self.project ? project : ""].filter { !$0.isEmpty }.joined(separator: " · "), at: ago(at), color: w.color) }
+        Open(place: w.place) { Row1(icon: icon, title: w.title, about: [w.words, self.project ? project : ""].filter { !$0.isEmpty }.joined(separator: " · "), at: ago(at), color: w.color, face: w.face, quiet: w.state == "idle" && !w.new) }
     }
 }
 
@@ -231,7 +256,7 @@ struct Tile: View {
             }
             .padding(10).frame(height: 116).frame(minWidth: 0, maxWidth: .infinity).clipped().background(screen == nil ? Ink.side : Color(red: 7 / 255, green: 17 / 255, blue: 38 / 255)).foregroundStyle(screen == nil ? Ink.text : Color(white: 0.85))
             HStack(spacing: 8) {
-                Image(systemName: screen == nil ? "bubble.left" : "terminal").font(.footnote).foregroundStyle(w.color)
+                Mark(icon: screen == nil ? "bubble.left" : "terminal", color: w.color, face: w.face, size: 18, quiet: w.state == "idle" && !w.new).font(.footnote)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(w.title).font(.footnote.weight(.medium)).lineLimit(1)
                     if !w.words.isEmpty { Text(w.words).font(.caption2).foregroundStyle(w.color).lineLimit(1) }

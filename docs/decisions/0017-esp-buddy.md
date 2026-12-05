@@ -32,3 +32,21 @@ activity through hooks. It is an add-on: a missing buddy must never be noticed.
 
 Claude Code has no hook for "the user approved", so a terminal that does not report its own status keeps the
 approval face until the approved command ends (Claude Code does report it). A character does not follow a session whose id Hermes changes on compression (`compression.in_place: false`).
+
+## Amendment 2026-12-05: faces as icons
+
+A session or terminal assigned a character shows that character's face in place of its usual icon (sidebar
+rows, the session and terminal headers, the phone's lists), so the user can tell which session has which
+character. It must never break anything:
+
+- **Made from the pictures already fetched,** nothing new asked of the device. Talaria makes a 64 px PNG
+  (`buddy::FACE_SIZE`) beside each saved picture (`<id>-<etag>.face.png`, so a changed character gets a new
+  one), off the async threads. The device's bytes are checked first (at most 1 MiB, a PNG header, sides 1 to
+  2048), decoded as PNG only with width, height and memory limits, and a decoder panic is caught. Any
+  failure means no face. gpui and the phone only ever draw Talaria's own re-encoded icon.
+- **Only when everything holds:** a registered buddy, an assignment, a character the device still lists, and
+  a made icon (`View::face`). Otherwise, and whenever the picture cannot be drawn (gpui `with_fallback`), the
+  usual icon. The status colour stays visible as a dot at the face's corner, and in the row's words.
+- **The phone (additive):** list items carry `face`, a name (the face's file name); the phone asks for it once
+  with `Ask::Face {name}`, which Talaria answers only for a face it made, read off the UI thread. An older Mac
+  refuses the ask and an older phone ignores the field; either way the usual icon.

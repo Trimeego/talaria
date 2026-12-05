@@ -20,6 +20,7 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 - **Interactive artifacts.** Tick a box or change something in an artifact's page and it is saved, for you and for the agents that keep it up to date. Agents now change just what is new instead of rebuilding a page, and keep what you changed. <!-- layout-dashboard -->
 - **Artifacts that ask an agent for help.** A page can offer a button that starts a session for you, such as "Draft a reply". Talaria asks you first, limits how often it can run, and lists every run and change under ⋯ → Activity. <!-- bot -->
 - **Every session knows about artifacts.** Sessions and scheduled tasks are told what artifacts are and how to make interactive ones, so you can just ask. <!-- library -->
+- **See which ESP Buddy character a session has.** A session or terminal you gave a character shows that character's face in place of its usual icon, in the sidebar, its header and on your iPhone. <!-- bot -->
 
 ## 0.1.12 · 2026-12-05
 

@@ -468,7 +468,7 @@ impl Hub {
                             tokio::spawn(async move {
                                 // Only what changes something is remembered; reading again is harmless.
                                 let reads = matches!(a, Ask::Peek { .. } | Ask::Tasks { .. }
-                                    | Ask::Models { .. } | Ask::Artifact { .. });
+                                    | Ask::Models { .. } | Ask::Artifact { .. } | Ask::Face { .. });
                                 let mut v = if reads { hub.act(a).await } else { hub.once(&device, &n, a).await };
                                 v["re"] = json!(n);
                                 let _ = out.send(v);
@@ -487,7 +487,7 @@ impl Hub {
                     // Opened when it is not (or no longer) followed here; asked again only after a while.
                     let may_open = opened.elapsed() >= PATIENCE;
                     let got = self.ask(move |m, _| {
-                        let lists = phone::home(m.all_states(), &m.rex, &m.state.profile);
+                        let lists = phone::home(m.all_states(), &m.rex, &m.state.profile, &m.buddy);
                         let mut asked = false;
                         let session = at.and_then(|at| {
                             let st = m.profile_state(&at.p)?;
@@ -708,6 +708,23 @@ impl Hub {
                 }
             }
             Ask::File { at, name, data } => self.file(at, &name, &data).await,
+            // Only a face Talaria made itself (found by name among them), read off the UI thread.
+            Ask::Face { name } => {
+                let path = self
+                    .ask(move |m, _| phone::face_file(&m.buddy, &name))
+                    .await
+                    .flatten();
+                let Some(path) = path else {
+                    return no("No such face.");
+                };
+                match tokio::fs::read(&path).await {
+                    Ok(b) if b.len() <= 256 * 1024 => {
+                        use base64::Engine;
+                        json!({ "ok": true, "png": base64::engine::general_purpose::STANDARD.encode(b) })
+                    }
+                    _ => no("No such face."),
+                }
+            }
             Ask::Peek { panes } => tokio::task::spawn_blocking(move || {
                 let path = talaria_terminal::client::default_socket_path();
                 let text: serde_json::Map<String, Value> = panes
