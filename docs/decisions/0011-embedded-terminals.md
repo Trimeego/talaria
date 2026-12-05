@@ -118,11 +118,12 @@ A host the app spawns is credited to the app's window, so once that window quits
 program in a terminal is credited to itself and Talaria's grants stop applying. A host macOS launches itself
 (`open -n`) is its own responsible process and keeps them, but only while its app on disk is not replaced.
 Tested with a Developer ID build and a probe in the terminal (`CGPreflightScreenCaptureAccess` and the
-responsibility API): granted from the copy, still granted after the source bundle was replaced, and the copy
+responsibility API): granted from the copy, still granted after the source bundle was replaced, and also from a quarantined, notarized build (what a download is); the copy
 shows neither in the Dock nor the app switcher, nor answers for the bundle id (that stays `/Applications`).
 
 - **A copy per build.** A bundled Talaria keeps `hosts/<key>.noindex/Talaria.app` beside its state (ditto,
-  whole and signed, renamed into place), where `<key>` names the build (FNV-1a of the executable's size and
+  whole and signed, without the download quarantine, which would make macOS run it translocated; renamed into
+  place, one start at a time), where `<key>` names the build (FNV-1a of the executable's size and
   time and the Info.plist), and launches `open -n -g -j -a <copy> --args terminal-host --socket <path>`
   serving `terminals-v1-<key>.sock` (`talaria_terminal::hosts`). The socket path is an argument because macOS
   passes no environment; the host accepts only one of ours in our folder. If the copy or launch fails, the host
@@ -138,5 +139,6 @@ shows neither in the Dock nor the app switcher, nor answers for the bundle id (t
 - **Ids carry the host's process id** (`<secs>-<pid>-<n>`), since two hosts each count from 0.
 - **Limits.** A host from before this amendment does not end its watch on a hang-up, so once empty it stays
   running (idle, harmless) until killed or the Mac restarts. Replacing the app without relaunching it leaves
-  the running app starting hosts directly for that session.
+  the running app starting hosts directly (on its own socket) for that session. An unnotarized build carrying
+  the download quarantine cannot start a host at all (macOS holds it); releases are notarized.
 

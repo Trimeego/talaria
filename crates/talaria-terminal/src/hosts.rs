@@ -211,7 +211,7 @@ enum Seen {
 
 fn watch_loop(out: UnboundedSender<Vec<Info>>) {
     prune_unused();
-    let (tx, mut seen) = unbounded_channel::<Seen>();
+    let (tx, seen) = std::sync::mpsc::channel::<Seen>();
     let mut lists: HashMap<PathBuf, Vec<Info>> = HashMap::new();
     let mut closers: HashMap<PathBuf, std::os::unix::net::UnixStream> = HashMap::new();
     // Let go (empty and not current): not watched again while it still answers.
@@ -241,43 +241,34 @@ fn watch_loop(out: UnboundedSender<Vec<Info>>) {
                 }
             }
         }
-        // Wait for news, or the next scan.
-        let news = {
-            let deadline = Duration::from_millis(500);
-            let start = Instant::now();
-            let mut got = None;
-            while start.elapsed() < deadline {
-                match seen.try_recv() {
-                    Ok(s) => {
-                        got = Some(s);
-                        break;
+        // Wait for news, or the next scan; then take everything queued, so a list sent is never one host's
+        // alone while another's first list waits (a terminal missing for a moment would look ended).
+        let mut news = Vec::new();
+        match seen.recv_timeout(Duration::from_millis(500)) {
+            Ok(s) => news.push(s),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(_) => return,
+        }
+        news.extend(seen.try_iter());
+        for n in news {
+            match n {
+                Seen::List(p, list) => {
+                    remember(&p, &list);
+                    if list.is_empty() && p != current() {
+                        if let Some(c) = closers.remove(&p) {
+                            let _ = c.shutdown(std::net::Shutdown::Both);
+                        }
+                        released.insert(p.clone());
+                        lists.remove(&p);
+                    } else {
+                        lists.insert(p, list);
                     }
-                    Err(tokio::sync::mpsc::error::TryRecvError::Empty) => {
-                        std::thread::sleep(Duration::from_millis(25))
-                    }
-                    Err(_) => return,
                 }
-            }
-            got
-        };
-        match news {
-            Some(Seen::List(p, list)) => {
-                remember(&p, &list);
-                if list.is_empty() && p != current() {
-                    if let Some(c) = closers.remove(&p) {
-                        let _ = c.shutdown(std::net::Shutdown::Both);
-                    }
-                    released.insert(p.clone());
+                Seen::Gone(p) => {
+                    closers.remove(&p);
                     lists.remove(&p);
-                } else {
-                    lists.insert(p, list);
                 }
             }
-            Some(Seen::Gone(p)) => {
-                closers.remove(&p);
-                lists.remove(&p);
-            }
-            None => {}
         }
         let mut keys: Vec<&PathBuf> = lists.keys().collect();
         keys.sort();
@@ -294,7 +285,7 @@ fn watch_loop(out: UnboundedSender<Vec<Info>>) {
     }
 }
 
-fn forward(path: PathBuf, mut rx: UnboundedReceiver<Vec<Info>>, tx: UnboundedSender<Seen>) {
+fn forward(path: PathBuf, mut rx: UnboundedReceiver<Vec<Info>>, tx: std::sync::mpsc::Sender<Seen>) {
     while let Some(list) = rx.blocking_recv() {
         if tx.send(Seen::List(path.clone(), list)).is_err() {
             return;
@@ -307,6 +298,9 @@ fn forward(path: PathBuf, mut rx: UnboundedReceiver<Vec<Info>>, tx: UnboundedSen
 /// once per build), falling back to starting it directly so a terminal always opens. Removes copies no
 /// host uses any more.
 pub fn ensure_current(exe: &Path) -> Result<PathBuf, String> {
+    // One start at a time in this process (the Mac and the phone may both open a terminal at once).
+    static STARTING: Mutex<()> = Mutex::new(());
+    let _one = STARTING.lock().unwrap_or_else(|e| e.into_inner());
     let path = current();
     if client::running(&path) {
         return Ok(path);
@@ -328,7 +322,13 @@ pub fn ensure_current(exe: &Path) -> Result<PathBuf, String> {
             return Ok(path);
         }
     }
-    client::ensure_host(&path, exe)?;
+    // Not from a copy (no bundle, or the app on disk was replaced since this one started): directly, on
+    // the socket this app uses.
+    if path == client::default_socket_path() {
+        client::ensure_host(&path, exe)?;
+    } else {
+        client::ensure_host_at(&path, exe)?;
+    }
     Ok(path)
 }
 
@@ -348,17 +348,31 @@ fn launch_copy(bundle: &Path, key: &str, socket: &Path) -> Result<(), String> {
             .mode(0o700)
             .create(&dir)
             .map_err(|e| e.to_string())?;
-        // Whole and signed: ditto keeps the signature's sealed resources; a half copy is never used.
+        // Whole and signed: ditto keeps the signature's sealed resources; a half copy is never used, and one
+        // left by a Talaria that stopped mid-copy is cleared first.
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                if e.file_name().to_string_lossy().starts_with(".partial-") {
+                    let _ = std::fs::remove_dir_all(e.path());
+                }
+            }
+        }
         let tmp = dir.join(format!(".partial-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        let ok = std::process::Command::new("/usr/bin/ditto")
-            .arg(bundle)
-            .arg(&tmp)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
+        let quiet = |c: &mut std::process::Command| {
+            c.stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        let ok = quiet(std::process::Command::new("/usr/bin/ditto").arg(bundle).arg(&tmp))
+            // Without the download quarantine (ditto keeps it), which would make macOS run the copy from
+            // somewhere else (App Translocation) or ask the user about it on first launch.
+            && quiet(
+                std::process::Command::new("/usr/bin/xattr")
+                    .args(["-dr", "com.apple.quarantine"])
+                    .arg(&tmp),
+            );
         if !ok {
             let _ = std::fs::remove_dir_all(&tmp);
             return Err("could not copy the app".into());
