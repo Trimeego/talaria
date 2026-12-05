@@ -17,6 +17,10 @@ pub const VERSION: u32 = 1;
 pub const OUT_DATA: u8 = 0;
 /// Host to app: the program ended; payload is JSON `{"code": <u32 or null>}`. Last frame.
 pub const OUT_END: u8 = 1;
+/// Host to app: the terminal's size changed. A [`Size`] as `IN_RESIZE` sends it, then one byte: 1 when
+/// this viewer asked for it, 0 when another did (a phone, or the Mac taking a terminal back). Added
+/// without a version bump: an older app skips it, an older host never sends it.
+pub const OUT_SIZE: u8 = 2;
 /// App to host: bytes for the terminal's input.
 pub const IN_DATA: u8 = 0;
 /// App to host: a new size, as four big-endian u16s: columns, rows, cell width, cell height (pixels).
@@ -89,6 +93,11 @@ pub enum Request {
         id: String,
         size: Size,
     },
+    /// The screen as plain text, its size unchanged: the live tiles on a phone. Added without a version
+    /// bump: an older host refuses it.
+    Peek {
+        id: String,
+    },
     /// The app's palette is light (or dark): what terminals tell programs that ask, and their default
     /// colours. Added without a version bump: an older host refuses it, and the app ignores that.
     Appearance {
@@ -117,7 +126,10 @@ impl Request {
         };
         match self {
             Request::List | Request::Watch | Request::Appearance { .. } => Ok(()),
-            Request::Close { id } | Request::Attach { id, .. } | Request::Split { id, .. }
+            Request::Close { id }
+            | Request::Attach { id, .. }
+            | Request::Split { id, .. }
+            | Request::Peek { id }
                 if !id_ok(id) =>
             {
                 Err("bad terminal id".into())
@@ -125,7 +137,10 @@ impl Request {
             Request::Attach { size, .. } | Request::Split { size, .. } if !size.valid() => {
                 Err("bad size".into())
             }
-            Request::Close { .. } | Request::Attach { .. } | Request::Split { .. } => Ok(()),
+            Request::Close { .. }
+            | Request::Attach { .. }
+            | Request::Split { .. }
+            | Request::Peek { .. } => Ok(()),
             Request::Open {
                 cwd,
                 label,

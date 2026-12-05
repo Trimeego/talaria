@@ -33,6 +33,8 @@ pub enum Panel {
     Artifacts,
     /// The desk display that shows how agents are doing (ADR 0017; the app's, not a profile's).
     Buddy,
+    /// Paired phones, and whether they can connect (ADR 0019; the app's, not a profile's).
+    Phone,
     /// The code editor projects open in (the app's, not a profile's).
     Editor,
     /// Which models sessions may pick, and the default (a profile's).
@@ -47,7 +49,7 @@ pub enum Panel {
 
 impl Panel {
     /// Every screen, as the palette lists them.
-    pub const ALL: [Panel; 17] = [
+    pub const ALL: [Panel; 18] = [
         Panel::Inbox,
         Panel::Artifacts,
         Panel::Usage,
@@ -59,6 +61,7 @@ impl Panel {
         Panel::Models,
         Panel::Machines,
         Panel::ModelIcons,
+        Panel::Phone,
         Panel::Buddy,
         Panel::Editor,
         Panel::Setup,
@@ -83,6 +86,7 @@ impl Panel {
             &[
                 Panel::Setup,
                 Panel::General,
+                Panel::Phone,
                 Panel::Editor,
                 Panel::ModelIcons,
                 Panel::Buddy,
@@ -119,6 +123,7 @@ impl Panel {
             Panel::Usage => "Usage",
             Panel::Artifacts => "Artifacts",
             Panel::Buddy => "ESP Buddy",
+            Panel::Phone => "Phone",
             Panel::Editor => "Editor",
             Panel::Models => "Models",
             Panel::Setup => "Get started",

@@ -82,6 +82,8 @@ pub const TOPICS: &[Topic] = &[
         "Programs in Talaria's terminals use Talaria's permissions. After an update, terminals that were left running may make macOS ask again. If it keeps asking, end every terminal, wait half a minute, open a new one, and allow Talaria again in System Settings → Privacy & Security."),
     ask("remotes", "Sessions on another machine",
         "Open Settings → Machines and add an SSH host from your own SSH setup. Its profiles join the sidebar. Talaria installs nothing there."),
+    ask("phone", "Talaria on the phone",
+        "Open Settings → Phone, turn on Available on the go and sign in to Tailscale, then scan the code with Talaria on the iPhone. The Mac must be on with Talaria open; it stays awake while plugged in. A terminal opened on the phone takes the phone's size until someone types or clicks in it on the Mac. Terminals opened in Rex can only be used there. Phones are removed on the same screen."),
     ask("command", "The talaria command",
         "Choose Install Command Line Tool… in the Talaria menu. Then talaria status shows what every session is doing, talaria open brings the app forward and talaria send sends a prompt."),
 ];

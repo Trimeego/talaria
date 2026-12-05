@@ -160,3 +160,9 @@ The user groups work by client project and keeps generic items in the home folde
 - When artifacts first go on cards, those unchanged for over seven days start dismissed, once per profile
   (`AppState::seed_artifact_cards`), as sessions did. "Dismiss all from card" clears artifacts too, and its
   Undo brings both back.
+
+## Amendment, 2026-12-04: links take no clicks
+
+A page's script could click a link, and WebKit connected to the link's host before the navigation guard refused it. No
+data was sent, but a host name can carry some. `assets/web/guard.js`, run first in every frame and shared with the phone
+(ADR 0019), lets no link handle a click: a script's is not made, a person's only scrolls to a place on the page.

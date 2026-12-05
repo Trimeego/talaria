@@ -50,6 +50,7 @@ mod artifact_view;
 mod buddy_view;
 mod cron_sheet;
 mod endpoint_sheet;
+mod phone_view;
 
 /// A masked field per setting a catalog MCP server asks for, by setting name.
 type McpFields = Vec<(String, Entity<Composer>)>;

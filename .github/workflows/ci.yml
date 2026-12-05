@@ -22,3 +22,9 @@ jobs:
       - run: cargo xtask codegen --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      # What puts Talaria on the tailnet for a phone (ADR 0019).
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: phone/link/go.mod
+          cache-dependency-path: phone/link/go.sum
+      - run: phone/link/build.sh helper

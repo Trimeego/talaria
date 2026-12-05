@@ -15,6 +15,14 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+### New
+
+- **Talaria on your phone.** See what needs you, talk to your sessions, use your terminals and start new work from an iPhone, wherever you are. Turn it on in Settings → Phone. The iPhone app is in testing. <!-- smartphone -->
+
+### Fixed
+
+- **Artifacts are sealed tighter.** A page an agent made can no longer reach out to a website by clicking its own links. <!-- shield -->
+
 ## 0.1.11 · 2026-12-04
 
 Talaria opens where you left it.

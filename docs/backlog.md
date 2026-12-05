@@ -5,6 +5,9 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Requested
 
+- **Talaria on the phone, next steps** (ADR 0019): alerts, Android, making and editing scheduled tasks, live tiles for
+  split terminals' other panes, TestFlight. Toolbar care stays a rule: buttons on one centre line, evenly spaced, icons
+  in line with the content's edges, 44 pt touch targets, each checked with a screenshot.
 - **Privacy permissions after an update** (requested 2026-12-04): the terminal host outlives an update, so its
   running code no longer matches the app on disk (`codesign -v <pid>` says so) and macOS seems to refuse what the
   user allowed Talaria (Screen Recording), asking again each time a program in a terminal needs it. Closing every
@@ -68,6 +71,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Talaria on the phone, first version (requested 2026-12-04, ADR 0019): an iPhone app (and one iPad screen) paired by QR code over Tailscale built into both ends: needs-you first, projects, sessions, live terminals that reshape to the phone (tap to type), artifacts, new work, scheduled tasks, photos and files, Face ID; "Available on the go" and removing a phone on Settings → Phone. Also fixes a page script in an artifact making WebKit connect to a link's host.
 - The window opens at the size and place it was left (requested 2026-12-04).
 - A change log people can read, shown as What's new (gear menu, About box) and used as release notes; the Projects heading goes back to all projects (requested 2026-12-04).
 - Artifacts no longer stay blank when a model picker was left open or nothing else redraws the window (reported 2026-12-04).

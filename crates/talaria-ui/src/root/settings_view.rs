@@ -20,7 +20,7 @@ pub(super) const LIST_W: f32 = 190.;
 const SIDE_FROM: f32 = 640.;
 
 /// One of a few choices.
-fn choice(id: String, label: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
+pub(super) fn choice(id: String, label: &'static str, on: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(SharedString::from(id))
         .cursor_pointer()
@@ -35,11 +35,11 @@ fn choice(id: String, label: &'static str, on: bool) -> gpui::Stateful<gpui::Div
         .child(label)
 }
 
-fn group(title: &'static str) -> gpui::Div {
+pub(super) fn group(title: &'static str) -> gpui::Div {
     row_box().gap_2().child(title)
 }
 
-fn choices() -> gpui::Div {
+pub(super) fn choices() -> gpui::Div {
     div().flex().flex_wrap().gap_2()
 }
 

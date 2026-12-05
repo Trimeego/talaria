@@ -203,6 +203,8 @@ pub fn watch(path: &Path) -> Result<UnboundedReceiver<Vec<Info>>, String> {
 pub enum Output {
     /// Bytes for the screen; the first is the snapshot.
     Data(Vec<u8>),
+    /// The terminal was resized: by this viewer, or by another one (then false).
+    Size(Size, bool),
     /// The program ended, with its exit code when it has one.
     Ended(Option<u32>),
     /// The connection to the host broke (the host quit, or was killed).
@@ -235,6 +237,12 @@ impl Drop for Attachment {
     }
 }
 
+/// The screen's text, without attaching or resizing. An older host refuses it.
+pub fn peek(path: &Path, id: &str) -> Result<String, String> {
+    let (v, ..) = begin(path, Request::Peek { id: id.to_owned() })?;
+    Ok(v["text"].as_str().unwrap_or_default().to_owned())
+}
+
 /// Attaches at `size`: the host resizes the terminal first, then sends its screen and what follows.
 pub fn attach(path: &Path, id: &str, size: Size) -> Result<Attachment, String> {
     let (_, mut r, writer) = begin(
@@ -248,6 +256,10 @@ pub fn attach(path: &Path, id: &str, size: Size) -> Result<Attachment, String> {
     std::thread::spawn(move || loop {
         let out = match wire::read_frame(&mut r) {
             Ok((wire::OUT_DATA, b)) => Output::Data(b),
+            Ok((wire::OUT_SIZE, b)) => match Size::from_bytes(&b) {
+                Some(s) => Output::Size(s, b.get(8) == Some(&1)),
+                None => continue,
+            },
             Ok((wire::OUT_END, b)) => {
                 let code = serde_json::from_slice::<serde_json::Value>(&b)
                     .ok()

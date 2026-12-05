@@ -36,7 +36,7 @@ pub async fn serve(hub: Arc<Hub>, path: &Path) -> io::Result<()> {
 /// Binds a socket only its owner can use: folder 0700, socket 0600, a leftover socket from a crash
 /// replaced, a live one left alone (`AddrInUse`). Returns the listener and the owner's uid, which
 /// every connection's peer must match.
-pub(crate) async fn bind_owner_only(path: &Path, what: &str) -> io::Result<(UnixListener, u32)> {
+pub async fn bind_owner_only(path: &Path, what: &str) -> io::Result<(UnixListener, u32)> {
     if let Some(dir) = path.parent() {
         std::fs::DirBuilder::new()
             .recursive(true)

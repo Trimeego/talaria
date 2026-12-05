@@ -1110,6 +1110,15 @@ impl AppState {
         self.mark_looked();
     }
 
+    /// Opens a session without showing it (a phone is looking at it): it is kept like one looked at
+    /// here, and a reply read on the phone is read.
+    pub fn follow(&mut self, session_id: &str) {
+        self.session_mut(session_id);
+        self.recent.retain(|id| id != session_id);
+        self.recent.insert(0, session_id.to_owned());
+        self.unseen.remove(session_id);
+    }
+
     /// Lets go of conversations looked at before the latest [`KEPT_OPEN`], when nothing is going on in
     /// them, and returns their ids (the gateway need not restore them after a reconnect). Selecting
     /// one opens it again. Without this every conversation read since launch stays in memory.

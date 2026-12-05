@@ -1,0 +1,54 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+		A1 = {isa = PBXProject; buildConfigurationList = C1; compatibilityVersion = "Xcode 16.0"; mainGroup = G1; productRefGroup = G2; targets = (T1); knownRegions = (en, Base); developmentRegion = en;};
+		G1 = {isa = PBXGroup; children = (S1, G2); sourceTree = "<group>";};
+		G2 = {isa = PBXGroup; children = (P1); name = Products; sourceTree = "<group>";};
+		S1 = {isa = PBXFileSystemSynchronizedRootGroup; path = Talaria; sourceTree = "<group>";};
+		P1 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = Talaria.app; sourceTree = BUILT_PRODUCTS_DIR;};
+		T1 = {isa = PBXNativeTarget; buildConfigurationList = C2; buildPhases = (B1, B2, B3); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (S1); name = Talaria; productName = Talaria; productReference = P1; productType = "com.apple.product-type.application";};
+		B1 = {isa = PBXSourcesBuildPhase; files = ();};
+		B2 = {isa = PBXFrameworksBuildPhase; files = ();};
+		B3 = {isa = PBXResourcesBuildPhase; files = ();};
+		C1 = {isa = XCConfigurationList; buildConfigurations = (D1, E1); defaultConfigurationName = Release;};
+		C2 = {isa = XCConfigurationList; buildConfigurations = (D2, E2); defaultConfigurationName = Release;};
+		D1 = {isa = XCBuildConfiguration; name = Release; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 26.0; SWIFT_VERSION = 5.0; SWIFT_COMPILATION_MODE = wholemodule;};};
+		E1 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 26.0; SWIFT_VERSION = 5.0; SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; ONLY_ACTIVE_ARCH = YES;};};
+		D2 = {isa = XCBuildConfiguration; name = Release; buildSettings = {
+			PRODUCT_BUNDLE_IDENTIFIER = dev.trimeego.talaria.phone; PRODUCT_NAME = Talaria; TARGETED_DEVICE_FAMILY = "1,2";
+			GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; MARKETING_VERSION = 0.1; CURRENT_PROJECT_VERSION = 1;
+			ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; INFOPLIST_KEY_CFBundleDisplayName = Talaria;
+			INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+			INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+			INFOPLIST_KEY_NSCameraUsageDescription = "To scan the pairing code on your Mac and take photos to send.";
+			INFOPLIST_KEY_NSFaceIDUsageDescription = "To keep your sessions and terminals private.";
+			INFOPLIST_KEY_NSMicrophoneUsageDescription = "To write messages by speaking.";
+			INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "To turn what you say into a message.";
+			INFOPLIST_KEY_NSLocalNetworkUsageDescription = "To reach your Mac directly when you are on the same network.";
+			CODE_SIGN_STYLE = Automatic; SWIFT_OBJC_BRIDGING_HEADER = Bridging.h; ARCHS = arm64;
+			"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = ("$(SRCROOT)/../link/build/iphoneos", "$(SRCROOT)/../core/target/aarch64-apple-ios/release");
+			"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = ("$(SRCROOT)/../link/build/iphonesimulator", "$(SRCROOT)/../core/target/aarch64-apple-ios-sim/release");
+			OTHER_LDFLAGS = ("-llink", "-lphone_core", "-lresolv", "-lc++", "-framework", "Security", "-framework", "SystemConfiguration");
+		};};
+		E2 = {isa = XCBuildConfiguration; name = Debug; buildSettings = {
+			PRODUCT_BUNDLE_IDENTIFIER = dev.trimeego.talaria.phone; PRODUCT_NAME = Talaria; TARGETED_DEVICE_FAMILY = "1,2";
+			GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; MARKETING_VERSION = 0.1; CURRENT_PROJECT_VERSION = 1;
+			ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; INFOPLIST_KEY_CFBundleDisplayName = Talaria;
+			INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+			INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+			INFOPLIST_KEY_NSCameraUsageDescription = "To scan the pairing code on your Mac and take photos to send.";
+			INFOPLIST_KEY_NSFaceIDUsageDescription = "To keep your sessions and terminals private.";
+			INFOPLIST_KEY_NSMicrophoneUsageDescription = "To write messages by speaking.";
+			INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "To turn what you say into a message.";
+			INFOPLIST_KEY_NSLocalNetworkUsageDescription = "To reach your Mac directly when you are on the same network.";
+			CODE_SIGN_STYLE = Automatic; SWIFT_OBJC_BRIDGING_HEADER = Bridging.h; ARCHS = arm64;
+			"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = ("$(SRCROOT)/../link/build/iphoneos", "$(SRCROOT)/../core/target/aarch64-apple-ios/release");
+			"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = ("$(SRCROOT)/../link/build/iphonesimulator", "$(SRCROOT)/../core/target/aarch64-apple-ios-sim/release");
+			OTHER_LDFLAGS = ("-llink", "-lphone_core", "-lresolv", "-lc++", "-framework", "Security", "-framework", "SystemConfiguration");
+		};};
+	};
+	rootObject = A1;
+}

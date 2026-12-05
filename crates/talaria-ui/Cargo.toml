@@ -11,6 +11,7 @@ talaria-rex = { path = "../talaria-rex" }
 talaria-terminal = { path = "../talaria-terminal" }
 libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "36a4ddd5f96aaf0138ea00915cfa5616620b531f", default-features = false }
 talaria-gateway = { path = "../talaria-gateway" }
+qrcode = { version = "0.14", default-features = false }
 gpui = "0.2.2"
 tokio.workspace = true
 

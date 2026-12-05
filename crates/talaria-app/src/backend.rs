@@ -36,7 +36,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 type Apply = Box<dyn FnOnce(&mut AppState) + Send>;
 
 /// A change to app state, produced off the UI thread.
-mod artifacts;
+pub mod artifacts;
 mod setup;
 
 pub enum UiUpdate {
@@ -66,6 +66,8 @@ pub enum UiUpdate {
     Tools(ToolsApply),
     /// A change to what Talaria knows of the ESP Buddy (ADR 0017). Changed settings are saved.
     Buddy(BuddyApply),
+    /// A change to what Talaria knows of paired phones (ADR 0019).
+    Phone(Box<dyn FnOnce(&mut talaria_core::phone::View) + Send>),
 }
 
 pub type BuddyApply = Box<dyn FnOnce(&mut talaria_core::buddy::View) + Send>;
@@ -693,6 +695,10 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
             }
             Action::Buddy(a) => {
                 crate::buddy::handle(a, &ui);
+                continue;
+            }
+            Action::Phone(a) => {
+                crate::phone::handle(a);
                 continue;
             }
             Action::DetectTools { folders } => {
@@ -1993,7 +1999,13 @@ async fn edit(sup: &Supervisor, ui: &Ui, id: &str, m: Mutation) -> Option<serde_
 }
 
 /// Creates a session (in `cwd` when chosen), opens and selects it. Returns its id.
-async fn create_session(sup: &Supervisor, ui: &Ui, cwd: Option<String>) -> Option<String> {
+/// `show`: the window moves to it. A session started on a phone leaves the window alone.
+async fn create_session(
+    sup: &Supervisor,
+    ui: &Ui,
+    cwd: Option<String>,
+    show: bool,
+) -> Option<String> {
     let body = match cwd {
         Some(c) => serde_json::json!({ "cwd": c, "cwd_explicit": true }),
         None => serde_json::json!({}),
@@ -2010,8 +2022,12 @@ async fn create_session(sup: &Supervisor, ui: &Ui, cwd: Option<String>) -> Optio
             let id = snap.session_id.clone();
             let sel = id.clone();
             let _ = ui.send(UiUpdate::new(move |s| {
-                s.created_here.insert(sel.clone());
-                s.select(&sel)
+                if show {
+                    s.created_here.insert(sel.clone());
+                    s.select(&sel)
+                } else {
+                    s.follow(&sel)
+                }
             }));
             // Track it so events keep flowing, then show it.
             open(sup, ui, &id).await;
@@ -2228,6 +2244,7 @@ async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
         | Panel::ModelIcons
         | Panel::Artifacts
         | Panel::Buddy
+        | Panel::Phone
         | Panel::Models
         | Panel::Setup
         | Panel::General
@@ -2237,7 +2254,7 @@ async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
     match panel {
         Panel::Inbox => refresh_list(sup, ui).await,
         Panel::Machines => {} // the remotes list is the app's, sent from the dispatch loop
-        Panel::ModelIcons | Panel::Buddy | Panel::Editor | Panel::WhatsNew => {} // already in the UI
+        Panel::ModelIcons | Panel::Buddy | Panel::Phone | Panel::Editor | Panel::WhatsNew => {} // already in the UI
         Panel::Artifacts => {
             if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
                 let st = talaria_core::claude_skill::state(&home);
@@ -2584,6 +2601,7 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         | Action::SetModelIcons(_)
         | Action::SetEditor(_)
         | Action::Buddy(_)
+        | Action::Phone(_)
         | Action::DetectTools { .. }
         | Action::PinToolProgram { .. }
         | Action::RunInTerminal { .. }
@@ -2721,8 +2739,104 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
                 open(sup, &ui, &id).await;
             }
         }
+        Action::Follow(id) => {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let sel = id.clone();
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.follow(&sel);
+                let released = s.release_idle();
+                let resumed = s.open.get(&sel).is_some_and(|v| v.resumed);
+                let _ = tx.send((resumed, released));
+            }));
+            persist(&ui);
+            let (resumed, released) = rx.await.unwrap_or_default();
+            for old in released {
+                sup.close_session(&old);
+            }
+            if !resumed {
+                open(sup, &ui, &id).await;
+            }
+        }
+        Action::PhoneStart {
+            cwd,
+            model,
+            text,
+            ticket,
+        } => {
+            let Some(id) = create_session(sup, &ui, cwd, false).await else {
+                return crate::control::finish(
+                    ticket,
+                    serde_json::json!({ "ok": false,
+                        "error": "Hermes did not start a new session, so nothing was sent." }),
+                );
+            };
+            // Never sent to another model than the one picked: the phone then keeps the words.
+            let picked = match model {
+                Some((provider, model)) => {
+                    let m = Mutation::Model {
+                        model,
+                        provider: Some(provider).filter(|p| !p.is_empty()),
+                        reasoning: None,
+                        confirm: None,
+                    };
+                    edit(sup, &ui, &id, m).await.is_some()
+                }
+                None => true,
+            };
+            crate::control::finish(
+                ticket,
+                serde_json::json!({ "ok": true, "id": id, "sent": picked }),
+            );
+            if picked {
+                submit(sup, &ui, &id, text, None, false).await;
+            }
+        }
+        Action::PhoneModels { ticket } => {
+            let r = sup
+                .call::<talaria_protocol::methods::ModelOptions>(&Default::default())
+                .await;
+            let Ok(r) = r else {
+                return crate::control::finish(
+                    ticket,
+                    serde_json::json!({ "ok": false, "error": "Hermes did not list its models." }),
+                );
+            };
+            let o = talaria_core::app::ModelOptions::from_result(&r);
+            let _ = ui.send(UiUpdate::new(move |s| {
+                let o = s.models.filter(&o, (&o.provider, &o.model));
+                let list: Vec<_> = o
+                    .providers
+                    .iter()
+                    .flat_map(|p| {
+                        p.models.iter().map(|m| {
+                            serde_json::json!({ "provider": p.slug, "from": p.name, "model": m,
+                                "default": p.slug == o.provider && *m == o.model })
+                        })
+                    })
+                    .collect();
+                crate::control::finish(ticket, serde_json::json!({ "ok": true, "models": list }));
+            }));
+        }
+        Action::PhoneArtifact { id, ticket } => {
+            let v = artifacts::for_phone(sup, &id).await;
+            crate::control::finish(ticket, v);
+        }
+        Action::PhoneTasks { ticket } => {
+            let r = rest_call(&ui, sup, "GET", "/api/cron/jobs", None)
+                .await
+                .and_then(|v| talaria_core::cron_tasks::tasks_from(&v));
+            crate::control::finish(
+                ticket,
+                match r {
+                    Ok(t) => {
+                        serde_json::json!({ "ok": true, "tasks": talaria_core::phone::tasks(&t) })
+                    }
+                    Err(e) => serde_json::json!({ "ok": false, "error": e }),
+                },
+            );
+        }
         Action::NewSession { cwd } => {
-            create_session(sup, &ui, cwd).await;
+            create_session(sup, &ui, cwd, true).await;
         }
         Action::SendExternal {
             session_id,
@@ -2732,7 +2846,7 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             let finish = |v: serde_json::Value| crate::control::finish(ticket, v);
             let Some(session_id) = session_id else {
                 // A new session; the window moves to it, like Quick Entry.
-                match create_session(sup, &ui, None).await {
+                match create_session(sup, &ui, None, true).await {
                     Some(id) => {
                         finish(serde_json::json!({ "ok": true, "session_id": id,
                             "message": "Sent in a new session." }));
@@ -2775,12 +2889,12 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             }
         }
         Action::NewSessionWithDraft { text } => {
-            if let Some(id) = create_session(sup, &ui, None).await {
+            if let Some(id) = create_session(sup, &ui, None, true).await {
                 let _ = ui.send(UiUpdate::new(move |s| s.prefill = Some((id, text))));
             }
         }
         Action::QuickEntry { text, cwd } => {
-            if let Some(id) = create_session(sup, &ui, cwd).await {
+            if let Some(id) = create_session(sup, &ui, cwd, true).await {
                 submit(sup, &ui, &id, text, None, false).await;
             }
         }

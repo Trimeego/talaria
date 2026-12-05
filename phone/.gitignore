@@ -1,0 +1,5 @@
+link/build/
+core/target/
+ios/build/
+xcuserdata/
+ios/Talaria/guard.js

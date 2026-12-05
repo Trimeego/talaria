@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use talaria_core::session::Activity;
 
 pub use hub::{Hub, Item};
-pub use server::serve;
+pub use server::{bind_owner_only, serve};
 
 /// What a session is doing, in the words other tools see.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

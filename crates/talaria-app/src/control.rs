@@ -23,7 +23,7 @@ pub enum Reply {
 static NEXT: AtomicU64 = AtomicU64::new(1);
 static WAITING: Mutex<Option<HashMap<u64, oneshot::Sender<Value>>>> = Mutex::new(None);
 
-fn ticket() -> (u64, oneshot::Receiver<Value>) {
+pub fn ticket() -> (u64, oneshot::Receiver<Value>) {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = oneshot::channel();
     WAITING

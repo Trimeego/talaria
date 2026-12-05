@@ -325,6 +325,20 @@ fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
         macos.join("talaria-hook"),
     )
     .map_err(|e| e.to_string())?;
+    // What puts Talaria on the user's tailnet for their phone (ADR 0019). It needs Go: a build without
+    // it works, and Settings → Phone says what is missing. A release always has it.
+    let link = macos.join("talaria-link");
+    let built = Command::new(root().join("phone/link/build.sh"))
+        .arg("helper")
+        .status()
+        .is_ok_and(|s| s.success());
+    if built {
+        fs::copy(root().join("phone/link/build/talaria-link"), &link).map_err(|e| e.to_string())?;
+    } else if sign {
+        return Err("building phone/link failed (it needs Go): a release includes it".into());
+    } else {
+        eprintln!("Built without phone support: phone/link needs Go (brew install go).");
+    }
     let resources = app.join("Contents/Resources");
     fs::create_dir_all(&resources).map_err(|e| e.to_string())?;
     fs::copy(
@@ -354,7 +368,7 @@ fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSAppleEventsUsageDescription</key><string>A program in a Talaria terminal wants to control another app.</string>
   <key>NSMicrophoneUsageDescription</key><string>Talaria, or a program in a Talaria terminal, wants to use the microphone.</string>
-  <key>NSLocalNetworkUsageDescription</key><string>Talaria shows faces on your ESP Buddy, if you add one. A program in a Talaria terminal may also use your local network.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>Talaria reaches your phone directly, and shows faces on your ESP Buddy, if you add them. A program in a Talaria terminal may also use your local network.</string>
   <key>NSDesktopFolderUsageDescription</key><string>A program in a Talaria terminal wants to use your Desktop folder.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>A program in a Talaria terminal wants to use your Documents folder.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>A program in a Talaria terminal wants to use your Downloads folder.</string>
@@ -368,12 +382,14 @@ fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
     let sparkle = embed_sparkle(&app)?;
     // Inside out, without --deep: Sparkle's helpers, the framework, then the app. Only the app
     // takes Talaria's entitlements.
-    for part in [
+    let mut parts = vec![
         sparkle.join("Versions/B/Autoupdate"),
         sparkle.join("Versions/B/Updater.app"),
         sparkle.clone(),
         macos.join("talaria-hook"),
-    ] {
+    ];
+    parts.extend(built.then_some(link));
+    for part in parts {
         let mut cs = Command::new("codesign");
         cs.arg("--force");
         match &identity {

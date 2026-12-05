@@ -229,6 +229,21 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             ..Default::default()
         }));
     }
+    // `TALARIA_DEMO=phone`: a made-up link, code and phone.
+    if mode == "phone" && std::env::var_os("TALARIA_DEMO_PHONE").is_none() {
+        let _ = ui.send(UiUpdate::Phone(Box::new(|p| {
+            use talaria_core::phone::{Code, Config, Link, View};
+            let config = r#"{"enabled":true,"devices":[
+                {"id":"a","name":"My iPhone","hash":"","added":0},
+                {"id":"b","name":"Old iPhone","hash":"","added":0}]}"#;
+            *p = View {
+                config: Config::parse(config),
+                link: Link::Ready("100.64.0.1:7433".into()),
+                code: Some(Code::new(u32::MAX.into())),
+                connected: ["a".to_owned()].into(),
+            };
+        })));
+    }
     // A made-up buddy: `TALARIA_DEMO_BUDDY=1` registers it (`TALARIA_DEMO=buddy` without it shows the
     // screen before).
     if std::env::var_os("TALARIA_DEMO_BUDDY").is_some() {
@@ -799,6 +814,7 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             Ok("general") => s.show_panel(Some(talaria_core::manage::Panel::General)),
             Ok("models") => s.show_panel(Some(talaria_core::manage::Panel::Models)),
             Ok("editor") => s.show_panel(Some(talaria_core::manage::Panel::Editor)),
+            Ok("phone") => s.show_panel(Some(talaria_core::manage::Panel::Phone)),
             Ok("buddy") => s.show_panel(Some(talaria_core::manage::Panel::Buddy)),
             Ok("model-icons") => s.show_panel(Some(talaria_core::manage::Panel::ModelIcons)),
             // No Hermes on this Mac: `TALARIA_DEMO_INSTALL=offer|plan|running|failed`.
@@ -1130,6 +1146,38 @@ log('mode: '+document.compatMode);
     )
 }
 
+static FOR_PHONE: std::sync::OnceLock<talaria_core::artifacts::Fetched> =
+    std::sync::OnceLock::new();
+
+/// What a phone connected to a demo (`TALARIA_DEMO_PHONE=1`) asks of Hermes, made up.
+pub fn answer_phone(a: talaria_ui::Action) {
+    use talaria_ui::Action;
+    let (ticket, v) = match a {
+        Action::PhoneArtifact { ticket, .. } => match FOR_PHONE.get() {
+            Some(f) => (ticket, crate::backend::artifacts::phone_page(f)),
+            None => return,
+        },
+        Action::PhoneTasks { ticket } => (
+            ticket,
+            serde_json::json!({ "ok": true, "tasks": [
+                { "id": "a1", "name": "Morning ops", "schedule": "Every day at 07:00", "state": "idle",
+                  "enabled": true, "running": false, "last": "2026-12-04T07:00:00Z" },
+                { "id": "b2", "name": "Kraft backups", "schedule": "Every 6 hours", "state": "running",
+                  "enabled": true, "running": true },
+                { "id": "c3", "name": "Weekly report", "schedule": "Fridays at 16:00", "state": "paused",
+                  "enabled": false, "running": false }] }),
+        ),
+        Action::PhoneModels { ticket } => (
+            ticket,
+            serde_json::json!({ "ok": true, "models": [
+                { "provider": "anthropic", "from": "Anthropic", "model": "claude-opus-5-5", "default": true },
+                { "provider": "anthropic", "from": "Anthropic", "model": "claude-haiku-5-5", "default": false }] }),
+        ),
+        _ => return,
+    };
+    crate::control::finish(ticket, v);
+}
+
 /// `TALARIA_DEMO_ARTIFACT=board|notes|hostile:<port>`: made-up artifacts, two pinned (one on Kraft's
 /// card), and the named one open in the main pane.
 pub fn demo_artifacts(ui: &UnboundedSender<UiUpdate>) {
@@ -1220,6 +1268,7 @@ pub fn demo_artifacts(ui: &UnboundedSender<UiUpdate>) {
         body,
         artifact,
     };
+    let _ = FOR_PHONE.set(fetched.clone());
     let open = std::env::var("TALARIA_DEMO_OPEN").map_or(true, |v| v != "0");
     let f: Box<dyn FnOnce(&mut talaria_core::app::AppState) + Send> = Box::new(move |s| {
         s.artifacts.apply(

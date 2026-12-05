@@ -66,6 +66,8 @@ pub struct TerminalView {
     release: ReleaseEvent<'static>,
     started: Instant,
     selecting: bool,
+    /// The size another viewer (a phone) gave the terminal, while it is in use there.
+    elsewhere: Option<Size>,
     attachment: Option<Attachment>,
     link: Link,
     /// The grid it last fitted (and told the host about).
@@ -157,6 +159,7 @@ impl TerminalView {
             bounds: Bounds::default(),
             cell: size(px(8.), px(16.)),
             scroll_rest: 0.,
+            elsewhere: None,
         })
     }
 
@@ -179,12 +182,10 @@ impl TerminalView {
             return;
         }
         self.grid = Some(grid);
-        let _ = self.term.resize(
-            grid.cols,
-            grid.rows,
-            u32::from(grid.cell_w),
-            u32::from(grid.cell_h),
-        );
+        if self.elsewhere.is_some() {
+            return; // in use on a phone: this pane's size waits until someone types or clicks here
+        }
+        self.draw_at(grid);
         match &mut self.attachment {
             Some(a) => a.resize(grid),
             None if self.link == Link::Waiting => self.attach(grid, cx),
@@ -253,6 +254,11 @@ impl TerminalView {
     fn take(&mut self, o: Output) {
         match o {
             Output::Data(b) => self.term.vt_write(&b),
+            Output::Size(s, mine) => {
+                self.elsewhere = (!mine && self.grid != Some(s)).then_some(s);
+                let s = self.elsewhere.or(self.grid).unwrap_or(s);
+                self.draw_at(s);
+            }
             Output::Ended(code) => {
                 self.attachment = None;
                 self.link = Link::Ended(code);
@@ -261,6 +267,24 @@ impl TerminalView {
                 self.attachment = None;
                 if matches!(self.link, Link::Attached) {
                     self.link = Link::Lost("Lost Talaria's terminal host.".into());
+                }
+            }
+        }
+    }
+
+    fn draw_at(&mut self, s: Size) {
+        let _ = self
+            .term
+            .resize(s.cols, s.rows, u32::from(s.cell_w), u32::from(s.cell_h));
+    }
+
+    /// Typing or clicking brings a terminal back from the phone: it takes this pane's size again.
+    fn take_back(&mut self) {
+        if self.elsewhere.take().is_some() {
+            if let Some(g) = self.grid {
+                self.draw_at(g);
+                if let Some(a) = &mut self.attachment {
+                    a.resize(g);
                 }
             }
         }
@@ -440,6 +464,7 @@ impl TerminalView {
             return;
         }
         cx.stop_propagation();
+        self.take_back();
         let Some((k, unshifted)) = map_key(&ks.key) else {
             // A key libghostty does not name: send what it types.
             if let Some(t) = ks.key_char.as_deref() {
@@ -517,6 +542,7 @@ impl TerminalView {
     /// Pastes `text` into the program: bracketed when it asked for that, escape characters removed
     /// (`talaria_terminal::drop::frame_paste`). ⌘V and dropped files both come here.
     pub fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.take_back();
         let bracketed = self.term.mode(Mode::BRACKETED_PASTE).unwrap_or(false);
         let out = talaria_terminal::drop::frame_paste(text, bracketed);
         let _ = self.term.scroll_viewport(ScrollViewport::Bottom);
@@ -588,6 +614,7 @@ impl TerminalView {
     fn on_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus);
         crate::web_view::take_keyboard(window);
+        self.take_back();
         let pos = self.local(ev.position);
         if self.mouse_to_program(&ev.modifiers) {
             self.encode_mouse(
@@ -735,6 +762,11 @@ impl TerminalView {
             Link::Ended(Some(0)) | Link::Ended(None) => Some("This terminal has ended.".into()),
             Link::Ended(Some(code)) => Some(format!("This terminal has ended (exit code {code}).")),
             Link::Lost(e) => Some(e.clone()),
+            _ if self.elsewhere.is_some() => Some(
+                "In use on your phone, so it is sized for the phone. Type or click in it to bring it \
+                 back here."
+                    .into(),
+            ),
             _ => None,
         }
     }

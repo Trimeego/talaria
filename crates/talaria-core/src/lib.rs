@@ -26,6 +26,7 @@ pub mod models;
 pub mod onboarding;
 pub mod palette;
 pub mod panes;
+pub mod phone;
 pub mod project_tools;
 pub mod projects;
 pub mod session;

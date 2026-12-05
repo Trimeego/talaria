@@ -293,6 +293,32 @@ pub(super) async fn fetch(sup: &Supervisor, ui: &Ui, id: &str, version: Option<i
     }));
 }
 
+/// An artifact's newest version for a phone, its page already wrapped for the web view that shows it.
+pub(super) async fn for_phone(sup: &Supervisor, id: &str) -> serde_json::Value {
+    match gw::get(sup, id, None).await {
+        Ok(f) => phone_page(&f),
+        Err(e) => serde_json::json!({ "ok": false, "error": e.to_string() }),
+    }
+}
+
+pub fn phone_page(f: &gw::Fetched) -> serde_json::Value {
+    use base64::Engine;
+    let mut v = serde_json::json!({
+        "ok": true, "kind": f.artifact.kind, "title": f.artifact.title,
+        "at": f.artifact.changed(),
+    });
+    match &f.body {
+        gw::Body::Pdf(b) => v["pdf"] = base64::engine::general_purpose::STANDARD.encode(b).into(),
+        gw::Body::Text(t) if f.artifact.kind == gw::Kind::Html => {
+            let data = f.data.as_ref().map(|d| d.to_string());
+            let libs = talaria_ui::web_view::libraries();
+            v["page"] = talaria_core::artifact_page::prepare(t, data.as_deref(), &libs).into();
+        }
+        gw::Body::Text(t) => v["text"] = t.as_str().into(),
+    }
+    v
+}
+
 pub(super) async fn set_pinned(sup: &Supervisor, ui: &Ui, id: &str, pinned: bool) {
     match gw::set_pinned(sup, id, pinned).await {
         Ok(a) => {

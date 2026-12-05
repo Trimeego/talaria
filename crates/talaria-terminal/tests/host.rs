@@ -21,6 +21,7 @@ fn until(att: &mut client::Attachment, seen: &mut Vec<u8>, want: &str) {
         assert!(Instant::now() < deadline, "never saw {want:?}");
         match att.output.try_recv() {
             Ok(Output::Data(b)) => seen.extend(b),
+            Ok(Output::Size(..)) => {}
             Ok(other) => panic!("ended early: {other:?}"),
             Err(_) => std::thread::sleep(Duration::from_millis(20)),
         }
@@ -78,6 +79,30 @@ fn a_shell_outlives_its_viewer_and_comes_back_whole() {
     att.write(b"tput cols\n");
     until(&mut att, &mut seen, "100");
 
+    // A phone opens it too: the terminal takes the phone's size, and the first viewer is told.
+    let small = Size {
+        cols: 49,
+        rows: 36,
+        ..SIZE
+    };
+    let sized = |att: &mut client::Attachment| loop {
+        match att.output.blocking_recv() {
+            Some(Output::Size(s, mine)) => break (s, mine),
+            Some(Output::Data(_)) => {}
+            other => panic!("ended early: {other:?}"),
+        }
+    };
+    let mut phone = client::attach(&sock, &id, small).unwrap();
+    assert_eq!(sized(&mut att), (small, false));
+    assert!(client::peek(&sock, &id)
+        .unwrap()
+        .contains("again-still-here"));
+    // The Mac takes it back: the phone is told, and the Mac knows it asked.
+    att.resize(wide);
+    assert_eq!(sized(&mut att), (wide, true));
+    assert_eq!(sized(&mut phone), (wide, false));
+    drop(phone);
+
     client::close(&sock, &id).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -85,7 +110,7 @@ fn a_shell_outlives_its_viewer_and_comes_back_whole() {
         match att.output.try_recv() {
             Ok(Output::Ended(_)) => break,
             Ok(Output::Lost) => panic!("lost the host"),
-            Ok(Output::Data(_)) | Err(_) => std::thread::sleep(Duration::from_millis(20)),
+            Ok(_) | Err(_) => std::thread::sleep(Duration::from_millis(20)),
         }
     }
     let deadline = Instant::now() + Duration::from_secs(5);

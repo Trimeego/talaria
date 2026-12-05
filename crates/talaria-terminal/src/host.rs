@@ -41,11 +41,15 @@ const MAX_RECORDS: usize = 256;
 enum Cmd {
     Output(Vec<u8>),
     Input(Vec<u8>),
-    Resize(Size),
+    /// A new size, and the viewer that asked for it.
+    Resize(Size, u64),
     Attach {
         size: Size,
-        reply: Sender<(Vec<u8>, Receiver<Out>)>,
+        /// The viewer's number, the screen, and what follows.
+        reply: Sender<(u64, Vec<u8>, Receiver<Out>)>,
     },
+    /// The screen as plain text.
+    Peek(Sender<String>),
     Close,
     Exited(Option<u32>),
     /// The app's palette changed: new default colours, and the new answer to a colour scheme query.
@@ -64,6 +68,8 @@ pub const MAX_PANES: usize = 16;
 /// What an attached app gets after the snapshot.
 pub(crate) enum Out {
     Data(Vec<u8>),
+    /// The terminal has this size now; whether this viewer asked for it.
+    Size(Size, bool),
     End(Option<u32>),
 }
 
@@ -287,6 +293,17 @@ fn connection(reg: &Arc<Registry>, stream: UnixStream) -> io::Result<()> {
                 Err(e) => refuse(&mut w, e),
             }
         }
+        Request::Peek { id } => {
+            let tx = reg.terms.lock().unwrap().get(&id).map(|h| h.tx.clone());
+            let (rtx, rrx) = channel();
+            let text = tx
+                .filter(|tx| tx.send(Cmd::Peek(rtx)).is_ok())
+                .and_then(|_| rrx.recv().ok());
+            match text {
+                Some(t) => reply(&mut w, serde_json::json!({ "ok": true, "text": t })),
+                None => refuse(&mut w, "no such terminal"),
+            }
+        }
         Request::Attach { id, size } => {
             let tx = reg.terms.lock().unwrap().get(&id).map(|h| h.tx.clone());
             let Some(tx) = tx else {
@@ -296,7 +313,7 @@ fn connection(reg: &Arc<Registry>, stream: UnixStream) -> io::Result<()> {
             if tx.send(Cmd::Attach { size, reply: rtx }).is_err() {
                 return refuse(&mut w, "the terminal has ended");
             }
-            let Ok((snapshot, out)) = rrx.recv() else {
+            let Ok((viewer, snapshot, out)) = rrx.recv() else {
                 return refuse(&mut w, "the terminal has ended");
             };
             let _live = Live::new(reg);
@@ -309,7 +326,7 @@ fn connection(reg: &Arc<Registry>, stream: UnixStream) -> io::Result<()> {
                     let cmd = match kind {
                         wire::IN_DATA => Cmd::Input(payload),
                         wire::IN_RESIZE => match Size::from_bytes(&payload).filter(Size::valid) {
-                            Some(s) => Cmd::Resize(s),
+                            Some(s) => Cmd::Resize(s, viewer),
                             None => continue,
                         },
                         _ => continue,
@@ -322,6 +339,11 @@ fn connection(reg: &Arc<Registry>, stream: UnixStream) -> io::Result<()> {
             for o in out {
                 match o {
                     Out::Data(b) => wire::write_frame(&mut w, wire::OUT_DATA, &b)?,
+                    Out::Size(s, mine) => {
+                        let mut b = s.to_bytes().to_vec();
+                        b.push(u8::from(mine));
+                        wire::write_frame(&mut w, wire::OUT_SIZE, &b)?;
+                    }
                     Out::End(code) => {
                         let end = serde_json::json!({ "code": code }).to_string();
                         wire::write_frame(&mut w, wire::OUT_END, end.as_bytes())?;
@@ -644,6 +666,20 @@ pub fn snapshot(t: &Terminal<'_>) -> Vec<u8> {
     f.format_alloc(None).map(|b| b.to_vec()).unwrap_or_default()
 }
 
+/// The screen's text, for a small picture of it: no colours, at most its last 40 lines.
+fn plain(t: &Terminal<'_>) -> String {
+    let text = Formatter::new(t)
+        .ok()
+        .and_then(|mut f| {
+            f.set_format(Format::Plain).ok()?.set_trim(true).ok()?;
+            f.format_alloc(None).ok().map(|b| b.to_vec())
+        })
+        .unwrap_or_default();
+    let text = String::from_utf8_lossy(&text);
+    let lines: Vec<&str> = text.trim_end().lines().collect();
+    lines[lines.len().saturating_sub(40)..].join("\n")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn owner(
     reg: &Registry,
@@ -699,11 +735,12 @@ fn owner(
         let _ = killer.kill();
         return;
     }
-    let mut subs: Vec<Sender<Out>> = Vec::new();
+    let mut subs: Vec<(u64, Sender<Out>)> = Vec::new();
+    let mut viewers = 0u64;
     let mut size = size;
     let resize = |term: &mut Terminal<'_>, size: &mut Size, s: Size| {
         if *size == s {
-            return;
+            return false;
         }
         *size = s;
         let _ = master.resize(pty_size(s));
@@ -711,6 +748,10 @@ fn owner(
         if let Ok(e) = term.effect_handler_mut::<Effects>() {
             e.size = s;
         }
+        true
+    };
+    let tell = |subs: &mut Vec<(u64, Sender<Out>)>, s: Size, by: u64| {
+        subs.retain(|(n, tx)| tx.send(Out::Size(s, *n == by)).is_ok());
     };
     let mut ended: Option<Option<u32>> = None;
     loop {
@@ -728,7 +769,7 @@ fn owner(
         match cmd {
             Cmd::Output(b) => {
                 term.vt_write(&b);
-                subs.retain(|s| s.send(Out::Data(b.clone())).is_ok());
+                subs.retain(|(_, s)| s.send(Out::Data(b.clone())).is_ok());
                 let changed = term
                     .effect_handler_mut::<Effects>()
                     .map(|e| std::mem::take(&mut e.dirty))
@@ -764,14 +805,24 @@ fn owner(
                     let _ = e.writer.flush();
                 }
             }
-            Cmd::Resize(s) => resize(&mut term, &mut size, s),
+            Cmd::Resize(s, by) => {
+                if resize(&mut term, &mut size, s) {
+                    tell(&mut subs, s, by);
+                }
+            }
+            Cmd::Peek(reply) => {
+                let _ = reply.send(plain(&term));
+            }
             Cmd::Appearance(light, colors) => crate::colors::apply_with(&mut term, light, colors),
             Cmd::Attach { size: s, reply } => {
                 // Resize first, so the snapshot is drawn at the size the app will show it.
-                resize(&mut term, &mut size, s);
+                viewers += 1;
+                if resize(&mut term, &mut size, s) {
+                    tell(&mut subs, s, viewers);
+                }
                 let (tx, out) = channel();
-                if reply.send((snapshot(&term), out)).is_ok() {
-                    subs.push(tx);
+                if reply.send((viewers, snapshot(&term), out)).is_ok() {
+                    subs.push((viewers, tx));
                 }
             }
             Cmd::Close => {
@@ -781,7 +832,7 @@ fn owner(
         }
     }
     let code = ended.flatten();
-    for s in subs {
+    for (_, s) in subs {
         let _ = s.send(Out::End(code));
     }
     tracing::debug!(terminal = id, "terminal ended");

@@ -219,6 +219,32 @@ pub enum Action {
     SetEditor(Option<String>),
     /// The ESP Buddy (ADR 0017).
     Buddy(BuddyAction),
+    /// Talaria on the phone (ADR 0019).
+    Phone(PhoneAction),
+    /// Open a session for a phone, leaving the window where it is.
+    Follow(String),
+    /// Start a session from a phone and send `text` in it, leaving the window where it is. The answer
+    /// goes to `ticket`, as for `SendExternal`; so do the next two.
+    PhoneStart {
+        cwd: Option<String>,
+        /// Provider and model.
+        model: Option<(String, String)>,
+        text: String,
+        ticket: u64,
+    },
+    /// An artifact's page, for a phone.
+    PhoneArtifact {
+        id: String,
+        ticket: u64,
+    },
+    /// The profile's offered models, for a phone.
+    PhoneModels {
+        ticket: u64,
+    },
+    /// The profile's scheduled tasks, for a phone.
+    PhoneTasks {
+        ticket: u64,
+    },
     /// Look for project tools (ADR 0015) in these folders, and for copies of the programs of the
     /// tools found that are not pinned yet.
     DetectTools {
@@ -465,6 +491,8 @@ pub struct Model {
     /// The ESP Buddy, and what Claude Code's hooks said (ADR 0017).
     pub buddy: talaria_core::buddy::View,
     pub agents: talaria_core::buddy::Agents,
+    /// Paired phones and the link they use (ADR 0019).
+    pub phone: talaria_core::phone::View,
     /// This Mac's terminals, Rex's and Talaria's own (shown in projects of local profiles).
     pub rex: talaria_core::terminals::RexView,
     /// The block id of the Talaria terminal in the main pane (shown while no session is selected).
@@ -497,6 +525,20 @@ pub enum BuddyAction {
     Hooks(bool),
 }
 
+/// What Settings → Phone asks for.
+#[derive(Debug, Clone)]
+pub enum PhoneAction {
+    /// "Available on the go".
+    Enable(bool),
+    /// Show a fresh pairing code.
+    NewCode,
+    /// Unpair a phone, by device id. It is cut off at once.
+    Remove(String),
+    /// Open Tailscale's sign-in page.
+    SignIn,
+    SignOut,
+}
+
 pub struct Changed;
 impl EventEmitter<Changed> for Model {}
 
@@ -515,6 +557,7 @@ impl Model {
             tools: Default::default(),
             buddy: Default::default(),
             agents: Default::default(),
+            phone: Default::default(),
             rex: Default::default(),
             terminal: None,
             artifact: None,

@@ -7,6 +7,7 @@ mod demo;
 mod install;
 #[cfg(target_os = "macos")]
 mod macos;
+mod phone;
 #[cfg(target_os = "macos")]
 mod updater;
 
@@ -77,12 +78,21 @@ fn main() {
             let _ = ui.send(backend::UiUpdate::Buddy(Box::new(move |b| b.link = link)));
         }));
     }
+    // Talaria on the phone (ADR 0019). A demo serves its made-up state when asked to.
+    let (phone_tx, mut phone_rx) = unbounded_channel::<phone::Call>();
+    if std::env::var_os("TALARIA_DEMO").is_none()
+        || std::env::var_os("TALARIA_DEMO_PHONE").is_some()
+    {
+        phone::start(ui_tx.clone(), phone_tx);
+    }
     if std::env::var_os("TALARIA_DEMO").is_some() {
         // Canned sessions, no gateway: for looking at the interface.
         demo::run(ui_tx);
         rt.spawn(async move {
-            let mut rx = actions_rx;
-            while rx.recv().await.is_some() {}
+            let mut rx: tokio::sync::mpsc::UnboundedReceiver<talaria_ui::Dispatch> = actions_rx;
+            while let Some(d) = rx.recv().await {
+                demo::answer_phone(d.action);
+            }
         });
     } else {
         rt.spawn(backend::run(actions_rx, ui_tx));
@@ -114,6 +124,7 @@ fn main() {
             });
             open_main_window(cx, model.clone(), last, save);
             cx.observe(&model, move |m, cx| {
+                phone::changed();
                 let m = m.read(cx);
                 let scene = talaria_buddy::Scene {
                     signals: m.buddy_signals(),
@@ -208,6 +219,17 @@ fn main() {
                 })
                 .detach();
             }
+            {
+                let model = model.clone();
+                cx.spawn(async move |cx| {
+                    while let Some(call) = phone_rx.recv().await {
+                        if model.update(cx, |m, cx| call(m, cx)).is_err() {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+            }
             let mut seen = talaria_core::attention::Seen::default();
             let mut terminals_seen = talaria_core::attention::TerminalsSeen::default();
             let mut replies_seen = talaria_core::attention::RepliesSeen::default();
@@ -265,6 +287,10 @@ fn main() {
                                 if m.buddy.config != before {
                                     m.set_buddy(cx, |_| {});
                                 }
+                                cx.notify();
+                            }
+                            backend::UiUpdate::Phone(apply) => {
+                                apply(&mut m.phone);
                                 cx.notify();
                             }
                             backend::UiUpdate::Machines(hosts, suggestions) => {

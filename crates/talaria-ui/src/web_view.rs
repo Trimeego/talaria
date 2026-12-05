@@ -86,13 +86,9 @@ thread_local! {
     pub static PEER_OFF_IN_ENGINE: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Run first in every frame: no WebRTC (it can reach any host), camera, microphone or location.
-const NO_DEVICES: &str = "(()=>{const gone=(o,n)=>{try{Object.defineProperty(o,n,{value:undefined,writable:false,configurable:false})}catch(e){}};\
-['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel','RTCIceCandidate','RTCSessionDescription',\
-'RTCRtpSender','RTCRtpReceiver','RTCRtpTransceiver','RTCDtlsTransport','RTCIceTransport','RTCSctpTransport',\
-'RTCCertificate','RTCPeerConnectionIceEvent','RTCDTMFSender','RTCEncodedAudioFrame','RTCEncodedVideoFrame',\
-'RTCRtpScriptTransform'].forEach(n=>gone(window,n));\
-const N=Navigator.prototype;['mediaDevices','geolocation','getUserMedia','webkitGetUserMedia'].forEach(n=>gone(N,n));})();";
+/// Run first in every frame: no WebRTC (it can reach any host), camera, microphone or location, and no
+/// link takes a click (WebKit connects to its host before the navigation guard is asked).
+const FIRST: &str = include_str!("../assets/web/guard.js");
 
 pub struct GuardIvars {
     /// Navigations still allowed: one per load Talaria starts.
@@ -250,7 +246,7 @@ impl WebPane {
                 PEER_OFF_IN_ENGINE.with(|c| c.set(rtc_off));
                 let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
                     WKUserScript::alloc(mtm),
-                    &NSString::from_str(NO_DEVICES),
+                    &NSString::from_str(FIRST),
                     WKUserScriptInjectionTime::AtDocumentStart,
                     false,
                 );
