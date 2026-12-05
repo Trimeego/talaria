@@ -196,9 +196,9 @@ impl TerminalView {
     fn attach(&mut self, grid: Size, cx: &mut Context<Self>) {
         self.link = Link::Attaching;
         let id = self.id.clone();
-        let task = cx
-            .background_executor()
-            .spawn(async move { client::attach(&client::default_socket_path(), &id, grid) });
+        let task = cx.background_executor().spawn(async move {
+            client::attach(&talaria_terminal::hosts::socket_for(&id), &id, grid)
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let Ok(mut rx) = this.update(cx, |v, cx| {

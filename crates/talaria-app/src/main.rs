@@ -22,13 +22,26 @@ fn main() {
     // The terminal host (ADR 0011): started by the app in a session of its own, it owns the terminals'
     // PTYs so they outlive the app. It comes before the one-Talaria check: it is not a second app.
     if args.first().map(String::as_str) == Some("terminal-host") {
-        let path = talaria_terminal::client::default_socket_path();
+        // `--socket <path>`: where a host macOS launched from a copy of the app serves (ADR 0011
+        // amendment); macOS passes no environment, so the app names it.
+        let path = match args.get(1..3) {
+            Some([flag, p]) if flag == "--socket" => match talaria_terminal::hosts::valid_socket(p)
+            {
+                Some(p) => p,
+                None => std::process::exit(2),
+            },
+            _ => talaria_terminal::client::default_socket_path(),
+        };
         if let Err(e) = talaria_terminal::host::run(&path, Some(talaria_terminal::host::IDLE_EXIT))
         {
             eprintln!("terminal host: {e}");
             std::process::exit(1);
         }
         return;
+    }
+    // Which terminal host this build opens new terminals in (ADR 0011 amendment).
+    if let Ok(exe) = std::env::current_exe() {
+        talaria_terminal::hosts::init(&exe);
     }
     if let Some(code) = talaria_status::cli::run(&args) {
         std::process::exit(i32::from(code));

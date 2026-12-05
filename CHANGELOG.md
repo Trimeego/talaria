@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+### Fixed
+
+- **Programs in Talaria terminals keep Talaria's permissions.** Screen Recording and other permissions you gave Talaria now still apply to programs in its terminals after Talaria quits or updates. Terminals opened before the update keep running as before until they end. <!-- terminal -->
+
 ## 0.1.13 · 2026-12-05
 
 Interactive artifacts, and your ESP Buddy characters as session icons.

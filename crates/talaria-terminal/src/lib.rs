@@ -11,6 +11,7 @@ pub mod client;
 pub mod colors;
 pub mod drop;
 pub mod host;
+pub mod hosts;
 pub mod wire;
 
 use std::collections::BTreeMap;

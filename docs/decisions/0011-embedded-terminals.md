@@ -110,3 +110,33 @@ nothing else in Talaria needs it, and the user later made Talaria's own terminal
 - The message box takes drops too (`session::composer_drop`): images are attached (as the paperclip does),
   other files are named at the end of the message (in backticks when the path has spaces); a remote profile
   takes only images, since its agent cannot read this Mac's files.
+
+## Amendment 2026-12-05: a host per copy of the app (privacy grants)
+
+macOS credits a program's privacy grants (Screen Recording…) to the "responsible" process of its launch chain.
+A host the app spawns is credited to the app's window, so once that window quits (any quit or update) every
+program in a terminal is credited to itself and Talaria's grants stop applying. A host macOS launches itself
+(`open -n`) is its own responsible process and keeps them, but only while its app on disk is not replaced.
+Tested with a Developer ID build and a probe in the terminal (`CGPreflightScreenCaptureAccess` and the
+responsibility API): granted from the copy, still granted after the source bundle was replaced, and the copy
+shows neither in the Dock nor the app switcher, nor answers for the bundle id (that stays `/Applications`).
+
+- **A copy per build.** A bundled Talaria keeps `hosts/<key>.noindex/Talaria.app` beside its state (ditto,
+  whole and signed, renamed into place), where `<key>` names the build (FNV-1a of the executable's size and
+  time and the Info.plist), and launches `open -n -g -j -a <copy> --args terminal-host --socket <path>`
+  serving `terminals-v1-<key>.sock` (`talaria_terminal::hosts`). The socket path is an argument because macOS
+  passes no environment; the host accepts only one of ours in our folder. If the copy or launch fails, the host
+  is started directly, so a terminal always opens. Not run from a bundle (`cargo run`), the plain
+  `terminals-v1.sock` as before.
+- **Several hosts at once.** New terminals go to the current build's host; everything that names a terminal
+  goes through `hosts::socket_for` (pane and group ids are remembered from the lists). The app follows every
+  host as one list (`watch_all`) and lets a host that is not current go once it has no terminals: it stops
+  watching and stops connecting to it (a connection counts as activity), the host idles out, and its copy is
+  removed. A watch now also ends when the app hangs up (an empty host has no change to write, so it would
+  never have noticed). An older host keeps its terminals until the last ends; it cannot split, and an
+  older host's terminals keep their limits (live tiles, phone-sized note) until then.
+- **Ids carry the host's process id** (`<secs>-<pid>-<n>`), since two hosts each count from 0.
+- **Limits.** A host from before this amendment does not end its watch on a hang-up, so once empty it stays
+  running (idle, harmless) until killed or the Mac restarts. Replacing the app without relaunching it leaves
+  the running app starting hosts directly for that session.
+

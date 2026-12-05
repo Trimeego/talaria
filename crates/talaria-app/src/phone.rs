@@ -726,10 +726,10 @@ impl Hub {
                 }
             }
             Ask::Peek { panes } => tokio::task::spawn_blocking(move || {
-                let path = talaria_terminal::client::default_socket_path();
                 let text: serde_json::Map<String, Value> = panes
                     .into_iter()
                     .filter_map(|p| {
+                        let path = talaria_terminal::hosts::socket_for(&p);
                         let t = talaria_terminal::client::peek(&path, &p).ok()?;
                         Some((p, t.into()))
                     })
@@ -752,11 +752,10 @@ impl Hub {
                 };
                 tokio::task::spawn_blocking(move || {
                     use talaria_terminal::{client, wire::Size};
-                    let path = client::default_socket_path();
                     let opened = std::env::current_exe()
                         .map_err(|e| e.to_string())
-                        .and_then(|exe| client::ensure_host(&path, &exe))
-                        .and_then(|()| {
+                        .and_then(|exe| talaria_terminal::hosts::ensure_current(&exe))
+                        .and_then(|path| {
                             let (label, run) = if claude {
                                 ("Claude Code", Some("claude"))
                             } else {
@@ -890,7 +889,7 @@ impl Hub {
         mut r: impl AsyncBufRead + Unpin,
         mut w: impl AsyncWriteExt + Unpin,
     ) -> std::io::Result<()> {
-        use talaria_terminal::{client, wire};
+        use talaria_terminal::wire;
         let id = pane.to_owned();
         let listed = self
             .ask(move |m, _| m.rex.terminals.list.iter().any(|t| t.panes.contains(&id)))
@@ -906,14 +905,21 @@ impl Hub {
         if listed != Some(true) {
             let id = pane.to_owned();
             let there = tokio::task::spawn_blocking(move || {
-                client::list(&client::default_socket_path())
-                    .is_ok_and(|l| l.iter().any(|t| t.id == id))
+                talaria_terminal::hosts::list_all()
+                    .iter()
+                    .any(|t| t.id == id)
             });
             if !there.await.unwrap_or(false) {
                 return send(&mut w, &gone).await;
             }
         }
-        let host = UnixStream::connect(client::default_socket_path()).await?;
+        let at = {
+            let p = pane.to_owned();
+            tokio::task::spawn_blocking(move || talaria_terminal::hosts::socket_for(&p))
+                .await
+                .unwrap_or_else(|_| talaria_terminal::hosts::current())
+        };
+        let host = UnixStream::connect(at).await?;
         let (hr, mut hw) = host.into_split();
         let mut hr = BufReader::new(hr);
         let req = wire::Envelope {

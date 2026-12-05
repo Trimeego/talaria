@@ -78,6 +78,15 @@ pub fn running(path: &Path) -> bool {
 /// Starts the host from `exe` (`<exe> terminal-host`) in a session of its own, so it outlives the app,
 /// unless one is already running. Waits up to three seconds for it to answer.
 pub fn ensure_host(path: &Path, exe: &Path) -> Result<(), String> {
+    start_host(path, exe, false)
+}
+
+/// The same, naming the socket (`terminal-host --socket <path>`): a host for one build of the app.
+pub fn ensure_host_at(path: &Path, exe: &Path) -> Result<(), String> {
+    start_host(path, exe, true)
+}
+
+fn start_host(path: &Path, exe: &Path, named: bool) -> Result<(), String> {
     // A Unix socket's path has room for 103 bytes on macOS.
     if path.as_os_str().len() > 103 {
         return Err("The terminal socket's path is too long for macOS (over 103 bytes).".into());
@@ -87,8 +96,11 @@ pub fn ensure_host(path: &Path, exe: &Path) -> Result<(), String> {
     }
     use std::os::unix::process::CommandExt;
     let mut cmd = std::process::Command::new(exe);
-    cmd.arg("terminal-host")
-        .stdin(std::process::Stdio::null())
+    cmd.arg("terminal-host");
+    if named {
+        cmd.arg("--socket").arg(path);
+    }
+    cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     // SAFETY: setsid is async-signal-safe and only detaches the child from our session.
@@ -147,10 +159,6 @@ pub fn set_appearance(path: &Path, light: bool, colors: Option<(u32, u32)>) -> R
     begin(path, Request::Appearance { light, colors }).map(|_| ())
 }
 
-/// Set when the running host refused a split for being older than panes: once its terminals have all
-/// ended, the app stops watching it for a while, so it idles out and the next terminal starts a new one.
-pub static OLD_HOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
 /// Opens a new pane beside terminal `id`, in its folder and group. Returns the pane's id.
 pub fn split(path: &Path, id: &str, size: Size) -> Result<String, String> {
     let request = Request::Split {
@@ -160,9 +168,7 @@ pub fn split(path: &Path, id: &str, size: Size) -> Result<String, String> {
     request.validate()?;
     let (v, _, _) = begin(path, request).map_err(|e| {
         if e.starts_with("bad request") {
-            OLD_HOST.store(true, std::sync::atomic::Ordering::Relaxed);
-            "This terminal host is older than panes. End every Talaria terminal: a new host starts \
-             within a minute, and terminals opened after that can split."
+            "This terminal runs in an older terminal host that cannot split. New terminals can."
                 .to_owned()
         } else {
             e
@@ -196,6 +202,29 @@ pub fn watch(path: &Path) -> Result<UnboundedReceiver<Vec<Info>>, String> {
         }
     });
     Ok(rx)
+}
+
+/// `watch`, with a handle that ends it at once (shut it down): the app lets an old host go this way, so
+/// it idles out.
+#[allow(clippy::type_complexity)]
+pub fn watch_closable(
+    path: &Path,
+) -> Result<(Vec<Info>, UnixStream, UnboundedReceiver<Vec<Info>>), String> {
+    let (v, mut r, w) = begin(path, Request::Watch)?;
+    let closer = w.try_clone().map_err(|e| e.to_string())?;
+    let (tx, rx) = unbounded_channel();
+    std::thread::spawn(move || {
+        let _w = w;
+        while let Ok(Some(line)) = wire::read_line(&mut r) {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else {
+                continue;
+            };
+            if tx.send(terminals(&v)).is_err() {
+                break;
+            }
+        }
+    });
+    Ok((terminals(&v), closer, rx))
 }
 
 /// What comes from an attached terminal.

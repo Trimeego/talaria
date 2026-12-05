@@ -851,7 +851,7 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
             Action::SplitTerminal { pane, size } => {
                 let ui = ui.clone();
                 tokio::task::spawn_blocking(move || {
-                    let path = talaria_terminal::client::default_socket_path();
+                    let path = talaria_terminal::hosts::socket_for(&pane);
                     if let Err(e) = talaria_terminal::client::split(&path, &pane, size) {
                         let _ = ui.send(UiUpdate::Rex(Box::new(move |v| v.pane_error = Some(e))));
                     }
@@ -863,7 +863,7 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                     let ui = ui.clone();
                     tokio::task::spawn_blocking(move || {
                         if let Err(e) = talaria_terminal::client::close(
-                            &talaria_terminal::client::default_socket_path(),
+                            &talaria_terminal::hosts::socket_for(&id),
                             &id,
                         ) {
                             let _ = ui.send(UiUpdate::Rex(Box::new(move |v| v.error = Some(e))));
@@ -1004,52 +1004,21 @@ fn start_rex(ui: UnboundedSender<UiUpdate>, sessions: std::collections::BTreeMap
     });
 }
 
-/// Follows Talaria's own terminals (ADR 0011): while a host runs, every change to its list; when none
-/// does, an empty list, looking again each second (the app starts one when a terminal is opened).
+/// Follows Talaria's own terminals (ADR 0011): every running host's, as one list, after each change and as
+/// hosts come and go (the app starts this build's host when a terminal is opened).
 pub fn start_embedded(ui: UnboundedSender<UiUpdate>) {
     std::thread::spawn(move || {
-        let path = talaria_terminal::client::default_socket_path();
-        let mut had = true;
-        loop {
-            match talaria_terminal::client::watch(&path) {
-                Ok(mut rx) => {
-                    while let Some(list) = rx.blocking_recv() {
-                        // A host older than panes, with nothing left in it: let it go (it quits after
-                        // 30 quiet seconds), so the next terminal starts a host that can split.
-                        let release = list.is_empty()
-                            && talaria_terminal::client::OLD_HOST
-                                .swap(false, std::sync::atomic::Ordering::Relaxed);
-                        let ts = talaria_rex::Terminals {
-                            list: talaria_terminal::fold(&list),
-                        };
-                        had = true;
-                        if ui
-                            .send(UiUpdate::Rex(Box::new(move |v| v.set_embedded(ts))))
-                            .is_err()
-                        {
-                            return;
-                        }
-                        if release {
-                            drop(rx);
-                            std::thread::sleep(Duration::from_secs(35));
-                            break;
-                        }
-                    }
-                }
-                Err(_) if had => {
-                    had = false;
-                    if ui
-                        .send(UiUpdate::Rex(Box::new(|v| {
-                            v.set_embedded(Default::default())
-                        })))
-                        .is_err()
-                    {
-                        return;
-                    }
-                }
-                Err(_) => {}
+        let mut rx = talaria_terminal::hosts::watch_all();
+        while let Some(list) = rx.blocking_recv() {
+            let ts = talaria_rex::Terminals {
+                list: talaria_terminal::fold(&list),
+            };
+            if ui
+                .send(UiUpdate::Rex(Box::new(move |v| v.set_embedded(ts))))
+                .is_err()
+            {
+                return;
             }
-            std::thread::sleep(Duration::from_secs(1));
         }
     });
 }
@@ -1389,8 +1358,8 @@ async fn run_in_background(
 
 /// Shows the open terminal with this label in this folder, or opens one typing `command`.
 fn run_in_terminal(ui: &UnboundedSender<UiUpdate>, cwd: &str, label: &str, command: &str) {
-    let path = talaria_terminal::client::default_socket_path();
-    if let Ok(list) = talaria_terminal::client::list(&path) {
+    {
+        let list = talaria_terminal::hosts::list_all();
         if let Some(t) = list.iter().find(|t| t.label == label && t.cwd == cwd) {
             let block = t.group.clone().unwrap_or_else(|| t.id.clone());
             let _ = ui.send(UiUpdate::ShowTerminal(format!(
@@ -1407,14 +1376,15 @@ fn open_embedded(ui: &UnboundedSender<UiUpdate>, dir: &str, label: &str, run: Op
     let fail = |e: String| {
         let _ = ui.send(UiUpdate::Rex(Box::new(move |v| v.error = Some(e))));
     };
-    let path = talaria_terminal::client::default_socket_path();
     let exe = match std::env::current_exe() {
         Ok(e) => e,
         Err(e) => return fail(format!("Could not find Talaria's own executable: {e}")),
     };
-    if let Err(e) = talaria_terminal::client::ensure_host(&path, &exe) {
-        return fail(e);
-    }
+    // New terminals go to this build's host (ADR 0011 amendment); older hosts keep theirs.
+    let path = match talaria_terminal::hosts::ensure_current(&exe) {
+        Ok(p) => p,
+        Err(e) => return fail(e),
+    };
     // A host just started answers "dark" until told; tell it before the program can ask.
     let _ = talaria_terminal::client::set_appearance(
         &path,

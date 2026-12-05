@@ -1239,10 +1239,7 @@ impl Root {
         if self.host_light != Some((light, colors.0, colors.1)) {
             self.host_light = Some((light, colors.0, colors.1));
             std::thread::spawn(move || {
-                let path = talaria_terminal::client::default_socket_path();
-                if talaria_terminal::client::running(&path) {
-                    let _ = talaria_terminal::client::set_appearance(&path, light, Some(colors));
-                }
+                talaria_terminal::hosts::set_appearance_all(light, Some(colors));
             });
         }
     }

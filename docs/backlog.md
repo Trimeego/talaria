@@ -8,16 +8,6 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 - **Talaria on the phone, next steps** (ADR 0019): alerts, Android, making and editing scheduled tasks, live tiles for
   split terminals' other panes, TestFlight. Toolbar care stays a rule: buttons on one centre line, evenly spaced, icons
   in line with the content's edges, 44 pt touch targets, each checked with a screenshot.
-- **Privacy permissions in Talaria terminals** (requested 2026-12-04; cause found by a test on 2026-12-04): macOS
-  credits a program to the "responsible" process its launch chain inherited. The host's is the Talaria window that
-  started it, so once that window quits (any quit or update), each program in a terminal is credited to itself and
-  Talaria's grants (Screen Recording) stop applying. A host macOS launches itself (`open -n Talaria.app --args
-  terminal-host`) is its own responsible process and its terminals got the grant, also from a copy of the app
-  elsewhere on disk; but replacing that copy on disk while the host ran (as an update does) broke it again.
-  Plan: run the host from a copy of the app kept per version outside the bundle (Orca does this with a
-  `terminal-host-<hash>/app.noindex/` folder), launched by macOS, never replaced while it runs; a new version's
-  terminals go to a new host, and the old one stays until its last terminal ends (the app talks to both), then its
-  copy is removed. That also ends the old-host limits on the phone (live tiles, phone-sized note).
 - **Offer a Hermes update, only to versions validated against Talaria** (requested 2026-12-03; replaces "offer a
   Hermes update when older than the contract"). A nightly CI job notices each new hermes-agent tag and checks it
   twice: a contract diff against the methods and params Talaria actually calls (generated tables plus the raw
@@ -76,6 +66,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Privacy permissions in Talaria terminals (requested 2026-12-04, ADR 0011 amendment): a bundled Talaria runs its terminal host from its own copy, launched by macOS, so programs keep Talaria's grants after a quit or update; several hosts run at once and an old one goes when its last terminal ends.
 - ESP Buddy faces as icons (requested 2026-12-05, ADR 0017 amendment): a session or terminal with a character shows its face in place of the usual icon, in the sidebar, headers and the phone's lists; made safely from the saved pictures, the usual icon on any failure.
 - Interactive artifacts (requested 2026-12-05, ADR 0016 amendment): a page saves the user's ticks and edits to its data through `window.talaria.update`; agents change data with `artifact_patch_data` and see `user_changes`, and a whole replacement cannot undo unread user changes; pages may declare actions that start a background session after the user allows the artifact (capped, logged); ⋯ → Activity lists every data change and run; every Hermes session and scheduled task gets a short note on artifacts and an `artifact_guide` tool.
 - Project icons from about 2,700 (all of Lucide and Font Awesome Free's brand logos), searched in a popover from the project's icon, with Hermes Desktop's closest written to Hermes; the project ⋯ menu and the popover close on a click away (requested 2026-12-05).

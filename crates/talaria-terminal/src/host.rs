@@ -215,10 +215,21 @@ fn connection(reg: &Arc<Registry>, stream: UnixStream) -> io::Result<()> {
             {
                 let mut watchers = reg.watchers.lock().unwrap();
                 tx.send(reg.list_line()).ok();
-                watchers.push(tx);
+                watchers.push(tx.clone());
             }
+            // The app hanging up ends the watch at once (an empty line stops it): otherwise only the next
+            // change would notice, and a host with no terminals has none, so it would never idle out.
+            std::thread::spawn(move || {
+                use std::io::Read;
+                let mut buf = [0u8; 256];
+                while matches!(r.get_mut().read(&mut buf), Ok(n) if n > 0) {}
+                let _ = tx.send(String::new());
+            });
             let _live = Live::new(reg);
             for line in rx {
+                if line.is_empty() {
+                    break;
+                }
                 w.write_all(line.as_bytes())?;
                 w.write_all(b"\n")?;
                 w.flush()?;
@@ -415,7 +426,8 @@ fn open(
     cmd.env("COLORTERM", "truecolor");
     cmd.env("TERM_PROGRAM", "Talaria");
     let n = reg.next.fetch_add(1, Ordering::SeqCst);
-    let id = format!("{:x}-{n}", now_secs());
+    // The process id too: two hosts can run at once (ADR 0011 amendment), each counting from 0.
+    let id = format!("{:x}-{:x}-{n}", now_secs(), std::process::id());
     // Lets Claude Code's hooks say which pane they are in (ADR 0017).
     cmd.env("TALARIA_PANE", &id);
     // Not this host's own business, nor Rex's: a shell here is not in a Rex pane.
