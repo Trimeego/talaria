@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+## 0.1.12 · 2026-12-05
+
+Talaria on your phone, and thousands of project icons.
+
 ### New
 
 - **Thousands of project icons.** Click a project's icon to search about 2,700 icons and brand logos by name or keyword ("database", "deploy", "github"). Hermes Desktop shows its closest match. <!-- rocket -->
