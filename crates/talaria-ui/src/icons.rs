@@ -1,8 +1,17 @@
 //! Icons: Lucide SVGs (ISC, `assets/icons/LICENSE-lucide`) compiled into the binary and drawn tinted
 //! by gpui. Hermes Desktop names project icons with VS Code codicon names; [`project_icon`] maps
 //! those to the Lucide icon that looks the same, so a project shows the same picture in both apps.
+//! A project can also wear anything in [`CATALOG`]: all of Lucide and Font Awesome Free's brand
+//! logos (CC BY 4.0, `assets/icons/LICENSE-fontawesome`), searched by name and keyword.
 
 use std::borrow::Cow;
+use std::sync::LazyLock;
+
+use talaria_core::icon_catalog::Catalog;
+
+/// Every icon a project can wear (`scripts/icon-catalog.py` makes the file).
+pub static CATALOG: LazyLock<Catalog<'static>> =
+    LazyLock::new(|| Catalog::parse(include_str!("../assets/icons/catalog.tsv")));
 
 use gpui::{px, svg, AssetSource, Hsla, SharedString, Styled, Svg};
 
@@ -95,7 +104,7 @@ icons!(
 
 /// Whether an icon name is bundled (a saved choice this build does not know draws nothing).
 pub fn is_icon(name: &str) -> bool {
-    ICONS.iter().any(|(k, _)| *k == name)
+    ICONS.iter().any(|(k, _)| *k == name) || CATALOG.get(name).is_some()
 }
 
 /// The app's assets: `icons/<name>.svg`.
@@ -106,9 +115,13 @@ impl AssetSource for Assets {
         let name = path
             .strip_prefix("icons/")
             .and_then(|p| p.strip_suffix(".svg"));
-        Ok(name
-            .and_then(|n| ICONS.iter().find(|(k, _)| *k == n))
-            .map(|(_, bytes)| Cow::Borrowed(*bytes)))
+        Ok(name.and_then(|n| {
+            ICONS
+                .iter()
+                .find(|(k, _)| *k == n)
+                .map(|(_, bytes)| Cow::Borrowed(*bytes))
+                .or_else(|| CATALOG.get(n).map(|e| Cow::Borrowed(e.svg.as_bytes())))
+        }))
     }
 
     fn list(&self, path: &str) -> gpui::Result<Vec<SharedString>> {
@@ -153,7 +166,7 @@ pub const PROJECT_ICONS: &[(&str, &str)] = &[
     ("database", "database"),
     ("package", "package"),
     ("book", "book"),
-    ("organization", "building-2"),
+    ("organization", "building-complex"),
     ("bug", "bug"),
     ("shield", "shield"),
     ("key", "key-round"),
@@ -168,6 +181,18 @@ pub fn project_icon(codicon: Option<&str>) -> &'static str {
     codicon
         .and_then(|c| PROJECT_ICONS.iter().find(|(k, _)| *k == c))
         .map_or("folder", |(_, v)| v)
+}
+
+/// What a project shows: the icon chosen in Talaria while Hermes still holds what was written
+/// with it, else Hermes's own codicon drawn as Lucide.
+pub fn project_picture(
+    state: &talaria_core::app::AppState,
+    p: &talaria_core::projects::ProjectSummary,
+) -> String {
+    state
+        .own_icon(p)
+        .filter(|n| is_icon(n))
+        .map_or_else(|| project_icon(p.icon.as_deref()).to_owned(), str::to_owned)
 }
 
 #[cfg(test)]
@@ -196,5 +221,16 @@ mod tests {
         assert_eq!(project_icon(Some("no-such-codicon")), "folder");
         assert_eq!(project_icon(None), "folder");
         assert!(Assets.load("icons/../secret.svg").unwrap().is_none());
+        // The catalog: all of Lucide (the hand-listed ones too) and the brand logos.
+        assert!(CATALOG.len() > 2500, "{}", CATALOG.len());
+        assert!(is_icon("fa-github") && is_icon("rocket"));
+        for (_, lucide) in PROJECT_ICONS {
+            assert!(
+                CATALOG.get(lucide).is_some(),
+                "{lucide} is not in the catalog"
+            );
+        }
+        let svg = Assets.load("icons/fa-docker.svg").unwrap().unwrap();
+        assert!(svg.starts_with(b"<svg") && svg.windows(12).any(|w| w == b"Font Awesome"));
     }
 }

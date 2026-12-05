@@ -8,11 +8,16 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 - **Talaria on the phone, next steps** (ADR 0019): alerts, Android, making and editing scheduled tasks, live tiles for
   split terminals' other panes, TestFlight. Toolbar care stays a rule: buttons on one centre line, evenly spaced, icons
   in line with the content's edges, 44 pt touch targets, each checked with a screenshot.
-- **Privacy permissions after an update** (requested 2026-12-04): the terminal host outlives an update, so its
-  running code no longer matches the app on disk (`codesign -v <pid>` says so) and macOS seems to refuse what the
-  user allowed Talaria (Screen Recording), asking again each time a program in a terminal needs it. Closing every
-  terminal, so a new host starts, should clear it. Find a way that keeps terminals running, or at least say so
-  after an update.
+- **Privacy permissions in Talaria terminals** (requested 2026-12-04; cause found by a test on 2026-12-04): macOS
+  credits a program to the "responsible" process its launch chain inherited. The host's is the Talaria window that
+  started it, so once that window quits (any quit or update), each program in a terminal is credited to itself and
+  Talaria's grants (Screen Recording) stop applying. A host macOS launches itself (`open -n Talaria.app --args
+  terminal-host`) is its own responsible process and its terminals got the grant, also from a copy of the app
+  elsewhere on disk; but replacing that copy on disk while the host ran (as an update does) broke it again.
+  Plan: run the host from a copy of the app kept per version outside the bundle (Orca does this with a
+  `terminal-host-<hash>/app.noindex/` folder), launched by macOS, never replaced while it runs; a new version's
+  terminals go to a new host, and the old one stays until its last terminal ends (the app talks to both), then its
+  copy is removed. That also ends the old-host limits on the phone (live tiles, phone-sized note).
 - **Offer a Hermes update, only to versions validated against Talaria** (requested 2026-12-03; replaces "offer a
   Hermes update when older than the contract"). A nightly CI job notices each new hermes-agent tag and checks it
   twice: a contract diff against the methods and params Talaria actually calls (generated tables plus the raw
@@ -71,6 +76,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Project icons from about 2,700 (all of Lucide and Font Awesome Free's brand logos), searched in a popover from the project's icon, with Hermes Desktop's closest written to Hermes; the project ⋯ menu and the popover close on a click away (requested 2026-12-05).
 - Talaria on the phone, first version (requested 2026-12-04, ADR 0019): an iPhone app (and one iPad screen) paired by QR code over Tailscale built into both ends: needs-you first, projects, sessions, live terminals that reshape to the phone (tap to type), artifacts, new work, scheduled tasks, photos and files, Face ID; "Available on the go" and removing a phone on Settings → Phone. Also fixes a page script in an artifact making WebKit connect to a link's host.
 - The window opens at the size and place it was left (requested 2026-12-04).
 - A change log people can read, shown as What's new (gear menu, About box) and used as release notes; the Projects heading goes back to all projects (requested 2026-12-04).

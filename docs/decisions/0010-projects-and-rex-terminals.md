@@ -159,3 +159,14 @@ project claims stay in Rex, as before. Home still offers no new terminals.
 The chevron on a project's row folds its card and opens it again; clicking the row still enters the project.
 Cards are open by default and the choice is saved per profile (`AppState.folded_projects`). A folded row shows
 a dot in the colour of whatever inside calls for the user.
+
+## Amendment (2026-12-05): any icon, searched
+
+A project's icon was one of the 28 codicons Hermes Desktop offers. Now it can be any of Lucide's icons or Font
+Awesome Free's brand logos (`talaria_core::icon_catalog`, one catalog file made by `scripts/icon-catalog.py`;
+the logos are CC BY 4.0 and keep their attribution comment), searched by name and keyword in a popover opened
+from the project's icon or "Appearance…" in its menu. Hermes's record stays readable by Desktop: a pick
+Desktop cannot draw is kept by Talaria (`AppState.project_icons`, per profile, by project id, re-keyed when an
+edit adopts a folder group) and Hermes gets Desktop's closest codicon (most shared search words, else none).
+Talaria shows its pick only while Hermes still holds the codicon written with it, so a change made in Desktop
+wins. The phone still draws a tinted folder.

@@ -320,6 +320,7 @@ impl Hub {
                 s.cards_seeded = ps.cards_seeded;
                 s.hidden_groups = ps.hidden_groups;
                 s.folded_projects = ps.folded_projects;
+                s.project_icons = ps.project_icons;
                 s.models = ps.models;
                 s.unseen = ps.unseen;
                 s.reply_counts = ps.reply_counts;
@@ -1691,6 +1692,7 @@ async fn project_call_adopting(
             .map(str::to_owned);
         if let Some(new_id) = new_id {
             let _ = ui.send(UiUpdate::new(move |s| {
+                s.rekey_project(&old, &new_id);
                 if s.entered_project.as_deref() == Some(old.as_str()) {
                     s.enter_project(Some(new_id));
                 }
@@ -2632,6 +2634,39 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             project_call(sup, &ui, "projects.create", call).await
         }
         Action::EditProject { project, edit } => {
+            if let Some((method, call)) = talaria_core::projects::edit_call(&project, &edit) {
+                let adopted = project.is_auto.then(|| project.id.clone());
+                project_call_adopting(sup, &ui, method, call, adopted).await
+            }
+        }
+        Action::SetProjectIcon {
+            project,
+            own,
+            codicon,
+        } => {
+            let (id, written) = (project.id.clone(), codicon.clone());
+            let _ = ui.send(UiUpdate::new(move |s| {
+                match own {
+                    Some(icon) => {
+                        let hermes = written.clone();
+                        s.project_icons.insert(
+                            id.clone(),
+                            talaria_core::icon_catalog::ProjectIcon { icon, hermes },
+                        );
+                    }
+                    None => {
+                        s.project_icons.remove(&id);
+                    }
+                }
+                // Shown at once; the refresh after the call confirms it.
+                for p in s.projects.iter_mut().flatten().filter(|p| p.id == id) {
+                    p.icon = written.clone();
+                }
+            }));
+            let edit = talaria_core::projects::ProjectEdit {
+                icon: Some(codicon),
+                ..Default::default()
+            };
             if let Some((method, call)) = talaria_core::projects::edit_call(&project, &edit) {
                 let adopted = project.is_auto.then(|| project.id.clone());
                 project_call_adopting(sup, &ui, method, call, adopted).await

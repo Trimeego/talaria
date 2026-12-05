@@ -17,7 +17,12 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ### New
 
+- **Thousands of project icons.** Click a project's icon to search about 2,700 icons and brand logos by name or keyword ("database", "deploy", "github"). Hermes Desktop shows its closest match. <!-- rocket -->
 - **Talaria on your phone.** See what needs you, talk to your sessions, use your terminals and start new work from an iPhone, wherever you are. Turn it on in Settings → Phone. The iPhone app is in testing. <!-- smartphone -->
+
+### Better
+
+- **Menus close when you click away.** A project's ⋯ menu and its icon picker close as soon as you click anywhere else. <!-- x -->
 
 ### Fixed
 

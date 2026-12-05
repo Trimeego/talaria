@@ -112,6 +112,7 @@ impl Root {
             || self.artifact_menu
             || self.toast.is_some()
             || self.session_menu_open.is_some()
+            || self.project_appearance.is_some()
         // Not `picker_for`: a model picker is drawn in its own session, never over an artifact, and one left
         // open there kept every artifact blank.
     }

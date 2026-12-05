@@ -67,6 +67,19 @@ fn demo_projects(s: &mut talaria_core::app::AppState) {
     if std::env::var_os("TALARIA_DEMO_HIDDEN").is_some() {
         s.hidden_groups.insert("/Users/demo/notes".into());
     }
+    // `TALARIA_DEMO_OWN_ICON=<name>`: Kraft wears an icon Hermes Desktop cannot draw (Atlas too, so
+    // the picker's "In use" row shows), with Desktop's closest kept in Hermes.
+    if let Ok(icon) = std::env::var("TALARIA_DEMO_OWN_ICON") {
+        use talaria_core::icon_catalog::ProjectIcon;
+        let own = |icon: &str, hermes: &str| ProjectIcon {
+            icon: icon.to_owned(),
+            hermes: Some(hermes.to_owned()),
+        };
+        s.project_icons
+            .insert("p_kraft".into(), own(&icon, "rocket"));
+        s.project_icons
+            .insert("p_atlas".into(), own("satellite-dish", "globe"));
+    }
     s.set_projects(&json!({ "active_id": "p_kraft", "projects": [
         node("p_kraft", "Kraft", json!("rocket"), json!("hsl(210 70% 60%)"), false, 6,
              json!([sess("ask", "Add retry to the uploader", 9.0), sess("bad", "Fix flaky CI test", 8.0),

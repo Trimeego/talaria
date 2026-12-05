@@ -222,6 +222,12 @@ pub struct Root {
     /// A masked field: what is typed goes to Hermes on Save and is cleared at once.
     provider_key_box: Entity<Composer>,
     provider_filter_box: Entity<Composer>,
+    /// Searches the icon catalog in a project's icon popover.
+    project_icon_box: Entity<Composer>,
+    /// The icon under the pointer in that popover, named under its grid.
+    icon_hover: Option<String>,
+    /// A menu or popover a click outside just closed (`menu:<id>`, `icon:<id>`), and when.
+    outside_closed: Option<(String, std::time::Instant)>,
     lane_branch_box: Entity<Composer>,
     new_lanes: Vec<NewLane>,
     /// The lane (its folder) whose Remove worktree was clicked once.
@@ -386,6 +392,23 @@ impl Root {
         let lane_branch_box = cx.new(|cx| Composer::new(cx, "Branch, e.g. feature/retry"));
         let provider_key_box = cx.new(|cx| Composer::new(cx, "Paste the API key").secret());
         let provider_filter_box = cx.new(|cx| Composer::new(cx, "Name, e.g. openai"));
+        let project_icon_box = cx.new(|cx| {
+            let mut c = Composer::new(
+                cx,
+                &format!("Search {} icons and logos", {
+                    let n = crate::icons::CATALOG.len();
+                    if n >= 1000 {
+                        format!("{},{:03}", n / 1000, n % 1000)
+                    } else {
+                        n.to_string()
+                    }
+                }),
+            );
+            if let Ok(q) = std::env::var("TALARIA_DEMO_ICON_SEARCH") {
+                c.set_text(&q, cx);
+            }
+            c
+        });
         let search_box = cx.new(|cx| Composer::new(cx, "Search sessions"));
         // `TALARIA_DEMO_SEARCH`: the box shows the demo's query.
         if let Ok(q) = std::env::var("TALARIA_DEMO_SEARCH") {
@@ -536,6 +559,23 @@ impl Root {
                 }
             }),
         );
+        subs.push(cx.subscribe(
+            &project_icon_box,
+            |this, _, ev: &ComposerEvent, cx| match ev {
+                ComposerEvent::Changed(_) => cx.notify(),
+                ComposerEvent::Submit(_) => this.pick_first_icon(cx),
+                // Esc clears the search first, then closes.
+                ComposerEvent::Interrupt => {
+                    if this.project_icon_box.read(cx).text().is_empty() {
+                        this.project_appearance = None;
+                    } else {
+                        this.project_icon_box.update(cx, |c, cx| c.clear(cx));
+                    }
+                    cx.notify();
+                }
+                _ => {}
+            },
+        ));
         subs.push(cx.subscribe(
             &provider_key_box,
             |this, _, ev: &ComposerEvent, cx| match ev {
@@ -692,13 +732,12 @@ impl Root {
             // `TALARIA_DEMO_MENU=project` opens the first demo project's editor, for screenshots;
             // `TALARIA_DEMO_MENU=folder` the demo folder group's.
             project_menu: match std::env::var("TALARIA_DEMO_MENU").as_deref() {
-                Ok("project") => Some("p_kraft".to_owned()),
+                Ok("project") => Some(demo_project()),
                 Ok("folder") => Some("/Users/demo/notes".to_owned()),
                 _ => None,
             },
             // `TALARIA_DEMO_MENU=project` with `TALARIA_DEMO_APPEARANCE=1` also opens Appearance.
-            project_appearance: std::env::var_os("TALARIA_DEMO_APPEARANCE")
-                .map(|_| "p_kraft".to_owned()),
+            project_appearance: std::env::var_os("TALARIA_DEMO_APPEARANCE").map(|_| demo_project()),
             project_renaming: None,
             lane_form: None,
             provider_key_for: None,
@@ -706,6 +745,9 @@ impl Root {
             install_plan: std::env::var("TALARIA_DEMO_INSTALL").as_deref() == Ok("plan"),
             provider_key_box,
             provider_filter_box,
+            project_icon_box,
+            icon_hover: None,
+            outside_closed: None,
             lane_branch_box,
             new_lanes: Vec::new(),
             confirm_lane_remove: None,
@@ -3752,4 +3794,10 @@ mod follow_tests {
         assert!(!super::follows_end(2000., 0.), "scrolled to the top");
         assert!(!super::follows_end(2000., -1000.), "halfway up");
     }
+}
+
+/// The demo project whose editor `TALARIA_DEMO_MENU=project` opens: Kraft, or
+/// `TALARIA_DEMO_PROJECT=<id>` (Atlas, `p_atlas`, sits higher, so its whole Appearance fits).
+fn demo_project() -> String {
+    std::env::var("TALARIA_DEMO_PROJECT").unwrap_or_else(|_| "p_kraft".to_owned())
 }

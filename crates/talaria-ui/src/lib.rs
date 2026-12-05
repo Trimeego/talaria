@@ -315,6 +315,13 @@ pub enum Action {
         project: talaria_core::projects::ProjectSummary,
         edit: talaria_core::projects::ProjectEdit,
     },
+    /// Set a project's icon from the whole catalog: `own` is a pick Hermes Desktop cannot draw
+    /// (kept by Talaria), `codicon` what Hermes's record gets (Desktop's closest; None clears it).
+    SetProjectIcon {
+        project: talaria_core::projects::ProjectSummary,
+        own: Option<String>,
+        codicon: Option<String>,
+    },
     /// Remove a project's record. Its folders and sessions are kept.
     DeleteProject {
         id: String,

@@ -16,6 +16,7 @@ pub mod editor;
 pub mod guide;
 pub mod hermes_install;
 pub mod highlight;
+pub mod icon_catalog;
 pub mod job_cards;
 pub mod machines;
 pub mod manage;

@@ -368,6 +368,9 @@ pub struct AppState {
     pub models: crate::models::Selectable,
     /// Projects whose card the user folded in the overview (saved per profile; open by default).
     pub folded_projects: std::collections::BTreeSet<String>,
+    /// Icons chosen in Talaria that Hermes Desktop cannot draw, by project id (saved per profile;
+    /// `icon_catalog::ProjectIcon`).
+    pub project_icons: std::collections::BTreeMap<String, crate::icon_catalog::ProjectIcon>,
     /// The hidden folder groups Hermes listed in the last tree, for the "hidden folders" line that
     /// shows them again. Never in `projects`.
     pub hidden_projects: Vec<crate::projects::ProjectSummary>,
@@ -452,6 +455,7 @@ impl AppState {
             cards_seeded: false,
             hidden_groups: Default::default(),
             folded_projects: Default::default(),
+            project_icons: Default::default(),
             models: Default::default(),
             hidden_projects: Vec::new(),
             unseen: Default::default(),
@@ -513,6 +517,24 @@ impl AppState {
             self.enter_project(None);
         }
         true
+    }
+
+    /// The icon chosen in Talaria for `p`, while Hermes still holds the codicon written with it.
+    pub fn own_icon(&self, p: &crate::projects::ProjectSummary) -> Option<&str> {
+        self.project_icons
+            .get(&p.id)
+            .filter(|i| i.hermes == p.icon)
+            .map(|i| i.icon.as_str())
+    }
+
+    /// What was keyed by a folder group's id follows it when an edit adopts it as a project.
+    pub fn rekey_project(&mut self, old: &str, new: &str) {
+        if let Some(i) = self.project_icons.remove(old) {
+            self.project_icons.insert(new.to_owned(), i);
+        }
+        if self.folded_projects.remove(old) {
+            self.folded_projects.insert(new.to_owned());
+        }
     }
 
     /// Folds a project's card in the overview, or opens it again.
@@ -836,6 +858,7 @@ impl AppState {
                     cards_seeded: self.cards_seeded,
                     hidden_groups: self.hidden_groups.clone(),
                     folded_projects: self.folded_projects.clone(),
+                    project_icons: self.project_icons.clone(),
                     models: self.models.clone(),
                     unseen: self.unseen.clone(),
                     reply_counts: self.reply_counts.clone(),

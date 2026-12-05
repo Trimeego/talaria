@@ -670,11 +670,12 @@ impl Root {
         .detach();
     }
 
-    fn glyph(p: &ProjectSummary) -> &'static str {
-        if p.is_home {
-            "house"
-        } else {
-            project_icon(p.icon.as_deref())
+    fn glyph(&self, p: &ProjectSummary, cx: &Context<Self>) -> String {
+        let state = &self.model.read(cx).state;
+        match state.own_icon(p) {
+            Some(_) => crate::icons::project_picture(state, p),
+            None if p.is_home => "house".to_owned(),
+            None => project_icon(p.icon.as_deref()).to_owned(),
         }
     }
 
@@ -705,7 +706,7 @@ impl Root {
             .items_center()
             .gap_2()
             .hover(|d| d.bg(THEME.panel))
-            .child(icon(Self::glyph(p), 14., tint(p.color.as_deref())))
+            .child(self.project_icon_cell(p, 14., cx))
             .child(
                 div()
                     .flex_1()
@@ -856,6 +857,9 @@ impl Root {
     }
 
     fn toggle_project_menu(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.just_closed(&format!("menu:{id}")) {
+            return;
+        }
         self.project_menu = if self.project_menu.as_deref() == Some(id) {
             None
         } else {
@@ -1067,22 +1071,12 @@ impl Root {
                 cx.notify();
             }),
         )];
-        let showing_looks = self.project_appearance.as_deref() == Some(p.id.as_str());
         let looks_id = p.id.clone();
         own.push(Item::new(
             format!("pap-{}", p.id),
-            if showing_looks {
-                "Hide appearance"
-            } else {
-                "Appearance…"
-            },
-            cx.listener(move |this, _, _, cx| {
-                this.project_appearance = if this.project_appearance.as_deref() == Some(&looks_id) {
-                    None
-                } else {
-                    Some(looks_id.clone())
-                };
-                cx.notify();
+            "Appearance…",
+            cx.listener(move |this, _, window, cx| {
+                this.toggle_icon_popover(&looks_id, window, cx);
             }),
         ));
         if !p.is_auto {
@@ -1150,12 +1144,20 @@ impl Root {
                 }),
             ));
         }
-        let mut project = Section::new(Some("Project"), own);
-        if showing_looks {
-            project.extra = Some(self.appearance_pickers(p).into_any_element());
-        }
-        sections.push(project);
-        panel(0., sections).into_any_element()
+        sections.push(Section::new(Some("Project"), own));
+        let id = p.id.clone();
+        // A click anywhere else closes it.
+        div()
+            .child(panel(0., sections))
+            .on_mouse_down_out(cx.listener(move |this, _, _, cx| {
+                if this.project_menu.as_deref() == Some(id.as_str()) {
+                    this.project_menu = None;
+                    this.confirm_project_delete = None;
+                    this.outside_closed = Some((format!("menu:{id}"), std::time::Instant::now()));
+                    cx.notify();
+                }
+            }))
+            .into_any_element()
     }
 
     /// The project's tool section: its actions once its program is pinned, else the copies found
@@ -1475,54 +1477,332 @@ impl Root {
         )
     }
 
-    /// Hermes Desktop's icons and colours for a project.
-    fn appearance_pickers(&self, p: &ProjectSummary) -> gpui::Div {
-        let edit = |project: &ProjectSummary, e: talaria_core::projects::ProjectEdit| {
+    /// A project's icon in its row or title: a click opens the icon and colour popover (not for
+    /// Home, which Hermes keeps no record for).
+    fn project_icon_cell(
+        &self,
+        p: &ProjectSummary,
+        size: f32,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let glyph = icon(&self.glyph(p, cx), size, tint(p.color.as_deref()));
+        if p.is_home {
+            return glyph.into_any_element();
+        }
+        let open = self.project_appearance.as_deref() == Some(p.id.as_str());
+        let id = p.id.clone();
+        div()
+            .id(SharedString::from(format!("proj-icon-{}", p.id)))
+            .flex_none()
+            .cursor_pointer()
+            .rounded_sm()
+            .tooltip(tip("Appearance"))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.toggle_icon_popover(&id, window, cx);
+            }))
+            .child(glyph)
+            .when(open, |d| d.child(self.icon_popover(p, cx)))
+            .into_any_element()
+    }
+
+    /// Opens a project's icon and colour popover, or closes it.
+    pub(super) fn toggle_icon_popover(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.just_closed(&format!("icon:{id}")) {
+            return;
+        }
+        self.project_menu = None;
+        self.icon_hover = None;
+        if self.project_appearance.as_deref() == Some(id) {
+            self.project_appearance = None;
+        } else {
+            self.project_appearance = Some(id.to_owned());
+            self.project_icon_box.update(cx, |c, cx| {
+                c.clear(cx);
+                c.focus(window);
+            });
+        }
+        cx.notify();
+    }
+
+    /// Whether a click outside just closed `key` (the press that closed a menu or popover must not
+    /// open it again when it lands on the button that toggles it).
+    pub(super) fn just_closed(&mut self, key: &str) -> bool {
+        let hit = self.outside_closed.as_ref().is_some_and(|(k, at)| {
+            k == key && at.elapsed() < std::time::Duration::from_millis(500)
+        });
+        self.outside_closed = None;
+        hit
+    }
+
+    /// Picks the best match for the search (Return in the popover's field), then closes it.
+    pub(super) fn pick_first_icon(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.project_appearance.clone() else {
+            return;
+        };
+        let query = self.project_icon_box.read(cx).text().trim().to_owned();
+        let (hits, _) = crate::icons::CATALOG.search(&query, 1);
+        let project = self
+            .model
+            .read(cx)
+            .state
+            .all_projects()
+            .into_iter()
+            .find(|p| p.id == id)
+            .cloned();
+        if let (Some(name), Some(project)) = (hits.first(), project) {
+            let (own, codicon) = icon_choice(Some(name));
+            self.model.read(cx).dispatch(Action::SetProjectIcon {
+                project,
+                own,
+                codicon,
+            });
+            self.project_appearance = None;
+        }
+        cx.notify();
+    }
+
+    /// The icon and colour popover: the project as it looks, a search over every icon, the grid
+    /// (only rows in view are drawn), the name of the icon under the pointer, then colours.
+    fn icon_popover(&self, p: &ProjectSummary, cx: &mut Context<Self>) -> AnyElement {
+        use crate::icons::{project_picture, PROJECT_ICONS};
+        use talaria_core::icon_catalog::{label, BRAND};
+        let state = &self.model.read(cx).state;
+        let own = state.own_icon(p).is_some();
+        let desktop = p
+            .icon
+            .as_deref()
+            .and_then(|c| PROJECT_ICONS.iter().find(|(k, _)| *k == c))
+            .map(|(_, l)| *l);
+        let current: Option<String> = if own {
+            Some(project_picture(state, p))
+        } else {
+            desktop.map(str::to_owned)
+        };
+        // This project's own pick first, then those other projects wear, to reuse.
+        let mut in_use: Vec<String> = state
+            .all_projects()
+            .iter()
+            .filter(|q| q.id != p.id)
+            .filter_map(|q| state.own_icon(q).map(str::to_owned))
+            .collect();
+        in_use.sort();
+        in_use.dedup();
+        if let Some(mine) = own.then(|| current.clone()).flatten() {
+            in_use.retain(|n| *n != mine);
+            in_use.insert(0, mine);
+        }
+        let query = self.project_icon_box.read(cx).text().trim().to_owned();
+        let rows = std::rc::Rc::new(icon_rows(&query, in_use));
+        let colour = tint(p.color.as_deref());
+        let ink: gpui::Hsla = gpui::Hsla::from(THEME.text).opacity(0.85);
+        let named = |n: &str| {
+            if n == NONE_CELL {
+                "No icon".to_owned()
+            } else if n.starts_with(BRAND) {
+                format!("{} · Font Awesome", label(n))
+            } else {
+                format!("{} · Lucide", label(n))
+            }
+        };
+
+        // The project as it looks, and what Hermes Desktop shows when it cannot draw the pick.
+        let mut about = div().flex().flex_col().min_w_0().child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .truncate()
+                .child(p.name.clone()),
+        );
+        if own {
+            about = about.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(THEME.muted)
+                    .child("In Hermes Desktop:")
+                    .child(icon(desktop.unwrap_or("folder"), 11., THEME.muted))
+                    .child(desktop.map_or("Folder".to_owned(), |l| {
+                        let t = label(l);
+                        let mut c = t.chars();
+                        c.next().map_or(t.clone(), |f| {
+                            f.to_uppercase().collect::<String>() + c.as_str()
+                        })
+                    })),
+            );
+        }
+        let preview = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(icon(&self.glyph(p, cx), 20., colour))
+            .child(about);
+
+        let grid: AnyElement = if rows.is_empty() {
+            div()
+                .h(px(GRID_H))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_1()
+                .text_sm()
+                .child(
+                    div()
+                        .text_color(THEME.text)
+                        .child(format!("No icons match \u{201c}{query}\u{201d}.")),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(THEME.muted)
+                        .child("Try a broader word, like \u{201c}chart\u{201d}."),
+                )
+                .into_any_element()
+        } else {
+            let (model, project, root) = (self.model.clone(), p.clone(), cx.entity().downgrade());
+            let current = current.clone();
+            let rows = rows.clone();
+            gpui::uniform_list(
+                SharedString::from(format!("icon-grid-{}", p.id)),
+                rows.len(),
+                move |range, _, _| {
+                    range
+                        .map(|i| match &rows[i] {
+                            IconRow::Head(t) => div()
+                                .h(px(ROW_H))
+                                .flex()
+                                .items_end()
+                                .pb(px(4.))
+                                .text_xs()
+                                .text_color(THEME.muted)
+                                .child(t.clone())
+                                .into_any_element(),
+                            IconRow::Cells(names) => {
+                                // A list row is measured at its content: give it the grid's width.
+                                let mut row =
+                                    div().w(px(GRID_W)).h(px(ROW_H)).flex().justify_between();
+                                for n in names {
+                                    let on = match current.as_deref() {
+                                        Some(c) => c == n,
+                                        None => n == NONE_CELL,
+                                    };
+                                    let (model, project, root) =
+                                        (model.clone(), project.clone(), root.clone());
+                                    let (pick, hover) = (n.clone(), n.clone());
+                                    let glyph = if n == NONE_CELL {
+                                        icon("ban", 15., THEME.muted)
+                                    } else if n.starts_with(BRAND) {
+                                        icon(n, 14., if on { colour.into() } else { ink })
+                                    } else {
+                                        icon(n, 16., if on { colour.into() } else { ink })
+                                    };
+                                    row = row.child(
+                                        div()
+                                            .id(SharedString::from(format!("ic-{n}")))
+                                            .w(px(ROW_H))
+                                            .h(px(ROW_H))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .rounded_md()
+                                            .cursor_pointer()
+                                            .when(on, |d| {
+                                                d.bg(gpui::Hsla::from(THEME.text).opacity(0.15))
+                                            })
+                                            .hover(|d| {
+                                                d.bg(gpui::Hsla::from(THEME.text).opacity(0.08))
+                                            })
+                                            .child(glyph)
+                                            .on_hover(move |inside, _, cx| {
+                                                let n = hover.clone();
+                                                let inside = *inside;
+                                                let _ = root.update(cx, |r, cx| {
+                                                    if inside {
+                                                        r.icon_hover = Some(n);
+                                                    } else if r.icon_hover.as_deref()
+                                                        == Some(n.as_str())
+                                                    {
+                                                        r.icon_hover = None;
+                                                    }
+                                                    cx.notify();
+                                                });
+                                            })
+                                            .on_click(move |_, _, cx| {
+                                                cx.stop_propagation();
+                                                let name =
+                                                    (pick != NONE_CELL).then_some(pick.as_str());
+                                                let (own, codicon) = icon_choice(name);
+                                                model.read(cx).dispatch(Action::SetProjectIcon {
+                                                    project: project.clone(),
+                                                    own,
+                                                    codicon,
+                                                });
+                                            }),
+                                    );
+                                }
+                                // Short rows keep the columns.
+                                for _ in names.len()..COLS {
+                                    row = row.child(div().w(px(ROW_H)));
+                                }
+                                row.into_any_element()
+                            }
+                        })
+                        .collect()
+                },
+            )
+            .w(px(GRID_W))
+            .h(px(GRID_H))
+            .into_any_element()
+        };
+
+        let shown = self
+            .icon_hover
+            .clone()
+            .or_else(|| current.clone())
+            .map_or("No icon".to_owned(), |n| named(&n));
+        let hover_line = div()
+            .h(px(16.))
+            .text_xs()
+            .text_color(THEME.muted)
+            .truncate()
+            .child(shown);
+
+        // Colours: all on one row, the worn one ringed with a check.
+        let edit = |project: &ProjectSummary, color: Option<String>| {
             let (model, project) = (self.model.clone(), project.clone());
             move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
                 cx.stop_propagation();
                 model.read(cx).dispatch(Action::EditProject {
                     project: project.clone(),
-                    edit: e.clone(),
+                    edit: talaria_core::projects::ProjectEdit {
+                        color: Some(color.clone()),
+                        ..Default::default()
+                    },
                 })
             }
         };
-        let mut icons = div().flex().flex_wrap().gap_1();
-        for (codicon, lucide) in crate::icons::PROJECT_ICONS {
-            let on = p.icon.as_deref() == Some(*codicon);
-            icons = icons.child(
-                icon_button(format!("pi-{}-{codicon}", p.id), lucide, on)
-                    .size(px(26.))
-                    .tooltip(tip(codicon.to_string()))
-                    .on_click(edit(
-                        p,
-                        talaria_core::projects::ProjectEdit {
-                            icon: Some((!on).then(|| (*codicon).to_owned())),
-                            ..Default::default()
-                        },
-                    )),
-            );
-        }
-        let mut colours = div().flex().flex_wrap().gap(px(6.)).items_center().child(
+        let mut colours = div().flex().items_center().justify_between().child(
             div()
                 .id(SharedString::from(format!("pc-{}-none", p.id)))
                 .cursor_pointer()
                 .size(px(16.))
                 .rounded_full()
-                .border_1()
+                .border(px(if p.color.is_none() { 2. } else { 1.5 }))
                 .border_color(if p.color.is_none() {
                     THEME.text
                 } else {
                     THEME.muted
                 })
                 .tooltip(tip("No colour"))
-                .on_click(edit(
-                    p,
-                    talaria_core::projects::ProjectEdit {
-                        color: Some(None),
-                        ..Default::default()
-                    },
-                )),
+                .on_click(edit(p, None)),
         );
         for (i, c) in talaria_core::projects::swatches().into_iter().enumerate() {
             let on = p.color.as_deref() == Some(c.as_str());
@@ -1532,24 +1812,59 @@ impl Root {
                     .cursor_pointer()
                     .size(px(16.))
                     .rounded_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .bg(tint(Some(&c)))
-                    .when(on, |d| d.border_2().border_color(THEME.text))
-                    .on_click(edit(
-                        p,
-                        talaria_core::projects::ProjectEdit {
-                            color: Some(Some(c.clone())),
-                            ..Default::default()
-                        },
-                    )),
+                    .when(on, |d| {
+                        d.border_2().border_color(THEME.text).child(icon(
+                            "check",
+                            9.,
+                            gpui::white(),
+                        ))
+                    })
+                    .on_click(edit(p, Some(c.clone()))),
             );
         }
-        div()
+
+        let card = div()
+            .id("icon-popover")
+            .occlude()
+            .w(px(300.))
+            .p(px(12.))
             .flex()
             .flex_col()
-            .gap_2()
-            .pt_1()
-            .child(icons)
-            .child(colours)
+            .gap(px(8.))
+            .rounded_lg()
+            .bg(THEME.bg)
+            .border_1()
+            .border_color(THEME.border)
+            .shadow_lg()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                if let Some(id) = this.project_appearance.take() {
+                    this.outside_closed = Some((format!("icon:{id}"), std::time::Instant::now()));
+                    this.icon_hover = None;
+                    cx.notify();
+                }
+            }))
+            .child(preview)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .text_sm()
+                    .child(self.project_icon_box.clone()),
+            )
+            .child(grid)
+            .child(hover_line)
+            .child(colours);
+        gpui::deferred(
+            gpui::anchored()
+                .snap_to_window_with_margin(px(8.))
+                .child(div().pt(px(size_gap())).child(card)),
+        )
+        .with_priority(1)
+        .into_any_element()
     }
 
     fn project_error_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -1774,7 +2089,7 @@ impl Root {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(icon(Self::glyph(p), 16., tint(p.color.as_deref())))
+                    .child(self.project_icon_cell(p, 16., cx))
                     .child(
                         div()
                             .flex_1()
@@ -3039,4 +3354,66 @@ pub(super) fn ago(at: f64) -> String {
         3600..86400 => format!("{}h ago", s / 3600),
         _ => format!("{}d ago", s / 86400),
     }
+}
+
+/// Columns in the icon grid, its row height and its height (only rows in view are drawn).
+const COLS: usize = 9;
+const ROW_H: f32 = 30.;
+const GRID_H: f32 = 240.;
+/// The popover's inner width (300 pt less its 12 pt padding).
+const GRID_W: f32 = 276.;
+/// The grid's "No icon" cell.
+const NONE_CELL: &str = ":none";
+
+fn size_gap() -> f32 {
+    22.
+}
+
+#[derive(Clone)]
+enum IconRow {
+    Head(String),
+    Cells(Vec<String>),
+}
+
+/// The grid's rows: with no search, the icons in use and Hermes Desktop's own (after "No icon");
+/// with one, every match, icons then logos.
+fn icon_rows(query: &str, in_use: Vec<String>) -> Vec<IconRow> {
+    use crate::icons::{CATALOG, PROJECT_ICONS};
+    let mut rows = Vec::new();
+    let mut add = |head: String, names: Vec<String>| {
+        if names.is_empty() {
+            return;
+        }
+        rows.push(IconRow::Head(head));
+        for chunk in names.chunks(COLS) {
+            rows.push(IconRow::Cells(chunk.to_vec()));
+        }
+    };
+    if query.is_empty() {
+        add("In use".into(), in_use);
+        let mut shared = vec![NONE_CELL.to_owned()];
+        shared.extend(PROJECT_ICONS.iter().map(|(_, l)| (*l).to_owned()));
+        add("Also in Hermes Desktop".into(), shared);
+    } else {
+        let (hits, _) = CATALOG.search(query, usize::MAX);
+        let (logos, icons): (Vec<_>, Vec<_>) = hits
+            .into_iter()
+            .map(str::to_owned)
+            .partition(|n| n.starts_with(talaria_core::icon_catalog::BRAND));
+        add(format!("Icons \u{b7} {}", icons.len()), icons);
+        add(format!("Logos \u{b7} {}", logos.len()), logos);
+    }
+    rows
+}
+
+/// What picking `name` (None: no icon) sends: the pick Talaria keeps when Hermes Desktop cannot
+/// draw it, and the codicon Hermes's record gets (Desktop's own, or its closest).
+fn icon_choice(name: Option<&str>) -> (Option<String>, Option<String>) {
+    use crate::icons::{CATALOG, PROJECT_ICONS};
+    let Some(name) = name else {
+        return (None, None);
+    };
+    let codicon = CATALOG.closest(name, PROJECT_ICONS).map(str::to_owned);
+    let desktops = PROJECT_ICONS.iter().any(|(_, l)| *l == name);
+    ((!desktops).then(|| name.to_owned()), codicon)
 }
