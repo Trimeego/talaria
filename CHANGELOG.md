@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+## 0.1.13 · 2026-12-05
+
+Interactive artifacts, and your ESP Buddy characters as session icons.
+
 ### New
 
 - **Interactive artifacts.** Tick a box or change something in an artifact's page and it is saved, for you and for the agents that keep it up to date. Agents now change just what is new instead of rebuilding a page, and keep what you changed. <!-- layout-dashboard -->
