@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+## 0.1.16 · 2026-12-06
+
+Terminals in Home, and ⌘-click to open links and files from a terminal.
+
 ### New
 
 - **Terminals in Home.** Home's terminal button opens a shell or Claude Code in your home folder, for quick commands that belong to no project. On a remote profile it opens in your home folder on that Mac. <!-- house -->
