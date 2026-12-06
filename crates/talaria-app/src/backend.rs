@@ -1907,6 +1907,17 @@ async fn edit(sup: &Supervisor, ui: &Ui, id: &str, m: Mutation) -> Option<serde_
         }
         Err(e) => {
             tracing::warn!("edit: could not read the session: {e}");
+            // Said where it shows whatever is on screen: the session may not be (a row's menu), or may
+            // be gone (deleted elsewhere, so its row was stale; the fresh list drops it).
+            toast(
+                ui,
+                if is_gone(&e) {
+                    "That session is no longer in Hermes, so nothing was changed."
+                } else {
+                    "Hermes did not answer, so nothing was changed. Try again in a moment."
+                },
+            );
+            refresh_list(sup, ui).await;
             return None;
         }
     };
@@ -1966,9 +1977,31 @@ async fn edit(sup: &Supervisor, ui: &Ui, id: &str, m: Mutation) -> Option<serde_
                     .push_notice(&format!("Not changed: {m}"))
             }));
         }
-        MutateOutcome::Uncertain(e) => tracing::warn!("edit uncertain: {e}"),
+        MutateOutcome::Uncertain(e) => {
+            tracing::warn!("edit uncertain: {e}");
+            toast(
+                ui,
+                "Talaria could not tell whether that change was made. The list shows what Hermes holds now.",
+            );
+            // Its state only: a resume with rows would rebuild a live transcript mid-turn.
+            if let Ok(snap) = sup.session_state(id).await {
+                apply_snapshot_keeping_rows(ui, id, snap);
+            }
+            refresh_list(sup, ui).await;
+        }
     }
     None
+}
+
+/// Whether Hermes answered that the session does not exist.
+fn is_gone(e: &talaria_gateway::error::GatewayError) -> bool {
+    matches!(e, talaria_gateway::error::GatewayError::Rpc(r) if r.reason() == Some("not_found"))
+}
+
+/// Tells the user, in a toast, that something they did did not happen.
+fn toast(ui: &Ui, text: &str) {
+    let text = text.to_owned();
+    let _ = ui.send(UiUpdate::new(move |s| s.note = Some(text)));
 }
 
 /// Creates a session (in `cwd` when chosen), opens and selects it. Returns its id.
@@ -2089,6 +2122,10 @@ async fn create_session(
         }
         Err(e) => {
             tracing::warn!("session.create failed: {e}");
+            toast(
+                ui,
+                "Hermes did not start a new session. Try again in a moment.",
+            );
             None
         }
     }

@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+### Fixed
+
+- **Talaria says when something you did did not happen.** Renaming, pinning or archiving a session, or starting a new one, now shows a short note when Hermes did not do it or did not answer, and the list catches up with what Hermes holds, instead of silently changing nothing. <!-- inbox -->
+
 ## 0.1.14 · 2026-12-05
 
 Programs in Talaria terminals keep Talaria's permissions.

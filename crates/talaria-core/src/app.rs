@@ -340,6 +340,9 @@ pub struct AppState {
     pub session_usage: std::collections::HashMap<String, crate::usage::SessionUsage>,
     /// Text a command asked to put in a session's composer (`/undo`). The window takes it once.
     pub prefill: Option<(String, String)>,
+    /// A short note for the window to show once (a toast), whatever session is on screen: for an action
+    /// the user took that did not happen. Never transcript text, prompts or keys.
+    pub note: Option<String>,
     pub open: HashMap<String, SessionView>,
     /// Sessions looked at, the latest first (`release_idle`).
     recent: Vec<String>,
@@ -442,6 +445,7 @@ impl AppState {
             search: None,
             session_usage: Default::default(),
             prefill: None,
+            note: None,
             open: HashMap::new(),
             recent: Vec::new(),
             selected: None,

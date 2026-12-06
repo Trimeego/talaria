@@ -482,6 +482,10 @@ impl Root {
             if let Some((_, text)) = wanted {
                 this.composer.update(cx, |c, cx| c.set_text(&text, cx));
             }
+            // Something the user did did not happen (the backend says why).
+            if let Some(note) = model.update(cx, |m, _| m.state.note.take()) {
+                this.show_toast(note, None, cx);
+            }
             this.sync_menu(cx);
             cx.notify();
         })];
