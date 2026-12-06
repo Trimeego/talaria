@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+## 0.1.15 · 2026-12-06
+
+Terminals on your other Macs, and a note when something you did did not happen.
+
 ### New
 
 - **Terminals on your other Macs.** When Talaria is open on a Mac you added in Settings → Machines, that Mac's terminals show in its projects here. Open them, type in them, start new ones and end them, over the same SSH connection. <!-- terminal -->
