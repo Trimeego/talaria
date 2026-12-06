@@ -61,7 +61,7 @@ pub const TOPICS: &[Topic] = &[
     step("attention", "It tells you when it needs you", Spot::Sidebar, None,
         "A session or terminal waiting for your answer moves to Needs you at the top of the sidebar, and counts on the Dock icon. Green means it finished something you have not looked at."),
     step("terminals", "Terminals and Claude Code", Spot::Sidebar, None,
-        "Inside a project, the terminal button opens a shell or Claude Code in its folder. Terminals keep running when you quit Talaria, and stay listed until you end them."),
+        "Inside a project, the terminal button opens a shell or Claude Code in its folder; inside Home it opens one in your home folder, for quick commands that belong to no project. ⌘-click a link to open it in your browser, or a file to open it: text in your editor (Settings → Editor), a PDF in Preview, anything else in the Finder. Terminals keep running when you quit Talaria, and stay listed until you end them."),
     step("layout", "Side by side", Spot::Layout, None,
         "The layout button puts a terminal beside or under the conversation. ⌘B hides the sidebar."),
     step("scheduled", "Work on a schedule", Spot::Main, Some(Panel::Scheduled),

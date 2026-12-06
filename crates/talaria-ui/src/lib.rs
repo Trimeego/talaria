@@ -824,10 +824,20 @@ impl Model {
         cwd: Option<String>,
     ) {
         // A remote profile's terminal opens in Talaria on that Mac (ADR 0020), never in Rex here.
-        let remote = talaria_core::machines::split(&self.state.profile)
-            .1
-            .is_some();
-        let rex = rex && !remote && self.rex.available != Some(false);
+        let machine = talaria_core::machines::split(&self.state.profile).1;
+        let remote = machine.is_some();
+        // Home has no folder: its terminals start in the user's home folder, on the Mac the
+        // profile is on, for quick commands that belong to no project.
+        let cwd = cwd.or_else(|| {
+            if !project.is_home {
+                return None;
+            }
+            match machine {
+                Some(alias) => self.peers.by_alias.get(alias)?.home.clone(),
+                None => std::env::var("HOME").ok().filter(|h| h.starts_with('/')),
+            }
+        });
+        let rex = rex && !remote && !project.is_home && self.rex.available != Some(false);
         self.dispatch(Action::NewTerminal {
             project,
             claude,
@@ -1290,6 +1300,7 @@ mod pane_tests {
                 project: None,
                 profile: "default".into(),
             }],
+            home: Some("/Users/me".into()),
         };
         m.peers.by_alias.insert("lab".into(), peer);
         m.sync_panes();
@@ -1340,5 +1351,55 @@ mod pane_tests {
         assert_eq!(m.terminal, None);
         assert!(std::iter::from_fn(|| rx.try_recv().ok())
             .any(|d| matches!(d.action, Action::Select(ref id) if id == "s1")));
+
+        // From Home, with no folder chosen: that Mac's home folder.
+        m.open_terminal(
+            talaria_core::projects::empty_home(),
+            false,
+            None,
+            false,
+            None,
+        );
+        assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|d| matches!(
+            d.action,
+            Action::NewTerminal { embedded: true, cwd: Some(ref c), .. } if c == "/Users/me"
+        )));
+    }
+
+    /// Home's terminals start in the user's home folder, always in Talaria (a Rex terminal would
+    /// not come back to Home's card); a project's own folder is left to the backend.
+    #[test]
+    fn home_terminals_start_at_home() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut m = Model::new(tx);
+        m.rex.set_embedded(Default::default());
+        m.state.profile = "default".into();
+        let home = std::env::var("HOME").unwrap();
+        m.open_terminal(
+            talaria_core::projects::empty_home(),
+            true,
+            Some("rex-session".into()),
+            true,
+            None,
+        );
+        assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|d| matches!(
+            d.action,
+            Action::NewTerminal { embedded: true, reuse: None, claude: true, cwd: Some(ref c), .. }
+                if *c == home
+        )));
+
+        let project = talaria_core::projects::ProjectSummary {
+            id: "p_kraft".into(),
+            name: "Kraft".into(),
+            path: Some("/Users/me/kraft".into()),
+            ..talaria_core::projects::empty_home()
+        };
+        let project = talaria_core::projects::ProjectSummary {
+            is_home: false,
+            ..project
+        };
+        m.open_terminal(project, false, None, false, None);
+        assert!(std::iter::from_fn(|| rx.try_recv().ok())
+            .any(|d| matches!(d.action, Action::NewTerminal { cwd: None, .. })));
     }
 }

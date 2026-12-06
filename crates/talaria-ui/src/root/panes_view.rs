@@ -9,7 +9,7 @@ use talaria_core::panes::{Dir, Nav, Node, PaneTree, Path};
 use super::{sidebar_view::tip, Root};
 use crate::{
     icons::icon,
-    terminal_view::TerminalView,
+    terminal_view::{TerminalEvent, TerminalView},
     theme::{MONO, THEME},
 };
 
@@ -53,8 +53,65 @@ impl Root {
         let tv = TerminalView::new(pane.to_owned(), cx)?;
         // No observer: a view's own notify redraws it, without re-rendering everything around it.
         let v = cx.new(|_| tv);
+        // Ends with the view.
+        cx.subscribe(&v, |this, _, ev: &TerminalEvent, cx| {
+            this.terminal_event(ev, cx)
+        })
+        .detach();
         self.terminal_views.insert(pane.to_owned(), v.clone());
         Some(v)
+    }
+
+    /// What a terminal view asks for: ⌘-click opens what is under the pointer (a link in the browser,
+    /// a text file in the chosen editor, a PDF in Preview, anything else shown in the Finder). The
+    /// files of another Mac's terminal are not here: only its links open.
+    fn terminal_event(&mut self, ev: &TerminalEvent, cx: &mut Context<Self>) {
+        use talaria_core::terminal_links::{self, Target};
+        let TerminalEvent::CommandClick {
+            pane,
+            line,
+            col,
+            hyperlink,
+            pwd,
+        } = ev;
+        let remote = talaria_core::peers::machine_of(pane).map(str::to_owned);
+        // The shell's own report first, else the folder the terminal was opened in.
+        let cwd = pwd.clone().or_else(|| {
+            let (block, shown) = self.shown_pane(cx)?;
+            (shown == *pane)
+                .then(|| self.model.read(cx).any_terminal(&block)?.cwd.clone())
+                .flatten()
+        });
+        let (line, col, hyperlink) = (line.clone(), *col, hyperlink.clone());
+        let editor = self.model.read(cx).editor.program.clone();
+        let task = cx.background_executor().spawn(async move {
+            let target = if remote.is_some() {
+                hyperlink
+                    .as_deref()
+                    .or_else(|| terminal_links::word_at(&line, col))
+                    .and_then(terminal_links::url_in)
+                    .map(Target::Url)
+            } else {
+                let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                terminal_links::target_at(
+                    &line,
+                    col,
+                    hyperlink.as_deref(),
+                    cwd.as_deref().map(std::path::Path::new),
+                    home.as_deref(),
+                )
+            };
+            match target {
+                Some(t) => terminal_links::open(&t, editor.as_deref()).err(),
+                None => None,
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            if let Some(text) = task.await {
+                let _ = this.update(cx, |this, cx| this.show_toast(text, None, cx));
+            }
+        })
+        .detach();
     }
 
     /// Drops the views of terminals not on screen: each one attached keeps reading its terminal's

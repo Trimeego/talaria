@@ -2110,14 +2110,19 @@ impl Root {
                     )
                     .children(new_here)
                     .when(
-                        !p.is_home && p.path.is_some() && self.offers_terminals(cx),
+                        (p.is_home || p.path.is_some()) && self.offers_terminals(cx),
                         |d| {
                             let id = p.id.clone();
+                            let is_home = p.is_home;
                             let open = self.terminal_menu.as_deref() == Some(p.id.as_str());
                             d.child(
                                 icon_button("proj-new-terminal", "terminal", open)
                                     .size(px(20.))
-                                    .tooltip(tip("New terminal…"))
+                                    .tooltip(tip(if is_home {
+                                        "New terminal in your home folder…"
+                                    } else {
+                                        "New terminal…"
+                                    }))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.terminal_menu =
                                             if this.terminal_menu.as_deref() == Some(id.as_str()) {
@@ -2938,7 +2943,8 @@ impl Root {
             .bg(THEME.panel)
             .flex()
             .flex_col();
-        let remote = !self.shows_terminals(cx);
+        // Home's terminals are Talaria's: a Rex terminal would not come back to Home's card.
+        let remote = !self.shows_terminals(cx) || p.is_home;
         let (in_rex, installed) = {
             let m = self.model.read(cx);
             (

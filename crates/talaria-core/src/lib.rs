@@ -34,6 +34,7 @@ pub mod project_tools;
 pub mod projects;
 pub mod session;
 pub mod store;
+pub mod terminal_links;
 pub mod terminals;
 pub mod text_select;
 pub mod transcript;

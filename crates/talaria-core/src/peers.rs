@@ -92,6 +92,8 @@ pub struct PeerTerminal {
 pub struct Peer {
     pub link: Link,
     pub terminals: Vec<PeerTerminal>,
+    /// The remote user's home folder, once reached: where a terminal opened from Home starts.
+    pub home: Option<String>,
 }
 
 /// Every remote's Talaria, by SSH alias.
@@ -284,6 +286,7 @@ mod tests {
                 Peer {
                     link: Link::Ready,
                     terminals: ts,
+                    home: None,
                 },
             )]
             .into(),

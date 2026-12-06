@@ -19,7 +19,10 @@ use libghostty_vt::{
     point::{Coordinate, Point as GPoint},
     render::{CellIterator, RenderState, RowIterator},
     screen::CellWide,
-    selection::gesture::{DragEvent, Geometry, Gesture, PressEvent, ReleaseEvent},
+    selection::{
+        gesture::{DragEvent, Geometry, Gesture, PressEvent, ReleaseEvent},
+        Order, Selection,
+    },
     terminal::{CursorStyle, ScrollViewport},
     Terminal,
 };
@@ -68,6 +71,8 @@ pub struct TerminalView {
     selecting: bool,
     /// The size another viewer (a phone) gave the terminal, while it is in use there.
     elsewhere: Option<Size>,
+    /// A ⌘-click took the last press: its release is not the program's or a selection's.
+    link_press: bool,
     attachment: Option<Attachment>,
     link: Link,
     /// The grid it last fitted (and told the host about).
@@ -78,6 +83,22 @@ pub struct TerminalView {
     /// Fractional lines of scrolling not yet applied.
     scroll_rest: f32,
 }
+
+/// What a terminal view tells the window.
+pub enum TerminalEvent {
+    /// ⌘-click: the clicked line (wrapped rows joined), the click's place in it in characters, a
+    /// link the program attached to the cell (OSC 8), and the folder the shell reported. Terminal
+    /// text: never logged.
+    CommandClick {
+        pane: String,
+        line: String,
+        col: usize,
+        hyperlink: Option<String>,
+        pwd: Option<String>,
+    },
+}
+
+impl gpui::EventEmitter<TerminalEvent> for TerminalView {}
 
 impl Focusable for TerminalView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -160,6 +181,7 @@ impl TerminalView {
             cell: size(px(8.), px(16.)),
             scroll_rest: 0.,
             elsewhere: None,
+            link_press: false,
         })
     }
 
@@ -526,23 +548,24 @@ impl TerminalView {
         let Ok(Some(sel)) = self.term.selection() else {
             return;
         };
-        let Ok(mut f) = libghostty_vt::fmt::Formatter::new(&self.term) else {
+        if let Some(s) = text_of(&self.term, sel).filter(|s| !s.is_empty()) {
+            cx.write_to_clipboard(ClipboardItem::new_string(s));
+        }
+    }
+
+    /// ⌘-click at `pos`: tells the window what is under it (`TerminalEvent::CommandClick`).
+    fn command_click(&mut self, pos: (f32, f32), cx: &mut Context<Self>) {
+        let point = self.viewport_point(pos.0, pos.1);
+        let Some(c) = click_at(&self.term, point) else {
             return;
         };
-        let ok = f
-            .set_format(libghostty_vt::fmt::Format::Plain)
-            .and_then(|f| f.set_unwrap(true))
-            .and_then(|f| f.set_selection(Some(sel)))
-            .is_ok();
-        if !ok {
-            return;
-        }
-        if let Ok(b) = f.format_alloc(None) {
-            let s = String::from_utf8_lossy(&b).into_owned();
-            if !s.is_empty() {
-                cx.write_to_clipboard(ClipboardItem::new_string(s));
-            }
-        }
+        cx.emit(TerminalEvent::CommandClick {
+            pane: self.id.clone(),
+            line: c.line,
+            col: c.col,
+            hyperlink: c.hyperlink,
+            pwd: c.pwd,
+        });
     }
 
     fn paste(&mut self, cx: &mut Context<Self>) {
@@ -637,6 +660,12 @@ impl TerminalView {
         }
         self.take_back();
         let pos = self.local(ev.position);
+        // ⌘-click opens what is under the pointer, even in a program that takes the mouse.
+        self.link_press = ev.modifiers.platform && !ev.modifiers.shift && !ev.modifiers.alt;
+        if self.link_press {
+            self.command_click(pos, cx);
+            return;
+        }
         if self.mouse_to_program(&ev.modifiers) {
             self.encode_mouse(
                 mouse::Action::Press,
@@ -677,7 +706,7 @@ impl TerminalView {
             self.encode_mouse(mouse::Action::Motion, button, pos, &ev.modifiers, pressed);
             return;
         }
-        if !self.selecting || ev.pressed_button != Some(MouseButton::Left) {
+        if self.link_press || !self.selecting || ev.pressed_button != Some(MouseButton::Left) {
             return;
         }
         let point = self.viewport_point(pos.0, pos.1);
@@ -701,7 +730,7 @@ impl TerminalView {
     }
 
     fn on_up(&mut self, ev: &MouseUpEvent, cx: &mut Context<Self>) {
-        if cx.has_active_drag() {
+        if cx.has_active_drag() || std::mem::take(&mut self.link_press) {
             return;
         }
         let pos = self.local(ev.position);
@@ -1038,4 +1067,124 @@ fn map_key(k: &str) -> Option<(key::Key, char)> {
         }
     };
     Some((named, '\0'))
+}
+
+/// The plain text of `sel`, soft-wrapped rows joined.
+fn text_of(term: &Terminal<'_>, sel: Selection<'_>) -> Option<String> {
+    let mut f = libghostty_vt::fmt::Formatter::new(term).ok()?;
+    f.set_format(libghostty_vt::fmt::Format::Plain)
+        .and_then(|f| f.set_unwrap(true))
+        .and_then(|f| f.set_selection(Some(sel)))
+        .ok()?;
+    let b = f.format_alloc(None).ok()?;
+    Some(String::from_utf8_lossy(&b).into_owned())
+}
+
+/// What a ⌘-click at a cell found: its logical line, its place in it, the cell's OSC 8 link and the
+/// folder the shell reported.
+#[derive(Debug, PartialEq, Eq)]
+struct Click {
+    line: String,
+    col: usize,
+    hyperlink: Option<String>,
+    pwd: Option<String>,
+}
+
+/// The ⌘-click at `point`, or None on a blank cell with no link.
+fn click_at(term: &Terminal<'_>, point: GPoint) -> Option<Click> {
+    let at = term.grid_ref(point).ok()?;
+    let hyperlink = {
+        let mut buf = vec![0u8; 2048];
+        let n = match at.hyperlink_uri(&mut buf) {
+            Err(libghostty_vt::Error::OutOfSpace { required }) if required <= 65536 => {
+                buf.resize(required, 0);
+                at.hyperlink_uri(&mut buf).unwrap_or(0)
+            }
+            r => r.unwrap_or(0),
+        };
+        (n > 0).then(|| String::from_utf8_lossy(&buf[..n]).into_owned())
+    };
+    // A blank or a space is nothing (the text before it loses its trailing blanks, so its place
+    // would land on the character before).
+    let on_text = at
+        .cell()
+        .and_then(|c| Ok(c.has_text()? && !c.codepoint()?.is_whitespace()))
+        .unwrap_or(false);
+    let (line, col) = if on_text {
+        let line = term
+            .select_line(at)
+            .finish()
+            .ok()
+            .flatten()?
+            .to_ordered(Order::Forward)
+            .ok()?;
+        let start = line.start();
+        let text = text_of(term, line)?;
+        let before = text_of(term, Selection::new(term, start, at, false))?;
+        (text, before.chars().count().saturating_sub(1))
+    } else {
+        hyperlink.as_ref()?;
+        (String::new(), 0)
+    };
+    let pwd = term.pwd().ok().and_then(|p| {
+        let p = String::from_utf8_lossy(p).into_owned();
+        if p.starts_with("file://") {
+            talaria_rex::path_from_file_url(&p)
+        } else {
+            p.starts_with('/').then_some(p)
+        }
+    });
+    Some(Click {
+        line,
+        col,
+        hyperlink,
+        pwd,
+    })
+}
+
+#[cfg(test)]
+mod click_tests {
+    use super::*;
+
+    fn at(term: &Terminal<'_>, x: u16, y: u32) -> Option<Click> {
+        click_at(term, GPoint::Viewport(Coordinate { x, y }))
+    }
+
+    #[test]
+    fn a_click_finds_its_line_and_place() {
+        let mut term = Terminal::new(20, 6).unwrap();
+        // Row 0, then a 26-character word that wraps onto row 2.
+        term.vt_write(b"$ cat notes.md\r\nsee https://example.dev/abc ok\r\n");
+        let c = at(&term, 8, 0).unwrap();
+        assert_eq!(c.line, "$ cat notes.md");
+        assert_eq!(c.col, 8);
+        assert_eq!(
+            talaria_core::terminal_links::word_at(&c.line, c.col),
+            Some("notes.md")
+        );
+        // On the wrapped part, row 2: the whole link.
+        let c = at(&term, 2, 2).unwrap();
+        assert_eq!(c.line, "see https://example.dev/abc ok");
+        assert_eq!(c.col, 22);
+        assert_eq!(
+            talaria_core::terminal_links::word_at(&c.line, c.col),
+            Some("https://example.dev/abc")
+        );
+        assert_eq!(at(&term, 1, 0), None, "a space");
+        assert_eq!(at(&term, 17, 0), None, "past the end of the text");
+        // The last character of a row: its place is still exact.
+        assert_eq!(at(&term, 13, 0).unwrap().col, 13);
+        assert_eq!(at(&term, 5, 4), None, "an empty row");
+    }
+
+    #[test]
+    fn a_programs_link_and_folder() {
+        let mut term = Terminal::new(40, 4).unwrap();
+        term.vt_write(b"\x1b]7;file://lab/Users/me/kraft\x07");
+        term.vt_write(b"\x1b]8;;https://example.dev/pr/12\x1b\\PR #12\x1b]8;;\x1b\\ merged");
+        let c = at(&term, 1, 0).unwrap();
+        assert_eq!(c.hyperlink.as_deref(), Some("https://example.dev/pr/12"));
+        assert_eq!(c.pwd.as_deref(), Some("/Users/me/kraft"));
+        assert_eq!(at(&term, 10, 0).unwrap().hyperlink, None);
+    }
 }

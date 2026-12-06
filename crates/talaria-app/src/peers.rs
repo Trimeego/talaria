@@ -124,10 +124,12 @@ async fn run(hub: Arc<Hub>, attacher: SshAttacher, mut requests: mpsc::Unbounded
     loop {
         hub.set_link(&alias, Link::Connecting);
         let reason = match connect(&attacher).await {
-            Ok(stream) => {
+            Ok((stream, home)) => {
                 wait = Duration::from_secs(5);
                 said.clear();
                 tracing::info!("peer {alias}: connected");
+                let a = alias.clone();
+                hub.show(move |p| p.by_alias.entry(a).or_default().home = Some(home));
                 hub.set_link(&alias, Link::Ready);
                 let why = talk(&hub, &alias, stream, &mut requests).await;
                 tracing::info!("peer {alias}: list connection ended");
@@ -158,7 +160,8 @@ async fn run(hub: Arc<Hub>, attacher: SshAttacher, mut requests: mpsc::Unbounded
 }
 
 /// Opens the forward and the list connection. Err: why there is no Talaria to talk to, in words.
-async fn connect(attacher: &SshAttacher) -> Result<UnixStream, String> {
+/// Opens the forward and the list connection, and returns it with the remote user's home folder.
+async fn connect(attacher: &SshAttacher) -> Result<(UnixStream, String), String> {
     let name = attacher.name().to_owned();
     let home = attacher.remote_home().await.map_err(|e| e.to_string())?;
     let remote = peers::remote_socket(&home)
@@ -189,7 +192,8 @@ async fn connect(attacher: &SshAttacher) -> Result<UnixStream, String> {
             .unwrap_or("Talaria on that Mac refused.");
         return Err(e.chars().take(200).collect());
     }
-    r.into_inner().reunite(w).map_err(|_| away())
+    let stream = r.into_inner().reunite(w).map_err(|_| away())?;
+    Ok((stream, home.trim_end_matches('/').to_owned()))
 }
 
 /// Follows the lists and carries requests until the connection ends. Returns why, in words.
