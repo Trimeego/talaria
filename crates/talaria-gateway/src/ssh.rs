@@ -208,6 +208,74 @@ impl SshAttacher {
         a
     }
 
+    /// The remote user's home, as its login shell says it (for a path ssh must be given whole).
+    pub async fn remote_home(&self) -> Result<String, AttachError> {
+        let mut a = self.base_args();
+        a.extend([
+            "--".into(),
+            self.host.alias.clone(),
+            "printf %s \"$HOME\"".into(),
+        ]);
+        let out = self.ssh(&a, Duration::from_secs(20)).await?;
+        if out.status.code() == Some(255) {
+            return Err(classify_ssh_failure(
+                &self.host.name,
+                &self.host.alias,
+                &String::from_utf8_lossy(&out.stderr),
+            ));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    }
+
+    /// Forwards the local Unix socket `local` to the remote one at `remote` over the control
+    /// connection (ADR 0020); a forward already open there is replaced.
+    pub async fn forward_socket(&self, local: &str, remote: &str) -> Result<(), AttachError> {
+        let spec = format!("{local}:{remote}");
+        // A control connection outlives the app (ControlPersist): it may still hold this forward
+        // from a run before, which would refuse a second one while its socket file is gone.
+        let _ = self
+            .ssh(&self.control("cancel", Some(&spec)), Duration::from_secs(5))
+            .await;
+        let _ = std::fs::remove_file(local);
+        let out = self
+            .ssh(
+                &self.control("forward", Some(&spec)),
+                Duration::from_secs(15),
+            )
+            .await?;
+        if out.status.success() {
+            return Ok(());
+        }
+        Err(AttachError::Unreachable(format!(
+            "The connection to Talaria on {} could not be opened.",
+            self.host.name
+        )))
+    }
+
+    /// Closes a forward [`Self::forward_socket`] opened.
+    pub async fn cancel_socket(&self, local: &str, remote: &str) {
+        let spec = format!("{local}:{remote}");
+        let _ = self
+            .ssh(&self.control("cancel", Some(&spec)), Duration::from_secs(5))
+            .await;
+        let _ = std::fs::remove_file(local);
+    }
+
+    /// The control connection's directory, where this Mac's end of a forward lives.
+    pub fn control_dir(&self) -> &std::path::Path {
+        &self.control_dir
+    }
+
+    /// The SSH alias this attacher reaches.
+    pub fn alias(&self) -> &str {
+        &self.host.alias
+    }
+
+    /// The name the sidebar gives this remote.
+    pub fn name(&self) -> &str {
+        &self.host.name
+    }
+
     /// Closes this attacher's tunnel and control connection (on remove, or quitting).
     pub async fn disconnect(&self) {
         let _ = self

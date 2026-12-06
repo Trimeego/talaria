@@ -5,6 +5,8 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Requested
 
+- **Talaria on another Mac, next steps** (ADR 0020): split panes and their layout for a remote's terminals, Rex
+  terminals there, remote terminals in Needs you and on the Dock badge, a demo mode for screenshots.
 - **Talaria on the phone, next steps** (ADR 0019): alerts, Android, making and editing scheduled tasks, live tiles for
   split terminals' other panes, TestFlight. Toolbar care stays a rule: buttons on one centre line, evenly spaced, icons
   in line with the content's edges, 44 pt touch targets, each checked with a screenshot.

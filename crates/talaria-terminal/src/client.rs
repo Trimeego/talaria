@@ -274,13 +274,50 @@ pub fn peek(path: &Path, id: &str) -> Result<String, String> {
 
 /// Attaches at `size`: the host resizes the terminal first, then sends its screen and what follows.
 pub fn attach(path: &Path, id: &str, size: Size) -> Result<Attachment, String> {
-    let (_, mut r, writer) = begin(
+    let (_, r, writer) = begin(
         path,
         Request::Attach {
             id: id.to_owned(),
             size,
         },
     )?;
+    Ok(pump(r, writer))
+}
+
+/// Attaches to pane `pane` of Talaria on another Mac (ADR 0020), through `path`: this Mac's end of
+/// the SSH forward to that Talaria's `peer.sock`. After its hello and answer the stream carries the
+/// host's own frames, as [`attach`]'s does.
+pub fn attach_peer(path: &Path, pane: &str, size: Size) -> Result<Attachment, String> {
+    let s = connect(path).map_err(|_| "Talaria on that Mac cannot be reached.".to_owned())?;
+    let mut w = s.try_clone().map_err(|e| e.to_string())?;
+    let hello = serde_json::json!({
+        "v": 1, "terminal": pane, "cols": size.cols, "rows": size.rows,
+    });
+    w.write_all(format!("{hello}\n").as_bytes())
+        .map_err(|e| e.to_string())?;
+    let mut r = BufReader::new(s);
+    let reply = wire::read_line(&mut r)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Talaria on that Mac closed the connection.".to_owned())?;
+    let v: serde_json::Value = serde_json::from_str(&reply)
+        .map_err(|_| "Talaria on that Mac sent an unreadable answer.".to_owned())?;
+    if v.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
+        return Err(v
+            .get("error")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("Talaria on that Mac refused.")
+            .chars()
+            .take(200)
+            .collect());
+    }
+    // The relay attached at the size the hello gave, with a guessed cell: say the real one.
+    let mut a = pump(r, w);
+    a.resize(size);
+    Ok(a)
+}
+
+/// Reads frames off an attached stream until it ends.
+fn pump(mut r: BufReader<UnixStream>, writer: UnixStream) -> Attachment {
     let (tx, rx) = unbounded_channel();
     std::thread::spawn(move || loop {
         let out = match wire::read_frame(&mut r) {
@@ -307,7 +344,7 @@ pub fn attach(path: &Path, id: &str, size: Size) -> Result<Attachment, String> {
             break;
         }
     });
-    Ok(Attachment { output: rx, writer })
+    Attachment { output: rx, writer }
 }
 
 unsafe extern "C" {

@@ -2110,7 +2110,7 @@ impl Root {
                     )
                     .children(new_here)
                     .when(
-                        !p.is_home && p.path.is_some() && self.shows_terminals(cx),
+                        !p.is_home && p.path.is_some() && self.offers_terminals(cx),
                         |d| {
                             let id = p.id.clone();
                             let open = self.terminal_menu.as_deref() == Some(p.id.as_str());
@@ -2623,6 +2623,20 @@ impl Root {
             .is_none()
     }
 
+    /// The machine of the remote profile on screen when Talaria runs there too (ADR 0020).
+    fn peer_on_screen(&self, cx: &mut Context<Self>) -> Option<String> {
+        let m = self.model.read(cx);
+        let alias = talaria_core::machines::split(&m.state.profile).1?;
+        let peer = m.peers.by_alias.get(alias)?;
+        (peer.link == talaria_core::peers::Link::Ready).then(|| alias.to_owned())
+    }
+
+    /// Whether terminals can be opened in the profile on screen's projects: on this Mac, or on a
+    /// remote that runs Talaria.
+    fn offers_terminals(&self, cx: &mut Context<Self>) -> bool {
+        self.shows_terminals(cx) || self.peer_on_screen(cx).is_some()
+    }
+
     /// One project's terminals, in Rex's order.
     pub(super) fn terminals_of(
         &self,
@@ -2630,7 +2644,15 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> Vec<talaria_rex::Terminal> {
         if !self.shows_terminals(cx) {
-            return Vec::new();
+            // A remote profile's: Talaria's terminals on that Mac, by its own project ids (ADR 0020).
+            let m = self.model.read(cx);
+            let projects = m.state.projects.as_deref().unwrap_or_default();
+            return m
+                .peers
+                .in_project(&m.state.profile, project_id, projects)
+                .into_iter()
+                .map(|t| t.terminal.clone())
+                .collect();
         }
         let m = self.model.read(cx);
         let Some(projects) = m.state.projects.as_ref() else {
@@ -2661,8 +2683,11 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         use talaria_core::terminals::TerminalActivity as A;
-        let rex = &self.model.read(cx).rex;
-        let activity = rex.activity(t);
+        let m = self.model.read(cx);
+        let activity = match m.peers.find(&t.block_id) {
+            Some(remote) => remote.activity,
+            None => m.rex.activity(t),
+        };
         let status = t.status();
         let color = match activity {
             A::NeedsYou(_) => THEME.accent,
@@ -2913,9 +2938,13 @@ impl Root {
             .bg(THEME.panel)
             .flex()
             .flex_col();
+        let remote = !self.shows_terminals(cx);
         let (in_rex, installed) = {
             let m = self.model.read(cx);
-            (m.terminals_in_rex(), m.rex_installed())
+            (
+                m.terminals_in_rex() && !remote,
+                m.rex_installed() && !remote,
+            )
         };
         if in_rex && self.model.read(cx).rex.available == Some(false) {
             menu = menu.child(muted_line(
@@ -2978,10 +3007,24 @@ impl Root {
     }
 
     fn rex_error_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.shows_terminals(cx) {
-            return None;
-        }
-        let e = self.model.read(cx).rex.error.clone()?;
+        let remote = !self.shows_terminals(cx);
+        let ready = self.peer_on_screen(cx).is_some();
+        let m = self.model.read(cx);
+        // A remote profile: why its Mac's terminals may be out of date, while some are listed
+        // (ADR 0020). A remote without Talaria says nothing: it simply has no terminals.
+        let away = remote
+            .then(|| talaria_core::machines::split(&m.state.profile).1)
+            .flatten()
+            .and_then(|alias| {
+                let peer = m.peers.by_alias.get(alias)?;
+                match &peer.link {
+                    talaria_core::peers::Link::Away(why) if !peer.terminals.is_empty() => {
+                        Some(format!("{why} Its terminals may be out of date."))
+                    }
+                    _ => None,
+                }
+            });
+        let e = m.rex.error.clone().filter(|_| !remote || ready).or(away)?;
         Some(
             div()
                 .px_3()

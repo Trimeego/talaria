@@ -532,6 +532,8 @@ pub struct Model {
     pub phone: talaria_core::phone::View,
     /// This Mac's terminals, Rex's and Talaria's own (shown in projects of local profiles).
     pub rex: talaria_core::terminals::RexView,
+    /// Talaria on the SSH remotes, and their terminals (ADR 0020; shown in projects of remote profiles).
+    pub peers: talaria_core::peers::Peers,
     /// The block id of the Talaria terminal in the main pane (shown while no session is selected).
     pub terminal: Option<String>,
     /// The artifact in the main pane (ADR 0016), shown while no session is selected.
@@ -595,6 +597,7 @@ impl Model {
             buddy: Default::default(),
             agents: Default::default(),
             phone: Default::default(),
+            peers: Default::default(),
             rex: Default::default(),
             terminal: None,
             artifact: None,
@@ -621,6 +624,9 @@ impl Model {
             .list
             .iter()
             .filter(|t| talaria_rex::is_embedded(&t.block_id))
+            // Talaria's terminals on other Macs too (ADR 0020): laid out here, kept while their
+            // Mac is out of reach (the last list stays), gone once that Mac's list drops them.
+            .chain(self.peers.all())
             .map(|t| (t.block_id.clone(), t.panes.clone()))
             .collect();
         self.panes.retain(|b, _| live.iter().any(|(l, _)| l == b));
@@ -655,10 +661,17 @@ impl Model {
             return t.clone();
         }
         let mut t = talaria_core::panes::PaneTree::default();
-        if let Some(term) = self.rex.get(block) {
+        if let Some(term) = self.any_terminal(block) {
             t.reconcile(&term.panes, None);
         }
         t
+    }
+
+    /// A terminal by block id: this Mac's, or one of Talaria on another Mac (ADR 0020).
+    pub fn any_terminal(&self, block: &str) -> Option<&talaria_rex::Terminal> {
+        self.rex
+            .get(block)
+            .or_else(|| self.peers.find(block).map(|t| &t.terminal))
     }
 
     /// Changes terminal `block`'s pane layout; saved unless `save` is false (a divider mid-drag).
@@ -690,6 +703,10 @@ impl Model {
         dir: talaria_core::panes::Dir,
         size: talaria_terminal::wire::Size,
     ) {
+        if talaria_core::peers::machine_of(block).is_some() {
+            self.rex.pane_error = Some("Split this terminal on the Mac it runs on.".into());
+            return;
+        }
         let Some(pane) = self
             .pane_tree(block)
             .active()
@@ -806,7 +823,11 @@ impl Model {
         rex: bool,
         cwd: Option<String>,
     ) {
-        let rex = rex && self.rex.available != Some(false);
+        // A remote profile's terminal opens in Talaria on that Mac (ADR 0020), never in Rex here.
+        let remote = talaria_core::machines::split(&self.state.profile)
+            .1
+            .is_some();
+        let rex = rex && !remote && self.rex.available != Some(false);
         self.dispatch(Action::NewTerminal {
             project,
             claude,
@@ -1249,5 +1270,75 @@ mod pane_tests {
         m.rex.set_embedded(Default::default());
         m.sync_panes();
         assert!(m.dock_closed);
+    }
+
+    /// Talaria's terminals on another Mac (ADR 0020): laid out here by their remote pane ids, never
+    /// split from here, opened in Talaria there, and closed here when that Mac's list drops them.
+    #[test]
+    fn another_macs_terminals() {
+        use talaria_core::peers::{Link, Peer, PeerTerminal};
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut m = Model::new(tx);
+        m.rex.set_embedded(Default::default());
+        let mut t = talaria_rex::Terminal::new("talaria:x@lab", talaria_core::peers::SESSION);
+        t.panes = vec!["x@lab".into(), "y@lab".into()];
+        let peer = Peer {
+            link: Link::Ready,
+            terminals: vec![PeerTerminal {
+                terminal: t,
+                activity: talaria_core::terminals::TerminalActivity::Idle,
+                project: None,
+                profile: "default".into(),
+            }],
+        };
+        m.peers.by_alias.insert("lab".into(), peer);
+        m.sync_panes();
+        assert_eq!(
+            m.pane_tree("talaria:x@lab").panes(),
+            ["x@lab", "y@lab"],
+            "remote panes keep their machine"
+        );
+        assert!(m.any_terminal("talaria:x@lab").is_some());
+
+        while rx.try_recv().is_ok() {}
+        let size = talaria_terminal::wire::Size {
+            cols: 40,
+            rows: 24,
+            cell_w: 8,
+            cell_h: 16,
+        };
+        m.split_terminal("talaria:x@lab", Dir::Right, size);
+        assert!(m.rex.pane_error.is_some());
+        assert!(
+            rx.try_recv().is_err(),
+            "nothing goes to this Mac's terminal host"
+        );
+
+        m.state.profile = "default@lab".into();
+        m.open_terminal(
+            talaria_core::projects::empty_home(),
+            false,
+            Some("rex-session".into()),
+            true,
+            Some("/Users/me/kraft".into()),
+        );
+        assert!(std::iter::from_fn(|| rx.try_recv().ok()).any(|d| matches!(
+            d.action,
+            Action::NewTerminal {
+                embedded: true,
+                reuse: None,
+                ..
+            }
+        )));
+
+        // On screen, then that Mac's list drops it (ended there): the session before comes back.
+        m.state.selected = Some("s1".into());
+        m.terminal = Some("talaria:x@lab".into());
+        m.return_to = m.state.selected.take();
+        m.peers.by_alias.get_mut("lab").unwrap().terminals.clear();
+        m.sync_panes();
+        assert_eq!(m.terminal, None);
+        assert!(std::iter::from_fn(|| rx.try_recv().ok())
+            .any(|d| matches!(d.action, Action::Select(ref id) if id == "s1")));
     }
 }

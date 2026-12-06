@@ -68,6 +68,8 @@ pub enum UiUpdate {
     Buddy(BuddyApply),
     /// A change to what Talaria knows of paired phones (ADR 0019).
     Phone(Box<dyn FnOnce(&mut talaria_core::phone::View) + Send>),
+    /// A change to what Talaria knows of Talaria on the SSH remotes (ADR 0020).
+    Peers(Box<dyn FnOnce(&mut talaria_core::peers::Peers) + Send>),
 }
 
 pub type BuddyApply = Box<dyn FnOnce(&mut talaria_core::buddy::View) + Send>;
@@ -134,7 +136,7 @@ static PERSIST: std::sync::OnceLock<UnboundedSender<PersistMsg>> = std::sync::On
 /// SSH control sockets: in the per-user temporary folder (private, and a fixed short length on
 /// macOS), not under Application Support, whose path has a space and grows with the user name.
 fn ssh_control_dir() -> std::path::PathBuf {
-    std::env::temp_dir().join("talaria-ssh")
+    talaria_core::peers::control_dir()
 }
 
 /// Where Talaria keeps the SSH remotes the user added.
@@ -227,6 +229,7 @@ impl Hub {
         for s in gone {
             s.shutdown();
         }
+        crate::peers::forget(alias);
         let tunnel = self.tunnels.lock().unwrap().remove(alias);
         if let Some(t) = tunnel {
             t.disconnect().await;
@@ -292,6 +295,8 @@ impl Hub {
                     .unwrap()
                     .entry(alias.to_owned())
                     .or_insert_with(|| attacher.clone());
+                // Talaria there too, if it runs (ADR 0020): its terminals, over the same connection.
+                crate::peers::follow(&attacher);
                 // TRD: a dropped tunnel retries with backoff, capped at 60 s.
                 let cfg = SupervisorConfig {
                     backoff_max: Duration::from_secs(60),
@@ -834,6 +839,28 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
             Action::NewTerminal {
                 project,
                 claude,
+                cwd,
+                ..
+            } if talaria_core::machines::split(&profile).1.is_some() => {
+                // A remote profile's project: a terminal of Talaria on that Mac (ADR 0020).
+                let alias = talaria_core::machines::split(&profile)
+                    .1
+                    .unwrap_or_default()
+                    .to_owned();
+                let ui = ui.clone();
+                tokio::spawn(async move {
+                    new_remote_terminal(&ui, &alias, &project, claude, cwd).await
+                });
+                continue;
+            }
+            Action::CloseTerminal(block) if talaria_core::peers::machine_of(&block).is_some() => {
+                let ui = ui.clone();
+                tokio::spawn(async move { end_remote_terminal(&ui, &block).await });
+                continue;
+            }
+            Action::NewTerminal {
+                project,
+                claude,
                 embedded: true,
                 cwd,
                 ..
@@ -1038,6 +1065,64 @@ impl crate::install::Progress for InstallProgress {
 
 /// Opens one of Talaria's own terminals in a project's folder (starting the host if it is not
 /// running), then shows it. Claude Code is typed into the login shell, so the user's PATH applies.
+/// Opens a terminal of Talaria on `alias`'s Mac in a project's folder there, and shows it (ADR 0020).
+async fn new_remote_terminal(
+    ui: &UnboundedSender<UiUpdate>,
+    alias: &str,
+    project: &talaria_core::projects::ProjectSummary,
+    claude: bool,
+    cwd: Option<String>,
+) {
+    let fail = |e: String| {
+        let _ = ui.send(UiUpdate::Rex(Box::new(move |v| v.error = Some(e))));
+    };
+    let Some(dir) = cwd
+        .or_else(|| project.path.clone())
+        .or_else(|| project.folders.first().cloned())
+    else {
+        return fail("This project has no folder to open a terminal in.".into());
+    };
+    let ask = serde_json::json!({ "op": "terminal", "cwd": dir, "claude": claude });
+    let v = crate::peers::ask(alias, ask).await;
+    match v["pane"].as_str() {
+        Some(pane) if v["ok"] == true && !pane.contains('@') => {
+            let block = format!(
+                "{}{}",
+                talaria_terminal::PREFIX,
+                talaria_core::peers::remote_id(pane, alias)
+            );
+            let _ = ui.send(UiUpdate::ShowTerminal(block));
+        }
+        _ => fail(
+            v["error"]
+                .as_str()
+                .unwrap_or("Talaria on that Mac did not open a terminal.")
+                .chars()
+                .take(200)
+                .collect(),
+        ),
+    }
+}
+
+/// Ends a terminal of Talaria on another Mac (every pane), by its remote block id.
+async fn end_remote_terminal(ui: &UnboundedSender<UiUpdate>, block: &str) {
+    let Some((pane, alias)) =
+        talaria_terminal::host_id(block).and_then(talaria_core::peers::split_remote)
+    else {
+        return;
+    };
+    let v = crate::peers::ask(alias, serde_json::json!({ "op": "end", "pane": pane })).await;
+    if v["ok"] != true {
+        let e: String = v["error"]
+            .as_str()
+            .unwrap_or("Talaria on that Mac did not end the terminal.")
+            .chars()
+            .take(200)
+            .collect();
+        let _ = ui.send(UiUpdate::Rex(Box::new(move |r| r.error = Some(e))));
+    }
+}
+
 fn new_embedded(
     ui: &UnboundedSender<UiUpdate>,
     project: &talaria_core::projects::ProjectSummary,

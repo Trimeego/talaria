@@ -200,7 +200,7 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let m = self.model.read(cx);
-        let known = m.rex.get(block).cloned();
+        let known = m.any_terminal(block).cloned();
         let name = known
             .as_ref()
             .map(talaria_core::terminals::display_name)
@@ -220,6 +220,11 @@ impl Root {
             }
             _ => folder,
         };
+        // A terminal of Talaria on another Mac says which (ADR 0020).
+        let folder = match talaria_core::peers::machine_of(block) {
+            Some(alias) => format!("on {alias}"),
+            None => folder,
+        };
         let face = {
             let agent = talaria_core::buddy::terminal_key(block);
             m.buddy.face(&agent).map(|f| {
@@ -227,6 +232,7 @@ impl Root {
             })
         };
         let pane_error = m.rex.pane_error.clone();
+        let remote = talaria_core::peers::machine_of(block).is_some();
         let n = panes.len();
         let zoomed = tree.zoomed.is_some() && n > 1;
         let where_ = zoomed.then(|| {
@@ -281,14 +287,17 @@ impl Root {
             .when_some(where_, |d, w| {
                 d.child(div().flex_none().text_xs().text_color(THEME.muted).child(w))
             })
-            .child(
-                button("pane-split-right", "columns-2", "Split right (⌘D)")
-                    .on_click(cx.listener(|this, _, _, cx| this.split_shown(Dir::Right, cx))),
-            )
-            .child(
-                button("pane-split-down", "rows-2", "Split down (⌘⇧D)")
-                    .on_click(cx.listener(|this, _, _, cx| this.split_shown(Dir::Down, cx))),
-            )
+            // Splits are made on the Mac a terminal runs on (ADR 0020).
+            .when(!remote, |d| {
+                d.child(
+                    button("pane-split-right", "columns-2", "Split right (⌘D)")
+                        .on_click(cx.listener(|this, _, _, cx| this.split_shown(Dir::Right, cx))),
+                )
+                .child(
+                    button("pane-split-down", "rows-2", "Split down (⌘⇧D)")
+                        .on_click(cx.listener(|this, _, _, cx| this.split_shown(Dir::Down, cx))),
+                )
+            })
             .when(n > 1, |d| {
                 let (glyph, label) = if zoomed {
                     ("minimize-2", "Show every pane (⌘⇧↩)")

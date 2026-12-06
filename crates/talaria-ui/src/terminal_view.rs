@@ -197,7 +197,14 @@ impl TerminalView {
         self.link = Link::Attaching;
         let id = self.id.clone();
         let task = cx.background_executor().spawn(async move {
-            client::attach(&talaria_terminal::hosts::socket_for(&id), &id, grid)
+            // A pane of Talaria on another Mac goes through the forward to it (ADR 0020), never to
+            // this Mac's hosts.
+            match talaria_core::peers::split_remote(&id) {
+                Some((pane, alias)) => {
+                    client::attach_peer(&talaria_core::peers::local_socket(alias), pane, grid)
+                }
+                None => client::attach(&talaria_terminal::hosts::socket_for(&id), &id, grid),
+            }
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -266,7 +273,13 @@ impl TerminalView {
             Output::Lost => {
                 self.attachment = None;
                 if matches!(self.link, Link::Attached) {
-                    self.link = Link::Lost("Lost Talaria's terminal host.".into());
+                    self.link = Link::Lost(match talaria_core::peers::machine_of(&self.id) {
+                        // The other Mac slept, quit Talaria or dropped off the network (ADR 0020).
+                        Some(alias) => format!(
+                            "Lost the connection to Talaria on {alias}. Click to connect again."
+                        ),
+                        None => "Lost Talaria's terminal host.".into(),
+                    });
                 }
             }
         }
@@ -614,6 +627,14 @@ impl TerminalView {
     fn on_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus);
         crate::web_view::take_keyboard(window);
+        // A remote pane that lost its connection connects again on a click (ADR 0020).
+        if matches!(self.link, Link::Lost(_)) && talaria_core::peers::machine_of(&self.id).is_some()
+        {
+            if let Some(grid) = self.grid {
+                self.attach(grid, cx);
+                return;
+            }
+        }
         self.take_back();
         let pos = self.local(ev.position);
         if self.mouse_to_program(&ev.modifiers) {

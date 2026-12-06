@@ -7,6 +7,7 @@ mod demo;
 mod install;
 #[cfg(target_os = "macos")]
 mod macos;
+mod peers;
 mod phone;
 #[cfg(target_os = "macos")]
 mod updater;
@@ -97,6 +98,10 @@ fn main() {
         || std::env::var_os("TALARIA_DEMO_PHONE").is_some()
     {
         phone::start(ui_tx.clone(), phone_tx);
+    }
+    // Talaria on the SSH remotes (ADR 0020): followed once Hermes there is reached.
+    if std::env::var_os("TALARIA_DEMO").is_none() {
+        peers::start(ui_tx.clone());
     }
     if std::env::var_os("TALARIA_DEMO").is_some() {
         // Canned sessions, no gateway: for looking at the interface.
@@ -307,6 +312,11 @@ fn main() {
                             }
                             backend::UiUpdate::Phone(apply) => {
                                 apply(&mut m.phone);
+                                cx.notify();
+                            }
+                            backend::UiUpdate::Peers(apply) => {
+                                apply(&mut m.peers);
+                                m.sync_panes();
                                 cx.notify();
                             }
                             backend::UiUpdate::Machines(hosts, suggestions) => {

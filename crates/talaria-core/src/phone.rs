@@ -287,6 +287,11 @@ pub enum Ask {
         id: String,
         action: String,
     },
+    /// Ends one of Talaria's terminals, every pane, by one of its panes. Another Mac only
+    /// ([`Ask::for_peer`]): a phone removes nothing.
+    End {
+        pane: String,
+    },
 }
 
 impl Ask {
@@ -329,6 +334,7 @@ impl Ask {
                 a.as_ref().is_none_or(at) && data.len() <= MAX_FILE / 3 * 4 + 4
             }
             Ask::Terminal { cwd, .. } => folder(cwd),
+            Ask::End { pane } => id(pane),
             Ask::Peek { panes } => panes.len() <= 12 && panes.iter().all(|p| id(p)),
             Ask::Tasks { p } | Ask::Models { p } => crate::machines::is_valid_key(p),
             Ask::Task { p, id, action } => {
@@ -339,6 +345,19 @@ impl Ask {
         };
         ok.then_some(())
             .ok_or("Talaria cannot do that from a phone.")
+    }
+
+    /// What another Mac may ask (ADR 0020): its terminals only, since its sessions come from Hermes.
+    pub fn for_peer(&self) -> bool {
+        matches!(
+            self,
+            Ask::Watch { at: None } | Ask::Peek { .. } | Ask::Terminal { .. } | Ask::End { .. }
+        )
+    }
+
+    /// What a phone may ask: everything listed but ending a terminal.
+    pub fn for_phone(&self) -> bool {
+        !matches!(self, Ask::End { .. })
     }
 }
 
@@ -523,6 +542,8 @@ pub fn home<'a>(
                 m["why"] = json!(a.label());
             }
             opt(&mut m, "project", owner.get(&t.block_id));
+            // Its folder, so another Mac places it among the projects it reads from Hermes itself.
+            opt(&mut m, "cwd", t.cwd.as_deref());
             opt(
                 &mut m,
                 "face",
@@ -774,6 +795,30 @@ mod tests {
         assert!(ask(r#"{"op":"task","p":"default","id":"j1","action":"remove"}"#).is_err());
         assert!(ask(r#"{"op":"save_provider_key"}"#).is_err());
         assert!(ask(r#"{"op":"terminal","cwd":"relative"}"#).is_err());
+    }
+
+    #[test]
+    fn another_mac_reaches_terminals_only_and_a_phone_ends_none() {
+        let parse = |s: &str| serde_json::from_str::<Ask>(s).unwrap();
+        let end = parse(r#"{"op":"end","pane":"19a-2f-3"}"#);
+        assert!(end.check().is_ok() && end.for_peer() && !end.for_phone());
+        assert!(parse(r#"{"op":"end","pane":"a/../b"}"#).check().is_err());
+        for s in [
+            r#"{"op":"watch","at":null}"#,
+            r#"{"op":"terminal","cwd":"/tmp/kraft"}"#,
+            r#"{"op":"peek","panes":["19a-2f-3"]}"#,
+        ] {
+            assert!(parse(s).for_peer() && parse(s).for_phone(), "{s}");
+        }
+        for s in [
+            r#"{"op":"watch","at":{"p":"default","id":"s1"}}"#,
+            r#"{"op":"send","at":{"p":"default","id":"s1"},"text":"hi"}"#,
+            r#"{"op":"new","p":"default","text":"hi"}"#,
+            r#"{"op":"file","name":"a.png","data":""}"#,
+            r#"{"op":"task","p":"default","id":"j1","action":"run"}"#,
+        ] {
+            assert!(!parse(s).for_peer() && parse(s).for_phone(), "{s}");
+        }
     }
 
     #[test]

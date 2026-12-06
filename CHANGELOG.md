@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+### New
+
+- **Terminals on your other Macs.** When Talaria is open on a Mac you added in Settings → Machines, that Mac's terminals show in its projects here. Open them, type in them, start new ones and end them, over the same SSH connection. <!-- terminal -->
+
 ### Fixed
 
 - **Talaria says when something you did did not happen.** Renaming, pinning or archiving a session, or starting a new one, now shows a short note when Hermes did not do it or did not answer, and the list catches up with what Hermes holds, instead of silently changing nothing. <!-- inbox -->

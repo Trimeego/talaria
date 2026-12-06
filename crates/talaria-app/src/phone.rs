@@ -28,6 +28,8 @@ use crate::backend::{state_dir, UiUpdate};
 /// Work for the window's thread, where the model lives.
 pub type Call = Box<dyn FnOnce(&mut Model, &mut Context<Model>) + Send>;
 
+/// The device id another Mac's connections go by (never a paired phone's: those are hex).
+const PEER: &str = "peer";
 /// How often a phone hears of changes, at most.
 const TELL: Duration = Duration::from_millis(200);
 /// How long a phone may take to say who it is, or to take what it is sent.
@@ -129,6 +131,15 @@ pub fn start(ui: mpsc::UnboundedSender<UiUpdate>, calls: mpsc::UnboundedSender<C
     }
     if on {
         hub.start_link();
+    }
+    // Another Mac reaches this one over SSH as the same user (ADR 0020): no pairing, no switch.
+    if std::env::var_os("TALARIA_NO_PEER").is_none() {
+        let h = hub.clone();
+        tokio::spawn(async move {
+            if let Err(e) = h.serve_peers().await {
+                tracing::warn!("peer socket: {e}");
+            }
+        });
     }
 }
 
@@ -333,7 +344,25 @@ impl Hub {
             }
             let hub = self.clone();
             tokio::spawn(async move {
-                let _ = hub.phone(stream).await;
+                let _ = hub.phone(stream, false).await;
+            });
+        }
+    }
+
+    /// `peer.sock`, for Talaria on another Mac (ADR 0020). It is reached only through an SSH forward,
+    /// which connects as this user: the socket is owner-only and the peer's uid is checked, so being
+    /// able to log in here as the user is the whole of the admission.
+    async fn serve_peers(self: Arc<Self>) -> std::io::Result<()> {
+        let path = state_dir().join(talaria_core::peers::SOCKET);
+        let (listener, me) = talaria_status::bind_owner_only(&path, "peer").await?;
+        loop {
+            let (stream, _) = listener.accept().await?;
+            if stream.peer_cred().map(|c| c.uid()).ok() != Some(me) {
+                continue;
+            }
+            let hub = self.clone();
+            tokio::spawn(async move {
+                let _ = hub.phone(stream, true).await;
             });
         }
     }
@@ -352,7 +381,9 @@ impl Hub {
         rx.await.ok()
     }
 
-    async fn phone(self: Arc<Self>, stream: UnixStream) -> std::io::Result<()> {
+    /// One connection. `peer`: from another Mac over SSH, admitted by the socket and limited to its
+    /// terminals ([`Ask::for_peer`]).
+    async fn phone(self: Arc<Self>, stream: UnixStream, peer: bool) -> std::io::Result<()> {
         let mut cut = self.cut.subscribe();
         let (r, mut w) = stream.into_split();
         let mut r = BufReader::new(r);
@@ -361,7 +392,16 @@ impl Hub {
             return Ok(());
         };
         let hello: Hello = serde_json::from_slice(&first).unwrap_or_default();
-        let who = {
+        let who = if peer {
+            if hello.v > phone::VERSION {
+                Err("Update Talaria on this Mac to reach it from that one.")
+            } else {
+                Ok(phone::Admitted {
+                    device: PEER.into(),
+                    token: None,
+                })
+            }
+        } else {
             let mut s = self.state.lock().unwrap();
             let State { config, code, .. } = &mut *s;
             if config.enabled {
@@ -393,6 +433,14 @@ impl Hub {
             };
         }
         let mut welcome = json!({ "ok": true, "v": phone::VERSION });
+        if peer {
+            // Another Mac's connections are not phones: Settings → Phone does not list them.
+            send(&mut w, &welcome).await?;
+            return tokio::select! {
+                r = self.clone().talk(PEER.into(), true, r, w) => r,
+                () = gone(&mut cut, PEER) => Ok(()),
+            };
+        }
         if let Some(t) = &who.token {
             welcome["token"] = json!(t);
         }
@@ -406,7 +454,7 @@ impl Hub {
             .or_default() += 1;
         self.show();
         let r = tokio::select! {
-            r = self.clone().talk(who.device.clone(), r, w) => r,
+            r = self.clone().talk(who.device.clone(), false, r, w) => r,
             () = gone(&mut cut, &who.device) => Ok(()),
         };
         {
@@ -426,6 +474,7 @@ impl Hub {
     async fn talk(
         self: Arc<Self>,
         device: String,
+        peer: bool,
         mut r: impl AsyncBufRead + Unpin + Send + 'static,
         mut w: impl AsyncWriteExt + Unpin,
     ) -> std::io::Result<()> {
@@ -455,7 +504,11 @@ impl Hub {
                     let n = v["n"].as_str().unwrap_or_default().to_owned();
                     let ask = serde_json::from_value::<Ask>(v)
                         .map_err(|_| "Update Talaria on your Mac to do that.")
-                        .and_then(|a| a.check().map(|()| a));
+                        .and_then(|a| a.check().map(|()| a))
+                        .and_then(|a| {
+                            let allowed = if peer { a.for_peer() } else { a.for_phone() };
+                            allowed.then_some(a).ok_or("Talaria cannot do that from there.")
+                        });
                     match ask {
                         Ok(Ask::Watch { at }) => {
                             (watching, sent, last) = (at, Sent::default(), Value::Null);
@@ -738,6 +791,30 @@ impl Hub {
             })
             .await
             .unwrap_or_else(|_| no("Could not read the terminals.")),
+            Ask::End { pane } => {
+                let id = pane.clone();
+                let listed = self
+                    .ask(move |m, _| {
+                        m.rex
+                            .terminals
+                            .list
+                            .iter()
+                            .any(|t| talaria_rex::is_embedded(&t.block_id) && t.panes.contains(&id))
+                    })
+                    .await;
+                if listed != Some(true) {
+                    return no("That terminal has ended.");
+                }
+                tokio::task::spawn_blocking(move || {
+                    let path = talaria_terminal::hosts::socket_for(&pane);
+                    talaria_terminal::client::close(&path, &pane)
+                })
+                .await
+                .map_or_else(
+                    |_| no("Could not end that terminal."),
+                    |r| r.map_or_else(|e| no(&e), |()| yes()),
+                )
+            }
             Ask::Terminal {
                 cwd,
                 claude,
@@ -952,6 +1029,10 @@ impl Drop for Stop {
 
 /// Returns once this phone (or every phone) is cut off.
 async fn gone(cut: &mut broadcast::Receiver<String>, device: &str) {
+    // Another Mac's connections are not phones: turning phones off or removing one leaves them.
+    if device == PEER {
+        return std::future::pending().await;
+    }
     loop {
         match cut.recv().await {
             Ok(id) if id.is_empty() || id == device => return,
@@ -1042,7 +1123,7 @@ mod tests {
         let mut lines = Vec::new();
         for (who, terminal) in [(&lost, None), (&lost, Some("x")), (&kept, None)] {
             let (mut a, b) = UnixStream::pair().unwrap();
-            tokio::spawn(hub.clone().phone(b));
+            tokio::spawn(hub.clone().phone(b, false));
             let hello = json!({ "token": who.token, "terminal": terminal });
             send(&mut a, &hello).await.unwrap();
             lines.push(BufReader::new(a));
@@ -1059,5 +1140,48 @@ mod tests {
         }
         let still = tokio::time::timeout(Duration::from_millis(300), line(&mut lines[2], 4096));
         assert!(still.await.is_err(), "the other phone stays");
+    }
+
+    async fn reply(r: &mut BufReader<UnixStream>) -> Value {
+        let l = tokio::time::timeout(Duration::from_secs(2), line(r, 1 << 20))
+            .await
+            .expect("an answer")
+            .unwrap()
+            .unwrap();
+        serde_json::from_slice(&l).unwrap()
+    }
+
+    /// Another Mac needs no pairing: `peer.sock` admits it, whether or not phones are allowed in. A
+    /// phone with no token is still turned away. (What each may ask is `Ask::for_peer`/`for_phone`,
+    /// tested in talaria-core; a connection's requests need the window, which a test has not.)
+    #[tokio::test]
+    async fn another_mac_needs_no_pairing() {
+        let (ui, _ui) = mpsc::unbounded_channel();
+        let (calls, _calls) = mpsc::unbounded_channel();
+        let hub = Arc::new(Hub {
+            ui,
+            calls,
+            changed: watch::channel(0).0,
+            cut: broadcast::channel(16).0,
+            state: Mutex::default(),
+        });
+        for enabled in [false, true] {
+            hub.state.lock().unwrap().config.enabled = enabled;
+            let (mut a, b) = UnixStream::pair().unwrap();
+            tokio::spawn(hub.clone().phone(b, true));
+            send(&mut a, &json!({ "v": 1 })).await.unwrap();
+            let v = reply(&mut BufReader::new(a)).await;
+            assert_eq!(v["ok"], true, "another Mac, phones allowed: {enabled}");
+
+            let (mut a, b) = UnixStream::pair().unwrap();
+            tokio::spawn(hub.clone().phone(b, false));
+            send(&mut a, &json!({ "v": 1 })).await.unwrap();
+            let v = reply(&mut BufReader::new(a)).await;
+            assert_eq!(v["ok"], false, "a phone needs its token");
+        }
+        assert!(
+            hub.state.lock().unwrap().connected.is_empty(),
+            "not listed as a phone"
+        );
     }
 }
