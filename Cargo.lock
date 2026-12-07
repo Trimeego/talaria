@@ -5886,7 +5886,7 @@ checksum = "8bdb6fa0dfa67b38c1e66b7041ba9dcf23b99d8121907cd31c807a332f7a0bbb"
 
 [[package]]
 name = "talaria-app"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "base64 0.23.1",
  "block2",
@@ -5913,7 +5913,7 @@ dependencies = [
 
 [[package]]
 name = "talaria-buddy"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "http-body-util",
  "hyper",
@@ -5925,7 +5925,7 @@ dependencies = [
 
 [[package]]
 name = "talaria-core"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.3.4",
@@ -5952,7 +5952,7 @@ dependencies = [
 
 [[package]]
 name = "talaria-gateway"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "base64 0.22.1",
  "futures-util",
@@ -5972,7 +5972,7 @@ dependencies = [
 
 [[package]]
 name = "talaria-protocol"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "regress 0.10.5",
  "serde",
@@ -5981,7 +5981,7 @@ dependencies = [
 
 [[package]]
 name = "talaria-rex"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "serde_json",
  "tokio",
@@ -5989,7 +5989,7 @@ dependencies = [
 
 [[package]]
 name = "talaria-status"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "serde",
  "serde_json",
@@ -6002,7 +6002,7 @@ dependencies = [
 
 [[package]]
 name = "talaria-terminal"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "libghostty-vt",
  "portable-pty",
@@ -6015,7 +6015,7 @@ dependencies = [
 
 [[package]]
 name = "talaria-ui"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "block2",
  "gpui",
@@ -7826,7 +7826,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.1.19"
+version = "0.1.20"
 dependencies = [
  "prettyplease",
  "schemars 0.8.22",
