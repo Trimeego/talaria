@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+### Fixed
+
+- **Terminal selection follows the pointer.** Selecting text in a terminal, including in programs that handle the mouse themselves, ran ahead of the pointer the further right it went; it now stays under it. <!-- terminal -->
+
 ## 0.1.14 · 2026-12-05
 
 Programs in Talaria terminals keep Talaria's permissions.
