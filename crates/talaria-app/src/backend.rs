@@ -2481,6 +2481,84 @@ fn note(ui: &Ui, key: &str, line: Option<String>) {
     }));
 }
 
+/// Sends a scheduled task's create or update. The schedule goes as
+/// `schedule_text::normalize` makes it; when Hermes still refuses it, the profile's default model
+/// is asked (`llm.oneshot`) to rewrite it in one of Hermes's forms, and the request is sent once
+/// more. Returns the schedule as sent when it differs from what was typed. Never logs the text.
+async fn send_job(
+    ui: &Ui,
+    sup: &Supervisor,
+    method: &str,
+    path: String,
+    mut edit: talaria_core::cron_tasks::JobEdit,
+    body: fn(
+        &talaria_core::cron_tasks::JobEdit,
+    ) -> Result<serde_json::Value, talaria_core::cron_tasks::EditError>,
+) -> Result<Option<String>, String> {
+    use talaria_core::schedule_text;
+    let typed = edit.schedule.clone();
+    if let Some(t) = &typed {
+        edit.schedule = Some(schedule_text::normalize(t));
+    }
+    let changed = |edit: &talaria_core::cron_tasks::JobEdit| {
+        let sent = edit.schedule.clone()?;
+        (Some(sent.trim()) != typed.as_deref().map(str::trim)).then_some(sent)
+    };
+    let send = |edit: &talaria_core::cron_tasks::JobEdit| {
+        let b = body(edit).map_err(|e| e.to_string());
+        let path = path.clone();
+        async move {
+            rest_call(ui, sup, method, &path, Some(b?))
+                .await
+                .map(|_| ())
+        }
+    };
+    let first = send(&edit).await;
+    let Err(e) = first else {
+        return Ok(changed(&edit));
+    };
+    let Some(t) = typed.as_deref().filter(|_| schedule_text::rejected(&e)) else {
+        return Err(e);
+    };
+    let params = talaria_protocol::types::LlmOneshotParams {
+        instructions: Some(schedule_text::INSTRUCTIONS.into()),
+        input: Some(schedule_text::llm_input(t, &local_now())),
+        max_tokens: Some(64),
+        temperature: Some(0.0),
+        ..Default::default()
+    };
+    let rewritten = match sup
+        .call::<talaria_protocol::methods::LlmOneshot>(&params)
+        .await
+    {
+        Ok(r) => schedule_text::from_llm(&r.text),
+        Err(err) => {
+            tracing::warn!("llm.oneshot for a schedule failed: {err}");
+            None
+        }
+    };
+    let Some(s) = rewritten else {
+        return Err(format!(
+            "{e}\nThe default model could not turn it into a schedule either."
+        ));
+    };
+    edit.schedule = Some(s.clone());
+    send(&edit)
+        .await
+        .map_err(|e2| format!("{e2}\n(The default model suggested {s}.)"))?;
+    Ok(Some(s))
+}
+
+/// Local date and time with weekday and zone, for the model resolving "next Tuesday".
+fn local_now() -> String {
+    std::process::Command::new("/bin/date")
+        .arg("+%Y-%m-%dT%H:%M:%S%z %A %Z")
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
 /// One REST call for this connection (ADR 0014); errors in Hermes's words.
 async fn rest_call(
     ui: &Ui,
@@ -3562,17 +3640,24 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
                 model,
                 workdir,
             };
-            let r = match talaria_core::cron_tasks::create_body(&edit) {
-                Ok(body) => rest_call(&ui, sup, "POST", "/api/cron/jobs", Some(body))
-                    .await
-                    .map(|_| ()),
-                Err(e) => Err(e.to_string()),
-            };
+            let r = send_job(
+                &ui,
+                sup,
+                "POST",
+                "/api/cron/jobs".into(),
+                edit,
+                talaria_core::cron_tasks::create_body,
+            )
+            .await;
             match r {
                 Err(e) => note(&ui, "cron:new", Some(e)),
-                Ok(()) => {
-                    let _ = ui.send(UiUpdate::new(|s| {
-                        s.manage.info.insert("cron:new".into(), "Added.".into());
+                Ok(rewritten) => {
+                    let line = match rewritten {
+                        Some(s) => format!("Added, scheduled as {s}."),
+                        None => "Added.".into(),
+                    };
+                    let _ = ui.send(UiUpdate::new(move |s| {
+                        s.manage.info.insert("cron:new".into(), line);
                     }));
                 }
             }
@@ -3583,13 +3668,20 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             use talaria_core::cron_tasks::{job_path, update_body};
             let key = format!("cron:{job_id}");
             busy(&ui, &key, true);
-            let r = match (job_path(&job_id, ""), update_body(&edit)) {
-                (Ok(path), Ok(body)) => rest_call(&ui, sup, "PUT", &path, Some(body))
-                    .await
-                    .map(|_| ()),
-                (Err(e), _) | (_, Err(e)) => Err(e.to_string()),
+            let r = match job_path(&job_id, "") {
+                Ok(path) => send_job(&ui, sup, "PUT", path, edit, update_body).await,
+                Err(e) => Err(e.to_string()),
             };
-            note(&ui, &key, r.err());
+            match r {
+                Err(e) => note(&ui, &key, Some(e)),
+                Ok(Some(s)) => {
+                    let (key, line) = (key.clone(), format!("Scheduled as {s}."));
+                    let _ = ui.send(UiUpdate::new(move |st| {
+                        st.manage.info.insert(key, line);
+                    }));
+                }
+                Ok(None) => {}
+            }
             busy(&ui, &key, false);
             load_panel(sup, &ui, Panel::Scheduled).await;
         }
