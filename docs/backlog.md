@@ -7,6 +7,10 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 - **Talaria on another Mac, next steps** (ADR 0020): split panes and their layout for a remote's terminals, Rex
   terminals there, remote terminals in Needs you and on the Dock badge, a demo mode for screenshots.
+- **Pictures, next steps** (from 2026-12-06): a rewind puts back the words only (it says to add the pictures
+  again): stage the known files again instead; pictures sent in an earlier run of Talaria show only their name,
+  since Hermes's own copies are never read (a dashboard route serving a session's images would fix that);
+  Markdown in clarify and approval prompts.
 - **Talaria on the phone, next steps** (ADR 0019): alerts, Android, making and editing scheduled tasks, live tiles for
   split terminals' other panes, TestFlight. Toolbar care stays a rule: buttons on one centre line, evenly spaced, icons
   in line with the content's edges, 44 pt touch targets, each checked with a screenshot.
@@ -68,6 +72,12 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Pictures go with the message and Markdown everywhere (requested 2026-12-06): staged images are named in
+  `prompt.submit`'s `attachments` (the canonical gateway's `image.attach_bytes` only stages bytes, so every
+  picture from the Mac and the phone had been dropped), a send waits for images still being staged, removing a
+  chip is local; the whole session pane takes drops; sent messages show their pictures (`talaria_core::pictures`,
+  also reading Hermes's stored `@image:` lines and hints); tables and task lists render, and user messages and
+  reasoning go through Markdown (`TALARIA_DEMO=markdown`).
 - Privacy permissions in Talaria terminals (requested 2026-12-04, ADR 0011 amendment): a bundled Talaria runs its terminal host from its own copy, launched by macOS, so programs keep Talaria's grants after a quit or update; several hosts run at once and an old one goes when its last terminal ends.
 - ESP Buddy faces as icons (requested 2026-12-05, ADR 0017 amendment): a session or terminal with a character shows its face in place of the usual icon, in the sidebar, headers and the phone's lists; made safely from the saved pictures, the usual icon on any failure.
 - Interactive artifacts (requested 2026-12-05, ADR 0016 amendment): a page saves the user's ticks and edits to its data through `window.talaria.update`; agents change data with `artifact_patch_data` and see `user_changes`, and a whole replacement cannot undo unread user changes; pages may declare actions that start a background session after the user allows the artifact (capped, logged); ⋯ → Activity lists every data change and run; every Hermes session and scheduled task gets a short note on artifacts and an `artifact_guide` tool.

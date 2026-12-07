@@ -147,6 +147,9 @@ pub struct Root {
     /// to, and the focus the transcript takes so ⌘C copies it.
     text_sel: Option<select_text::TextSel>,
     sel_pieces: std::cell::RefCell<Vec<select_text::Piece>>,
+    /// Pictures stored inline in messages, decoded once (`picture`); each holds its bytes so its
+    /// key, the bytes' address, is never reused while listed.
+    inline_pictures: RefCell<InlinePictures>,
     sel_shown: Vec<select_text::Piece>,
     sel_order: std::collections::HashMap<String, usize>,
     sel_session: Option<String>,
@@ -814,6 +817,7 @@ impl Root {
             session_menu_open: None,
             text_sel: None,
             sel_pieces: Default::default(),
+            inline_pictures: Default::default(),
             sel_shown: Vec::new(),
             sel_order: Default::default(),
             sel_session: None,
@@ -1488,6 +1492,16 @@ impl Root {
                     .rounded_md()
                     .bg(THEME.panel)
                     .text_color(THEME.text)
+                    .when_some(a.source.clone(), |d, src| {
+                        use gpui::StyledImage;
+                        d.child(
+                            gpui::img(src)
+                                .size(px(28.))
+                                .rounded_sm()
+                                .object_fit(gpui::ObjectFit::Cover)
+                                .with_fallback(|| div().into_any_element()),
+                        )
+                    })
                     .child(a.name.clone())
                     .child(
                         div()
@@ -1710,8 +1724,12 @@ impl Root {
                     Block::List { start, items } => {
                         div().flex().flex_col().gap_1().pl_4().children(
                             items.iter().enumerate().map(|(i, item)| {
+                                // A task item's box is its marker.
+                                let task = matches!(item.first(), Some(Block::Paragraph(s))
+                                    if s.first().is_some_and(|f| f.text.starts_with(['☐', '☑'])));
                                 let marker = match start {
                                     Some(s) => format!("{}.", s + i as u64),
+                                    None if task => String::new(),
                                     None => "•".to_owned(),
                                 };
                                 // Not a flex row of marker and text: nested in another row, the
@@ -1719,7 +1737,7 @@ impl Root {
                                 // line. The text is a plain block; the marker sits in its padding.
                                 div()
                                     .relative()
-                                    .pl(px(22.))
+                                    .pl(px(if task { 4. } else { 22. }))
                                     .child(
                                         div()
                                             .absolute()
@@ -1733,8 +1751,168 @@ impl Root {
                         )
                     }
                     Block::Rule => div().h(px(1.)).bg(THEME.border),
+                    Block::Table { aligns, head, rows } => self.table(&id, aligns, head, rows),
                 }
             }))
+    }
+
+    /// A Markdown table: columns as wide as their longest text within limits, cells wrap, and a table
+    /// wider than the column scrolls sideways (nothing is cut off). Every cell is selectable text.
+    fn table(
+        &self,
+        id: &str,
+        aligns: &[markdown::Align],
+        head: &[Vec<markdown::Span>],
+        rows: &[Vec<Vec<markdown::Span>>],
+    ) -> gpui::Div {
+        let cols = head.len().max(rows.iter().map(Vec::len).max().unwrap_or(0));
+        let chars = |c: &[markdown::Span]| c.iter().map(|s| s.text.chars().count()).sum::<usize>();
+        let widths: Vec<gpui::Pixels> = (0..cols)
+            .map(|c| {
+                let longest = std::iter::once(head)
+                    .chain(rows.iter().map(Vec::as_slice))
+                    .filter_map(|r| r.get(c))
+                    .map(|cell| chars(cell))
+                    .max()
+                    .unwrap_or(0);
+                px((longest as f32 * 8.5 + 24.).clamp(48., 320.))
+            })
+            .collect();
+        let line = |r: usize, cells: &[Vec<markdown::Span>], header: bool| {
+            div()
+                .flex()
+                .flex_row()
+                .when(header, |d| {
+                    d.font_weight(FontWeight::BOLD).bg(THEME.code_bg)
+                })
+                .when(r > 0, |d| d.border_t_1().border_color(THEME.border))
+                .children((0..cols).map(|c| {
+                    let (text, runs) = cells.get(c).map(|s| spans_runs(s)).unwrap_or_default();
+                    let cell = div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .w(widths[c])
+                        .px_2()
+                        .py_1()
+                        .when(c > 0, |d| d.border_l_1().border_color(THEME.border));
+                    let cell = match aligns.get(c) {
+                        Some(markdown::Align::Right) => cell.text_right(),
+                        Some(markdown::Align::Center) => cell.text_center(),
+                        _ => cell,
+                    };
+                    cell.child(self.sel_text(format!("t{id}-r{r}-c{c}"), "", text, runs))
+                }))
+        };
+        // As wide as its columns (plus the border), not the reading column.
+        let total = widths.iter().fold(px(2.), |a, w| a + *w);
+        div().child(
+            div()
+                .id(SharedString::from(format!("table-{id}")))
+                .overflow_x_scroll()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .w(total)
+                        .border_1()
+                        .border_color(THEME.border)
+                        .rounded_md()
+                        .text_sm()
+                        .child(line(0, head, true))
+                        .children(
+                            rows.iter()
+                                .enumerate()
+                                .map(|(r, cells)| line(r + 1, cells, false)),
+                        ),
+                ),
+        )
+    }
+
+    /// A message's pictures as thumbnails in fixed boxes (so the row's height is known before they
+    /// load); a file opens in its usual app on click. One that cannot be drawn shows its name.
+    fn pictures(
+        &self,
+        key: &str,
+        pictures: &[talaria_core::pictures::Picture],
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        use gpui::StyledImage;
+        use talaria_core::pictures::Picture;
+        let named = |name: String| {
+            div()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .border_1()
+                .border_color(THEME.border)
+                .text_xs()
+                .text_color(THEME.muted)
+                .child(format!("Image · {name}"))
+                .into_any_element()
+        };
+        let boxed = |id: String, img: gpui::Img| {
+            div()
+                .id(SharedString::from(id))
+                .flex_none()
+                .w(px(160.))
+                .h(px(120.))
+                .rounded_md()
+                .overflow_hidden()
+                .bg(THEME.code_bg)
+                .child(
+                    img.size_full()
+                        .object_fit(gpui::ObjectFit::Contain)
+                        .with_fallback(|| div().into_any_element()),
+                )
+        };
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap_2()
+            .children(pictures.iter().enumerate().map(|(i, p)| match p {
+                Picture::File(path) => {
+                    let open = path.clone();
+                    boxed(format!("pic-{key}-{i}"), gpui::img(path.clone()))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |_, _, _, cx| cx.open_with_system(&open)))
+                        .into_any_element()
+                }
+                Picture::Inline(bytes) => match self.inline_picture(bytes) {
+                    Some(image) => {
+                        boxed(format!("pic-{key}-{i}"), gpui::img(image)).into_any_element()
+                    }
+                    None => named(p.name()),
+                },
+                Picture::Staged(_) | Picture::Omitted => named(p.name()),
+            }))
+    }
+
+    /// The decoded image for bytes a stored message carried, made once.
+    fn inline_picture(
+        &self,
+        bytes: &std::sync::Arc<talaria_core::pictures::Inline>,
+    ) -> Option<std::sync::Arc<gpui::Image>> {
+        let format = match bytes.mime.as_str() {
+            "image/png" => gpui::ImageFormat::Png,
+            "image/jpeg" | "image/jpg" => gpui::ImageFormat::Jpeg,
+            "image/gif" => gpui::ImageFormat::Gif,
+            "image/webp" => gpui::ImageFormat::Webp,
+            _ => return None,
+        };
+        let key = std::sync::Arc::as_ptr(bytes) as usize;
+        let mut cache = self.inline_pictures.borrow_mut();
+        if let Some((_, image)) = cache.get(&key) {
+            return Some(image.clone());
+        }
+        if cache.len() >= 64 {
+            cache.clear();
+        }
+        let image = std::sync::Arc::new(gpui::Image::from_bytes(format, bytes.data.clone()));
+        cache.insert(key, (bytes.clone(), image.clone()));
+        Some(image)
     }
 
     fn row(&self, row: &Row, view: &SessionView, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -1745,7 +1923,7 @@ impl Root {
                 delivery,
                 input_id,
                 message_id,
-                ..
+                pictures,
             } => {
                 let message_id = *message_id;
                 let status: Option<(String, gpui::Rgba)> = match delivery {
@@ -1791,12 +1969,17 @@ impl Root {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(self.sel_text(
-                                format!("u{}", user_key.0),
-                                "",
-                                text.clone(),
-                                Vec::new(),
-                            ))
+                            // Typed Markdown: every newline the user typed stays a line break.
+                            .when(!text.trim().is_empty(), |d| {
+                                d.child(self.blocks(
+                                    &markdown::parse_typed(text),
+                                    &format!("u{}", user_key.0),
+                                    "",
+                                ))
+                            })
+                            .when(!pictures.is_empty(), |d| {
+                                d.child(self.pictures(&format!("u{}", user_key.0), pictures, cx))
+                            })
                             .when_some(status, |d, (s, c)| {
                                 d.child(div().text_xs().text_color(c).child(s))
                             })
@@ -1999,12 +2182,7 @@ impl Root {
                         .when(*open, |d| d.text_color(THEME.working)),
                     )
                     .when(shown, |d| {
-                        d.child(div().flex().flex_col().child(self.sel_text(
-                            format!("r{}", key.0),
-                            "",
-                            text.clone(),
-                            Vec::new(),
-                        )))
+                        d.child(self.blocks(&markdown::parse(text), &format!("r{}", key.0), ""))
                     })
                     .into_any_element()
             }
@@ -2838,13 +3016,28 @@ impl Root {
         let attach_session = view.session_id.clone();
         let sid_for_title = view.session_id.clone();
         let title_for_rename = title.clone();
+        let drop_session = attach_session.clone();
         div()
+            .id("session-drop")
             .flex_1()
             .min_w_0()
             .h_full()
             .relative()
             .flex()
             .flex_col()
+            // Files from Finder anywhere on the session: images go with the next message, other files
+            // are named in it (ADR 0011 "Drops").
+            .drag_over::<gpui::ExternalPaths>(|s, _, _, _| {
+                s.bg(gpui::Rgba {
+                    a: 0.06,
+                    ..THEME.text
+                })
+            })
+            .on_drop(
+                cx.listener(move |this, paths: &gpui::ExternalPaths, window, cx| {
+                    this.drop_on_composer(&drop_session, paths, window, cx)
+                }),
+            )
             .child(
                 div()
                     .px_4()
@@ -3053,43 +3246,27 @@ impl Root {
                 )
             })
             .child({
-                let drop_session = attach_session.clone();
-                div()
-                    .id("composer-drop")
-                    .flex_none()
-                    .flex()
-                    .flex_col()
-                    .px_4()
-                    .py_3()
-                    // Files from Finder: images attach, other files are named in the message.
-                    .drag_over::<gpui::ExternalPaths>(|s, _, _, _| {
-                        s.bg(gpui::Rgba {
-                            a: 0.06,
-                            ..THEME.text
-                        })
-                    })
-                    .on_drop(
-                        cx.listener(move |this, paths: &gpui::ExternalPaths, window, cx| {
-                            this.drop_on_composer(&drop_session, paths, window, cx)
-                        }),
-                    )
-                    .child(
-                        column()
-                            .gap_2()
-                            .child(self.attachment_row(
-                                &attach_session,
-                                &attachments,
-                                attach_error,
-                                cx,
-                            ))
-                            .when_some(slash_menu, |d, m| d.child(m))
-                            .child(self.composer.clone()),
-                    )
+                div().flex_none().flex().flex_col().px_4().py_3().child(
+                    column()
+                        .gap_2()
+                        .child(self.attachment_row(&attach_session, &attachments, attach_error, cx))
+                        .when_some(slash_menu, |d, m| d.child(m))
+                        .child(self.composer.clone()),
+                )
             })
             .when_some(toast, |d, t| d.child(self.toast_view(t, cx)))
             .into_any_element()
     }
 }
+
+/// Decoded inline pictures by the address of their bytes, each kept with the bytes it came from.
+type InlinePictures = std::collections::HashMap<
+    usize,
+    (
+        std::sync::Arc<talaria_core::pictures::Inline>,
+        std::sync::Arc<gpui::Image>,
+    ),
+>;
 
 /// `TALARIA_PERF=1` prints how often the window is drawn, each second it is.
 fn perf_tick() {

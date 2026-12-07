@@ -15,9 +15,9 @@ approvals:
 C
 echo '{"enabled":true,"devices":[]}' > "$S/phone.json"
 HERMES_HOME="$HH" hermes cron list | grep "Live check" >/dev/null || HERMES_HOME="$HH" hermes cron create "0 9 1 1 *" "Say hello" --name "Live check" >/dev/null
-python3 "$R/scripts/stub_llm.py" 18766 >/dev/null 2>&1 & M=$!
+STUB_REQUEST_OUT="$H/request.json" python3 "$R/scripts/stub_llm.py" 18766 >/dev/null 2>&1 & M=$!
 link/build/fakenet > "$H/url" 2>/dev/null & F=$!
 sleep 2
 env HOME="$H" HERMES_HOME="$HH" TALARIA_WINDOW=900x600 TALARIA_LINK="$PWD/link/build/talaria-link" TALARIA_LINK_CONTROL="$(cat "$H/url")" TALARIA_PHONE_CODE="$H/code" "$R/target/debug/talaria" >/dev/null 2>&1 & T=$!
 for _ in $(seq 80); do [ -s "$H/code" ] && break; sleep .5; done
-python3 live-test.py "$S/phone.sock" "$H/code"
+python3 live-test.py "$S/phone.sock" "$H/code" "$H/request.json"

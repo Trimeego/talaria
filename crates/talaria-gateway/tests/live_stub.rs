@@ -1570,3 +1570,113 @@ async fn providers_on_a_real_gateway() {
         bad.map(|_| "ok").map_err(|e| e.to_string())
     );
 }
+
+/// A picture goes with the message only when `prompt.submit` names what `image.attach_bytes` staged;
+/// the stored row then ends with its `@image:` line, which Talaria draws as the picture.
+#[tokio::test]
+#[ignore = "needs hermes, python3 and a prepared temp HERMES_HOME"]
+async fn a_staged_image_goes_with_the_message() {
+    use talaria_gateway::prompt::PromptImage;
+    use talaria_protocol::{methods::ImageAttachBytes, types::ImageAttachBytesParams};
+    let home = home();
+    std::fs::write(
+        home.join("config.yaml"),
+        format!("model:\n  provider: custom\n  default: stub-model\n  base_url: http://127.0.0.1:{PORT}/v1\n  api_key: stub\n"),
+    )
+    .unwrap();
+    let out = home.join("stub-request.json");
+    let _ = std::fs::remove_file(&out);
+    let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/stub_llm.py");
+    let mut stub = tokio::process::Command::new("python3")
+        .arg(script)
+        .arg(PORT.to_string())
+        .arg("plain")
+        .env("STUB_REQUEST_OUT", &out)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("stub model");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let attacher = LocalAttacher {
+        env: vec![("HERMES_HOME".into(), home.to_string_lossy().into_owned())],
+        timeout: Duration::from_secs(90),
+        ..LocalAttacher::default()
+    };
+    let (sup, mut rx) = Supervisor::spawn(WsConnector { attacher }, SupervisorConfig::default());
+    wait_connected(&mut rx).await;
+    let params: CanonicalCreateParams = serde_json::from_value(json!({})).unwrap();
+    let sid = sup
+        .call::<SessionCreate>(&params)
+        .await
+        .expect("create")
+        .session_id;
+    sup.open_session(&sid).await.expect("open");
+    // A 1x1 PNG.
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nL8AAAAASUVORK5CYII=";
+    let staged = sup
+        .call::<ImageAttachBytes>(&ImageAttachBytesParams {
+            content_base64: Some(png.into()),
+            data: None,
+            ext: Some("png".into()),
+            filename: Some("shot.png".into()),
+            profile: None,
+            session_id: sid.clone(),
+        })
+        .await
+        .expect("attach_bytes");
+    assert!(staged.attached);
+    let path = staged.path.expect("staged path");
+    let mut intent = PromptIntent::new(&sid, "what is in this picture?");
+    intent.images.push(PromptImage {
+        path: path.clone(),
+        mime: staged.mime.clone(),
+    });
+    let first = talaria_gateway::prompt::submit(&sup, &intent).await;
+    eprintln!("submit: {first:?}");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+    while tokio::time::Instant::now() < deadline {
+        match tokio::time::timeout(Duration::from_secs(60), rx.recv()).await {
+            Ok(Some(Msg::Event { frame, .. })) if frame.kind == "message.complete" => break,
+            Ok(Some(_)) => {}
+            _ => break,
+        }
+    }
+    let sent = std::fs::read_to_string(&out).expect("the stub got the turn");
+    let snap = sup.open_session(&sid).await.expect("snapshot");
+    let user_text: Vec<String> = snap
+        .display_messages
+        .iter()
+        .flatten()
+        .filter(|m| m.role == "user")
+        .filter_map(|m| m.text.clone())
+        .collect();
+    eprintln!("model saw an image: {}", sent.contains("image"));
+    eprintln!("stored user rows: {}", user_text.len());
+    sup.shutdown();
+    let _ = stub.kill().await;
+    let _ = tokio::process::Command::new("hermes")
+        .args(["gateway", "stop"])
+        .env("HERMES_HOME", &home)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
+    let name = std::path::Path::new(&path)
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert!(
+        sent.contains(&name),
+        "the model's request names the staged image"
+    );
+    // A vision model gets the picture itself and the row ends with `@image:<path>`; this stub is not
+    // one, so Hermes leads with a hint naming a copy. Either way the staged file's name is there.
+    let last = user_text.last().expect("a stored user row");
+    assert!(last.contains("what is in this picture?"));
+    assert!(
+        last.contains(&name),
+        "the stored row names the staged image"
+    );
+}

@@ -110,6 +110,10 @@ nothing else in Talaria needs it, and the user later made Talaria's own terminal
 - The message box takes drops too (`session::composer_drop`): images are attached (as the paperclip does),
   other files are named at the end of the message (in backticks when the path has spaces); a remote profile
   takes only images, since its agent cannot read this Mac's files.
+- Amendment 2026-12-06: the whole session pane is the drop target (header, transcript and message box), with
+  one handler, so a drop cannot attach twice; a docked terminal beside it keeps its own. An image goes with a
+  message only when `prompt.submit` names it (`attachments: [{path, mime}]`, the path `image.attach_bytes`
+  staged), so the dispatcher counts images being staged per session and a send waits for them (at most 60 s).
 
 ## Amendment 2026-12-05: a host per copy of the app (privacy grants)
 

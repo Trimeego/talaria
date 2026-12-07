@@ -30,6 +30,7 @@ pub mod palette;
 pub mod panes;
 pub mod peers;
 pub mod phone;
+pub mod pictures;
 pub mod project_tools;
 pub mod projects;
 pub mod session;

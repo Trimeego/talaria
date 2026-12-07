@@ -1495,8 +1495,12 @@ mod tests {
             a.select(&format!("s{i}"));
         }
         a.session_mut("s1").running = true;
-        a.session_mut("s2")
-            .attached("a.png".into(), "/g/a.png".into());
+        a.session_mut("s2").attached(crate::session::Attachment {
+            name: "a.png".into(),
+            path: "/g/a.png".into(),
+            mime: "image/png".into(),
+            source: None,
+        });
         let gone = a.release_idle();
         assert_eq!(gone, ["s7", "s6", "s5", "s4", "s3", "s0"]);
         assert!(a.open.contains_key("s1") && a.open.contains_key("s2"));

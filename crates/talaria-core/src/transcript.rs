@@ -40,6 +40,8 @@ pub enum Row {
         input_id: Option<String>,
         /// The gateway's row id, once the message is stored. Branch and rewind name a message by it.
         message_id: Option<i64>,
+        /// Images sent with it (`pictures`), drawn under its text.
+        pictures: Vec<crate::pictures::Picture>,
     },
     /// Model reasoning; shown collapsed.
     Reasoning {
@@ -272,12 +274,14 @@ impl Transcript {
             match m.role.as_str() {
                 "user" => {
                     let key = t.key();
+                    let (text, pictures) = crate::pictures::split(&text);
                     t.rows.push(Row::User {
                         key,
                         text,
                         delivery: Delivery::Persisted,
                         input_id: None,
                         message_id: m.row_id,
+                        pictures,
                     });
                 }
                 "assistant" => {
@@ -341,6 +345,17 @@ impl Transcript {
         delivery: Delivery,
         input_id: Option<String>,
     ) -> RowKey {
+        self.push_user_with(text, Vec::new(), delivery, input_id)
+    }
+
+    /// A message the user is sending, with the images that go with it.
+    pub fn push_user_with(
+        &mut self,
+        text: &str,
+        pictures: Vec<crate::pictures::Picture>,
+        delivery: Delivery,
+        input_id: Option<String>,
+    ) -> RowKey {
         let key = self.key();
         self.rows.push(Row::User {
             key,
@@ -348,6 +363,7 @@ impl Transcript {
             delivery,
             input_id,
             message_id: None,
+            pictures,
         });
         key
     }

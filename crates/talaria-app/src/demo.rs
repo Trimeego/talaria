@@ -723,6 +723,85 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
         }));
     }
 
+    // Markdown everywhere and pictures with a message (`TALARIA_DEMO=markdown`): a typed message with
+    // three kinds of picture, a reply with a table and a task list, reasoning, and a staged chip.
+    if std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "markdown") {
+        // A made-up picture, drawn here: a demo carries no file of its own.
+        let shot =
+            std::env::temp_dir().join(format!("talaria-demo-picture-{}.png", std::process::id()));
+        let _ = image::RgbImage::from_fn(320, 200, |x, y| {
+            image::Rgb([(40 + x / 3) as u8, (60 + y / 2) as u8, 160])
+        })
+        .save(&shot);
+        let reply = "Here is where each **retry** setting stands:\n\n| Setting | Now | Proposed |\n|:--|--:|:-:|\n| Tries | 3 | `5` |\n| First wait | 100 ms | 200 ms |\n| Jitter | off | **on** |\n\nNext steps:\n\n- [x] Read the failing test\n- [ ] Change the backoff\n- [ ] Run the suite again\n\n> Jitter keeps many clients from retrying together.\n\n| Run | Started | Finished | Tries | Longest wait | Error handed back to the caller | Notes from the run |\n|--|--|--|--|--|--|--|\n| 1 | 09:00:01 | 09:00:07 | 5 | 3.2 s | connection reset by peer while sending the body | retried after every transient failure |";
+        send(Box::new(move |s| {
+            let v = s.session_mut("md");
+            v.title = Some("Markdown and pictures".into());
+            v.model = Some("claude-sonnet-5-5".into());
+            let stored = "Why does this **fail**? Steps:\n1. run `cargo test`\n2. see the screenshot\nThanks\n@image:/h/cache/images/upload_demo.png\ndata:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nL8AAAAASUVORK5CYII=\n@image:/h/cache/images/upload_other.png";
+            let (text, pictures) = talaria_core::pictures::split(stored);
+            v.sent_pictures
+                .insert("upload_demo.png".into(), shot.clone());
+            v.transcript.push_user_with(
+                &text,
+                pictures,
+                talaria_core::transcript::Delivery::Persisted,
+                None,
+            );
+            v.link_pictures();
+            v.attached(talaria_core::session::Attachment {
+                name: "screenshot.png".into(),
+                path: "/h/cache/images/upload_next.png".into(),
+                mime: "image/png".into(),
+                source: Some(shot),
+            });
+        }));
+        let msgs = vec![
+            ev(
+                "md",
+                "reasoning.delta",
+                json!({ "text": "The test expects **five** tries; the code makes `3`.\n\n- check backoff\n- check jitter" }),
+            ),
+            ev("md", "message.start", json!({ "turn_id": "m1" })),
+            ev(
+                "md",
+                "message.delta",
+                json!({ "text": reply, "turn_id": "m1", "segment": 0, "offset": 0 }),
+            ),
+            ev(
+                "md",
+                "message.interim",
+                json!({ "text": reply, "already_streamed": true, "turn_id": "m1", "segment": 0 }),
+            ),
+            ev(
+                "md",
+                "message.complete",
+                json!({ "text": reply, "turn_id": "m1" }),
+            ),
+        ];
+        for m in msgs {
+            send(Box::new(move |s| {
+                let _ = s.apply(m);
+            }));
+        }
+        send(Box::new(|s| {
+            s.select("md");
+            let v = s.session_mut("md");
+            let keys: Vec<_> = v
+                .transcript
+                .rows
+                .iter()
+                .filter_map(|r| match r {
+                    talaria_core::transcript::Row::Reasoning { key, .. } => Some(*key),
+                    _ => None,
+                })
+                .collect();
+            for k in keys {
+                v.toggle_expanded(k);
+            }
+        }));
+        return;
+    }
     // A short session of code in several languages, for checking syntax colours (`TALARIA_DEMO=code`).
     if std::env::var("TALARIA_DEMO").is_ok_and(|v| v == "code") {
         let text = "Here is the retry in three forms.\n\n```rust\n// retry with backoff\nfn delay(n: u32) -> Duration {\n    Duration::from_millis(200 * 2u64.pow(n))\n}\n```\n\n```python\ndef delay(n: int) -> float:\n    # seconds\n    return 0.2 * 2 ** n\n```\n\n```json\n{ \"retries\": 5, \"backoff\": \"exponential\", \"jitter\": true }\n```\n\nAll three double the wait after each failure, starting at 200 milliseconds, so five tries take a little over six seconds in all before the last error is handed back to the caller unchanged.\n\nJitter spreads retries from many clients so they do not arrive together and overload the server again the moment it recovers, which is why the JSON form turns it on.\n\nJitter spreads retries from many clients so they do not arrive together and overload the server again the moment it recovers, which is why the JSON form turns it on.\n\nJitter spreads retries from many clients so they do not arrive together and overload the server again the moment it recovers, which is why the JSON form turns it on.\n\nA reply that ends on a long paragraph must still show its last line above the composer when the transcript follows the end: the delay doubles from 200 ms on each transient failure, a 4xx answer is returned at once because sending the same body again cannot fix it, and after the fifth try the error goes back unchanged. THE LAST LINE.";
@@ -821,7 +900,12 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             v.toggle_expanded(k);
         }
         let i = v.submit("Also keep the existing timeout.", true);
-        v.attached("failing-test.png".into(), "/g/failing-test.png".into());
+        v.attached(talaria_core::session::Attachment {
+            name: "failing-test.png".into(),
+            path: "/g/failing-test.png".into(),
+            mime: "image/png".into(),
+            source: None,
+        });
         v.input_settled(
             &i.input_id,
             talaria_core::session::Settled::Admitted {
