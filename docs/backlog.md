@@ -5,6 +5,9 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Requested
 
+- **Runners bring their own dashboard** (requested 2026-12-07, ADR 0021, proposed): project tools may name an MCP
+  server whose MCP App Talaria shows in the artifact web view (start, live logs, restart, stats), updated by the
+  runner's own releases; the menu actions stay as the fallback.
 - **Other agents in Talaria terminals know Talaria** (requested 2026-12-06): Codex and the like learn it only by running `talaria help`; consider a note they read.
 - **Talaria on another Mac, next steps** (ADR 0020): split panes and their layout for a remote's terminals, Rex
   terminals there, remote terminals in Needs you and on the Dock badge, a demo mode for screenshots.
