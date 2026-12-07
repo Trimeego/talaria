@@ -125,6 +125,27 @@ pub(super) fn tip(
     move |_, cx| cx.new(|_| Tip(text.clone())).into()
 }
 
+/// Marks the sidebar row that is on screen: a tint and a bar on its left edge (the row must be
+/// `relative`). A hover does not cover it.
+pub(super) fn mark_selected(
+    d: gpui::Stateful<gpui::Div>,
+    selected: bool,
+) -> gpui::Stateful<gpui::Div> {
+    if selected {
+        d.bg(THEME.selected_row).child(
+            div()
+                .absolute()
+                .left_0()
+                .top_0()
+                .bottom_0()
+                .w(px(3.))
+                .bg(THEME.focus),
+        )
+    } else {
+        d.hover(|d| d.bg(THEME.panel))
+    }
+}
+
 /// A small square icon button.
 fn icon_button(id: impl Into<SharedString>, name: &str, active: bool) -> gpui::Stateful<gpui::Div> {
     div()
@@ -502,8 +523,7 @@ impl Root {
             .flex()
             .gap_2()
             .items_start()
-            .when(selected, |d| d.bg(THEME.panel))
-            .hover(|d| d.bg(THEME.panel))
+            .map(|d| mark_selected(d, selected))
             .child(session_mark(
                 face.as_deref(),
                 model_icon.as_deref(),
@@ -2913,7 +2933,7 @@ impl Root {
             .group("terminal-row")
             .relative()
             .cursor_pointer()
-            .when(shown, |d| d.bg(THEME.panel))
+            .map(|d| mark_selected(d, shown))
             .pl(px(12. + indent))
             .pr_3()
             .py(px(5.))
@@ -2922,7 +2942,6 @@ impl Root {
             .flex()
             .gap_2()
             .items_start()
-            .hover(|d| d.bg(THEME.panel))
             .child({
                 let agent = talaria_core::buddy::terminal_key(&t.block_id);
                 let face = self

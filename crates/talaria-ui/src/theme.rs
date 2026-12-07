@@ -38,6 +38,9 @@ pub struct Theme {
     pub link: Rgba,
     pub focus: Rgba,
     pub selection: Rgba,
+    /// The sidebar row on screen (the selected session, the shown terminal or artifact): a light
+    /// tint of `focus`, with a `focus` bar on its left edge. Hover stays `panel`, so the two differ.
+    pub selected_row: Rgba,
     pub syntax: Syntax,
 }
 
@@ -72,6 +75,7 @@ pub const DARK: Theme = Theme {
     link: hex(0x8cb8ff),
     focus: hex(0x619eff),
     selection: hexa(0x619eff, 0.35),
+    selected_row: hexa(0x619eff, 0.20),
     syntax: Syntax {
         keyword: 0xc4a7e7,
         string: 0x7fc8c0,
@@ -102,6 +106,7 @@ pub const LIGHT: Theme = Theme {
     link: hex(0x1d5bc2),
     focus: hex(0x3a78e0),
     selection: hexa(0x3a78e0, 0.25),
+    selected_row: hexa(0x3a78e0, 0.14),
     syntax: Syntax {
         keyword: 0x8a3fb0,
         string: 0x1b7a70,

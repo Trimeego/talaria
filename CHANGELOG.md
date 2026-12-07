@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+### Better
+
+- **See at a glance which session you are in.** The session, terminal or artifact on screen is marked in the sidebar with a blue tint and a bar on its left edge, and pointing at other rows no longer looks the same. <!-- target -->
+
 ## 0.1.21 · 2026-12-07
 
 A shorter project menu.

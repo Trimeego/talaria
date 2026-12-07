@@ -711,7 +711,7 @@ impl Root {
             .group("artifact-row")
             .relative()
             .cursor_pointer()
-            .when(shown, |d| d.bg(THEME.panel))
+            .map(|d| super::sidebar_view::mark_selected(d, shown))
             .pl(px(12. + indent))
             .pr_3()
             .py(px(5.))
@@ -720,7 +720,6 @@ impl Root {
             .flex()
             .gap_2()
             .items_start()
-            .hover(|d| d.bg(THEME.panel))
             .child(
                 div()
                     .mt(px(3.))
