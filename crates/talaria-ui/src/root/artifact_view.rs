@@ -711,7 +711,7 @@ impl Root {
             .group("artifact-row")
             .relative()
             .cursor_pointer()
-            .map(|d| super::sidebar_view::mark_selected(d, shown))
+            .map(|d| super::sidebar_view::mark_selected(d, self.on_screen(shown, false, cx)))
             .pl(px(12. + indent))
             .pr_3()
             .py(px(5.))

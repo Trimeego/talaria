@@ -125,14 +125,25 @@ pub(super) fn tip(
     move |_, cx| cx.new(|_| Tip(text.clone())).into()
 }
 
-/// Marks the sidebar row that is on screen: a tint and a bar on its left edge (the row must be
-/// `relative`). A hover does not cover it.
+/// How a sidebar row shows that it is on screen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum OnScreen {
+    No,
+    /// On screen beside the pane that has the keyboard (a docked terminal and the session): a tint.
+    Beside,
+    /// The pane being typed into (or the only one shown): a tint and a bar on its left edge.
+    Typing,
+}
+
+/// Marks the sidebar row that is on screen (the row must be `relative`). A hover does not cover it.
 pub(super) fn mark_selected(
     d: gpui::Stateful<gpui::Div>,
-    selected: bool,
+    on: OnScreen,
 ) -> gpui::Stateful<gpui::Div> {
-    if selected {
-        d.bg(THEME.selected_row).child(
+    match on {
+        OnScreen::No => d.hover(|d| d.bg(THEME.panel)),
+        OnScreen::Beside => d.bg(THEME.selected_row),
+        OnScreen::Typing => d.bg(THEME.selected_row).child(
             div()
                 .absolute()
                 .left_0()
@@ -140,9 +151,25 @@ pub(super) fn mark_selected(
                 .bottom_0()
                 .w(px(3.))
                 .bg(THEME.focus),
-        )
-    } else {
-        d.hover(|d| d.bg(THEME.panel))
+        ),
+    }
+}
+
+impl Root {
+    /// How the main pane's row (session or artifact) and the docked terminal's row are marked
+    /// when on screen: with a terminal docked beside the main pane, only the one with the keyboard
+    /// gets the bar.
+    pub(super) fn on_screen(&self, shown: bool, terminal: bool, cx: &gpui::App) -> OnScreen {
+        if !shown {
+            return OnScreen::No;
+        }
+        let m = self.model.read(cx);
+        let docked = m.view.panes.docks() && m.shown_terminal().is_some();
+        if docked && terminal != self.keys_in_terminal {
+            OnScreen::Beside
+        } else {
+            OnScreen::Typing
+        }
     }
 }
 
@@ -523,7 +550,7 @@ impl Root {
             .flex()
             .gap_2()
             .items_start()
-            .map(|d| mark_selected(d, selected))
+            .map(|d| mark_selected(d, self.on_screen(selected, false, cx)))
             .child(session_mark(
                 face.as_deref(),
                 model_icon.as_deref(),
@@ -2933,7 +2960,7 @@ impl Root {
             .group("terminal-row")
             .relative()
             .cursor_pointer()
-            .map(|d| mark_selected(d, shown))
+            .map(|d| mark_selected(d, self.on_screen(shown, true, cx)))
             .pl(px(12. + indent))
             .pr_3()
             .py(px(5.))

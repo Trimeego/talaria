@@ -117,6 +117,9 @@ pub struct Root {
     terminal_views: std::collections::HashMap<String, Entity<crate::terminal_view::TerminalView>>,
     /// The terminal last given the keyboard, so a newly shown one takes it once.
     terminal_focused: Option<String>,
+    /// A terminal pane has the keyboard (as of this frame's render): with a terminal docked, the
+    /// sidebar marks its row strongly and the main pane's softly, or the other way round.
+    keys_in_terminal: bool,
     /// The terminal whose End awaits a second click.
     confirm_end: Option<String>,
     composer: Entity<Composer>,
@@ -859,6 +862,7 @@ impl Root {
             terminal_menu: None,
             terminal_views: Default::default(),
             terminal_focused: None,
+            keys_in_terminal: false,
             confirm_end: None,
             search_box,
             renaming: None,
@@ -3659,6 +3663,7 @@ impl gpui::Render for Root {
             .terminal_views
             .values()
             .any(|v| v.read(cx).focus.is_focused(window));
+        self.keys_in_terminal = terminal_has_keys;
         if key != self.terminal_focused
             && (!same_terminal || terminal_has_keys)
             && std::env::var_os("TALARIA_DEMO").is_none()
