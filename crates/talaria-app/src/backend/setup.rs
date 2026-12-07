@@ -269,6 +269,86 @@ pub(super) async fn add_helper(sup: &Supervisor, ui: &Ui) {
     check(sup, ui).await;
 }
 
+/// Turns Talaria's helper on by itself (ADR 0018 amendment): the first time a bundled Talaria connects
+/// to a profile on this Mac it adds the helper to that profile's Hermes, and once to Claude Code. Each is
+/// done once (`ob::HelperAdded`), so a helper the user removed stays removed. Failures are quiet: Get
+/// started still offers Turn on.
+pub(super) async fn default_helper(sup: &Supervisor, ui: &Ui) {
+    static CLAUDE_TRIED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    if !ob::bundled(&exe) || ui.profile.contains('@') {
+        return;
+    }
+    let Some(exe) = exe.to_str().map(str::to_owned) else {
+        return;
+    };
+    let path = super::state_dir().join(ob::HELPER_FILE);
+    let text = std::fs::read_to_string(&path).ok();
+    let readable = text
+        .as_deref()
+        .is_none_or(|t| serde_json::from_str::<serde_json::Value>(t).is_ok());
+    let mut added = ob::HelperAdded::parse(text.as_deref());
+    let mut changed = false;
+    if added.wants(&ui.profile, readable) {
+        let list = super::manage_call(sup, "mcp.servers.list", serde_json::json!({})).await;
+        let Ok(servers) = list.and_then(|l| talaria_core::manage::mcp_from(&l, None)) else {
+            return; // not connected yet: the next connection tries again
+        };
+        let there = servers.iter().any(|s| s.summary.name == "talaria");
+        let ok = there || {
+            let body = serde_json::json!({ "name": "talaria", "command": exe, "args": ["mcp"] });
+            match super::rest(ui, sup) {
+                Ok(rest) => matches!(
+                    rest.send("POST", "/api/mcp/servers", Some(&body)).await,
+                    Ok(_) | Err(talaria_gateway::rest::RestError::Status(409, _))
+                ),
+                Err(_) => false,
+            }
+        };
+        if ok {
+            added.profiles.insert(ui.profile.clone());
+            changed = true;
+            tracing::info!("Talaria's helper is on for this profile");
+        } else {
+            tracing::warn!("could not add Talaria's helper to Hermes");
+        }
+    }
+    if !added.claude {
+        if let Some(claude_bin) = claude_path(&home(), &shell()).await {
+            // Several profiles connect at once: one adds it to Claude Code, once a run.
+            let first = !CLAUDE_TRIED.swap(true, Ordering::AcqRel);
+            if first {
+                let q = talaria_core::project_tools::quote(&exe);
+                // Already there is an error, and fine: either way it is added from now on.
+                let _ = claude(
+                    &shell(),
+                    &claude_bin,
+                    &format!("mcp add --scope user talaria -- {q} mcp"),
+                )
+                .await;
+                added.claude = true;
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        // Read again before writing: another profile may have added itself meanwhile.
+        let now = std::fs::read_to_string(&path).ok();
+        let mut merged = ob::HelperAdded::parse(now.as_deref());
+        merged.profiles.extend(added.profiles);
+        merged.claude |= added.claude;
+        let text = serde_json::to_string_pretty(&merged).unwrap_or_default();
+        if std::fs::create_dir_all(super::state_dir()).is_err()
+            || std::fs::write(&path, text).is_err()
+        {
+            tracing::warn!("could not save what Talaria's helper was added to");
+        }
+        check(sup, ui).await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;

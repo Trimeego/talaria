@@ -6,6 +6,7 @@ import contextlib
 import importlib
 import importlib.util
 import io
+import json
 import re
 import sqlite3
 import sys
@@ -23,6 +24,7 @@ sys.modules["talaria_artifacts_pkg"] = pkg
 _spec.loader.exec_module(pkg)
 cli = importlib.import_module("talaria_artifacts_pkg.cli")
 guide = importlib.import_module("talaria_artifacts_pkg.guide")
+manual = importlib.import_module("talaria_artifacts_pkg.talaria_manual")
 Store = importlib.import_module("talaria_artifacts_pkg.store").Store
 
 
@@ -108,4 +110,39 @@ class SessionNoteTest(unittest.TestCase):
         pkg.register(ctx)
         self.assertIn("artifact_guide", ctx.tools)
         self.assertIn("artifact_patch_data", ctx.tools)
-        self.assertEqual(ctx.sections, [("talaria-artifacts", guide.SESSION_NOTE)])
+        self.assertIn("talaria_guide", ctx.tools)
+        self.assertEqual(ctx.sections, [("talaria-artifacts", guide.SESSION_NOTE),
+                                        ("talaria-manual", manual.SESSION_NOTE)])
+
+
+class TalariaManualTest(unittest.TestCase):
+    def test_every_session_is_told_what_talaria_is_and_where_the_manual_is(self):
+        note = manual.SESSION_NOTE
+        self.assertLess(len(note), 1200)
+        self.assertIn("talaria_guide", note)
+        self.assertIn("  - talaria_guide\n", (PKG / "plugin.yaml").read_text(encoding="utf-8"))
+
+    def test_the_manual_answers_with_a_list_a_topic_or_everything(self):
+        found, index = manual.answer()
+        self.assertTrue(found)
+        self.assertIn("Hermes Agent", index)
+        self.assertIn("- shortcuts: Keyboard shortcuts", index)
+        found, text = manual.answer("editor")
+        self.assertTrue(found and text.startswith("## Choosing the editor (editor)\n"))
+        self.assertIn("## Keyboard shortcuts (shortcuts)", manual.answer("all")[1])
+        self.assertFalse(manual.answer("nope")[0])
+
+    def test_the_tool_hands_back_the_manual(self):
+        class Ctx:
+            def __init__(self):
+                self.handlers = {}
+            def register_tool(self, name, handler, **kw): self.handlers[name] = handler
+            def register_rpc(self, *a, **kw): pass
+            def register_cli_command(self, **kw): pass
+            def register_system_prompt_section(self, *a, **kw): pass
+        ctx = Ctx()
+        pkg.register(ctx)
+        got = json.loads(ctx.handlers["talaria_guide"]({"topic": "terminals"}))
+        self.assertTrue(got["ok"])
+        self.assertIn("Claude Code", got["manual"])
+        self.assertFalse(json.loads(ctx.handlers["talaria_guide"]({"topic": "nope"}))["ok"])

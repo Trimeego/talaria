@@ -82,9 +82,73 @@ pub fn has_provider(options: &Value) -> bool {
         .is_some_and(|ps| ps.iter().any(|p| p["slug"] == CLAUDE_PROVIDER))
 }
 
+/// The file beside the state file recording what Talaria added of its helper on its own.
+pub const HELPER_FILE: &str = "helper.json";
+
+/// Talaria's helper is on by default (ADR 0018 amendment, 2026-12-06): a bundled Talaria adds it to each
+/// profile's Hermes on this Mac and to Claude Code by itself, once each. What it added (or found already
+/// there) is kept here, so a helper the user removed is never added again; Get started still turns it on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HelperAdded {
+    #[serde(default)]
+    pub profiles: std::collections::BTreeSet<String>,
+    #[serde(default)]
+    pub claude: bool,
+}
+
+impl HelperAdded {
+    /// An unreadable file counts as everything already added: never add twice on a guess.
+    pub fn parse(text: Option<&str>) -> HelperAdded {
+        match text {
+            None => HelperAdded::default(),
+            Some(t) => serde_json::from_str(t).unwrap_or(HelperAdded {
+                profiles: Default::default(),
+                claude: true,
+            }),
+        }
+    }
+
+    /// Whether to add the helper to this profile's Hermes: a profile on this Mac, not done before.
+    /// An unreadable file leaves profiles alone too.
+    pub fn wants(&self, profile: &str, readable: bool) -> bool {
+        readable && !profile.contains('@') && !self.profiles.contains(profile)
+    }
+}
+
+/// Whether this Talaria runs from an app bundle: a development build must not write its own path into the
+/// user's Hermes and Claude Code.
+pub fn bundled(exe: &std::path::Path) -> bool {
+    exe.to_str()
+        .is_some_and(|p| p.contains(".app/Contents/MacOS/"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_helper_is_added_once_per_profile_and_never_on_a_guess() {
+        let fresh = HelperAdded::parse(None);
+        assert!(fresh.wants("default", true) && !fresh.claude);
+        assert!(
+            !fresh.wants("work@buildbox", true),
+            "remotes are left alone"
+        );
+        let mut done = fresh.clone();
+        done.profiles.insert("default".into());
+        done.claude = true;
+        let back = HelperAdded::parse(Some(&serde_json::to_string(&done).unwrap()));
+        assert_eq!(back, done);
+        assert!(!back.wants("default", true) && back.wants("work", true));
+        let bad = HelperAdded::parse(Some("{ not json"));
+        assert!(bad.claude && !bad.wants("default", false));
+        assert!(bundled(std::path::Path::new(
+            "/Applications/Talaria.app/Contents/MacOS/talaria"
+        )));
+        assert!(!bundled(std::path::Path::new(
+            "/src/talaria/target/debug/talaria"
+        )));
+    }
 
     #[test]
     fn an_api_key_is_not_a_subscription() {

@@ -5,6 +5,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Requested
 
+- **Other agents in Talaria terminals know Talaria** (requested 2026-12-06): Codex and the like learn it only by running `talaria help`; consider a note they read.
 - **Talaria on another Mac, next steps** (ADR 0020): split panes and their layout for a remote's terminals, Rex
   terminals there, remote terminals in Needs you and on the Dock badge, a demo mode for screenshots.
 - **Talaria on the phone, next steps** (ADR 0019): alerts, Android, making and editing scheduled tasks, live tiles for
@@ -68,6 +69,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Every agent knows Talaria (requested 2026-12-06, ADR 0018 amendment): the guide became a full manual for agents; Hermes sessions get a short note and the plugin's `talaria_guide` tool, Claude Code gets it through the helper (says it is inside a Talaria terminal only when it is), and `talaria help [<topic> | all]` prints it. The helper is now on by default: a bundled Talaria adds it to each local profile's Hermes and to Claude Code once (`helper.json`), never again after the user removes it.
 - Privacy permissions in Talaria terminals (requested 2026-12-04, ADR 0011 amendment): a bundled Talaria runs its terminal host from its own copy, launched by macOS, so programs keep Talaria's grants after a quit or update; several hosts run at once and an old one goes when its last terminal ends.
 - ESP Buddy faces as icons (requested 2026-12-05, ADR 0017 amendment): a session or terminal with a character shows its face in place of the usual icon, in the sidebar, headers and the phone's lists; made safely from the saved pictures, the usual icon on any failure.
 - Interactive artifacts (requested 2026-12-05, ADR 0016 amendment): a page saves the user's ticks and edits to its data through `window.talaria.update`; agents change data with `artifact_patch_data` and see `user_changes`, and a whole replacement cannot undo unread user changes; pages may declare actions that start a background session after the user allows the artifact (capped, logged); ⋯ → Activity lists every data change and run; every Hermes session and scheduled task gets a short note on artifacts and an `artifact_guide` tool.

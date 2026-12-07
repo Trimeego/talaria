@@ -1,5 +1,6 @@
-//! What Talaria says about itself, once: the tour walks through it, and `talaria mcp` gives the same
-//! words to agents helping the user (ADR 0018).
+//! What Talaria says about itself, once: the tour walks through the `tour` topics, and every agent gets
+//! the whole manual: `talaria mcp` and `talaria help` serve it, and the artifacts plugin carries a copy
+//! (`MANUAL_FILE`, kept equal by a test) for Hermes sessions (ADR 0018, amended 2026-12-06).
 
 use crate::manage::Panel;
 
@@ -71,21 +72,57 @@ pub const TOPICS: &[Topic] = &[
     step("models", "Models", Spot::Main, Some(Panel::Models),
         "Nothing is offered until you tick it. Tick the models your sessions and scheduled tasks can pick from, and choose the one new sessions start with."),
     step("help", "When something is wrong", Spot::Settings, None,
-        "⌘K finds any screen or session by name, and ⌘, opens Settings. Settings → Get started checks your setup and repairs what it can. The Help menu reports an issue. What's new, in the gear menu, lists what changed in each version. You can also just ask a session: with Talaria's helper turned on, it knows how the app works."),
+        "⌘K finds any screen or session by name, and ⌘, opens Settings. Settings → Get started checks your setup and repairs what it can. The Help menu reports an issue. What's new, in the gear menu, lists what changed in each version. You can also just ask a session how Talaria works: sessions are told about the app, and Claude Code learns it from Talaria's helper."),
     ask("providers", "Connecting a model provider",
-        "Open Settings → Providers. Add key… stores an API key in Hermes, Sign in… uses an account, and Set up… runs Hermes's own setup in a terminal. Keys are typed there by the user, never given to an agent. A Claude subscription is set up from Settings → Get started."),
+        "Open Settings → Providers; the filter at the top finds one by name. Add key… stores an API key in Hermes (the user types it into a masked field; Talaria never keeps it), Sign in… uses an account, and Set up… runs Hermes's own setup in a terminal. Connected providers show first, the one in use marked, with Disconnect. Local models have their own section: setting one up runs hermes model in a terminal (choose Local models), and once a model is downloaded it is listed as Local. Custom endpoints (a model server you name yourself) have their own section too, with Add a custom endpoint… and Change…. Hermes's own setup saves what it picks as the profile's default model, and Talaria says so when that changed. A Claude subscription is set up from Settings → Get started. Keys are typed there by the user, never given to an agent."),
     ask("editor", "Choosing the editor",
-        "Open Settings → Editor and give the editor's command, such as code or zed, or its full path. A project's ⋯ menu then opens its folder there."),
+        "Open Settings → Editor and give the editor's command, such as code or zed, or its full path. A project's ⋯ menu then opens its folder there, and ⌘-clicking a text file in a terminal opens it there. Only for profiles on this Mac."),
     ask("connection", "Talaria is not connected",
-        "Talaria is a window onto Hermes Agent. Open Settings → Get started to see whether Hermes is installed and answering. If it stopped, press Retry. Talaria's own log is ~/Library/Logs/Talaria/talaria.log; it holds no prompts or keys."),
+        "Talaria is a window onto Hermes Agent. Open Settings → Get started to see whether Hermes is installed and answering. If it stopped, press Retry. When Hermes is not installed, Talaria offers to install it, showing each step. Talaria's own log is ~/Library/Logs/Talaria/talaria.log; it holds no prompts or keys."),
     ask("permissions", "macOS keeps asking for a permission",
         "Programs in Talaria's terminals use Talaria's permissions. After an update, terminals that were left running may make macOS ask again. If it keeps asking, end every terminal, wait half a minute, open a new one, and allow Talaria again in System Settings → Privacy & Security."),
     ask("remotes", "Sessions on another machine",
-        "Open Settings → Machines and add an SSH host from your own SSH setup. Its profiles join the sidebar. Talaria installs nothing there. When Talaria is open on that machine too, its terminals show in the remote profile's projects, and the terminal button opens new ones there. A terminal has one size, set by the last screen that typed or clicked in it. Splits are made on the Mac a terminal runs on."),
+        "Open Settings → Machines and add an SSH host from your own SSH setup (it must connect without a password prompt, with a key or agent). Its profiles join the sidebar. Talaria installs nothing there. When Talaria is open on that machine too, its terminals show in the remote profile's projects, and the terminal button opens new ones there. A terminal has one size, set by the last screen that typed or clicked in it. Splits are made on the Mac a terminal runs on."),
     ask("phone", "Talaria on the phone",
-        "Open Settings → Phone, turn on Available on the go and sign in to Tailscale, then scan the code with Talaria on the iPhone. The Mac must be on with Talaria open; it stays awake while plugged in. A terminal opened on the phone takes the phone's size until someone types or clicks in it on the Mac. Terminals opened in Rex can only be used there. Phones are removed on the same screen."),
+        "Open Settings → Phone, turn on Available on the go and sign in to Tailscale, then scan the code with Talaria on the iPhone. The Mac must be on with Talaria open; it stays awake while plugged in. On the phone: what needs you first, projects, sessions, live terminals, artifacts, new work and scheduled tasks, behind Face ID. A terminal opened on the phone takes the phone's size until someone types or clicks in it on the Mac. Terminals opened in Rex can only be used there. Phones are removed on the same screen."),
     ask("command", "The talaria command",
-        "Choose Install Command Line Tool… in the Talaria menu. Then talaria status shows what every session is doing, talaria open brings the app forward and talaria send sends a prompt."),
+        "Install it from Settings → General (The talaria command) or Install Command Line Tool… in the Talaria menu. Then: talaria status [--json] [--watch] shows what every session is doing; talaria open [<session>] brings the app forward, on a session; talaria send <text> [--session <id> | --new] sends a prompt (text - reads standard input); talaria sessions [--json] lists recent sessions; talaria help [<topic>] prints this manual; talaria mcp is Talaria's helper for agents."),
+    ask("about", "What Talaria is",
+        "Talaria is a native Mac app for Hermes Agent. Hermes runs the agents: their models, tools, skills, memory, profiles and scheduled tasks. Talaria is the window onto it: every session grouped by project, terminals and Claude Code beside them, artifacts, and alerts when something needs the user. Settings made in Talaria are saved in Hermes when they are Hermes's (models, providers, tools, skills, MCP servers, scheduled tasks) and in Talaria when they are about the window. Talaria works with Hermes on this Mac and on other machines over SSH, and from an iPhone."),
+    ask("conversation", "Working in a session",
+        "Return sends, Shift-Return starts a new line and Esc stops the agent. Each session keeps its own unsent draft. Drop files on the message box to attach them. Type / for Hermes's commands, with completion. The model's name under the title picks the model and reasoning effort; picked mid-turn, it applies from the next turn. When the agent asks for approval or a choice, the question stays in sight with its ⌘ shortcuts, and nothing is chosen for the user. Tool calls show their arguments, output, how long they took and whether they failed; click one to expand it. Drag across any part of the conversation to select and copy it. Hover a message you sent for Branch (a new session from that point) and Rewind (go back to it and put its text back in the message box). The header shows the folder, model, tokens and cost. File → Export saves a session as Markdown, JSON or HTML."),
+    ask("session-list", "Finding, renaming and tidying sessions",
+        "⌘K finds any session or screen by name; ⌘F searches sessions, by title and by what was said in them. Sessions can be renamed, pinned and archived; Archived in the sidebar lists archived ones, with Restore. Sessions with no messages leave the lists. ⌘⇧P switches between Hermes profiles, each with its own sessions, settings and projects. If Hermes does not do something you asked (a rename, a new session), Talaria shows a short note and catches up with what Hermes holds."),
+    ask("projects-more", "Projects in depth",
+        "Projects are Hermes's: a name, an icon, a colour and one or more folders. Home holds sessions and terminals that belong to no project. Click a project to go inside it and click the Projects heading to come back; sort the overview A to Z or by recent activity. A project's card keeps its sessions, terminals, scheduled runs and artifacts until you dismiss them. New sessions start in the project you are in (⌘⇧N asks for a folder). Click a project's icon to search about 2,700 icons and logos and pick a colour. A folder Hermes lists that you do not care about can be hidden from its ⋯ menu. Sessions cannot be moved between projects."),
+    ask("branch-lanes", "Branch lanes",
+        "New branch lane… in a project's ⋯ menu makes a git worktree for a new branch beside the repository (<repo>-<branch>) and a session in it, so work on several branches runs side by side without touching the main checkout. Hermes lists a lane once a session there has a message; removing the lane detaches its folder from the project."),
+    ask("terminal-panes", "Terminal panes and shortcuts",
+        "In a terminal: ⌘D splits right, ⌘⇧D splits down, ⌘⇧Return zooms the pane, ⌘⌥ and an arrow moves to the pane that way, ⌘] and ⌘[ go to the next or previous pane, and ⌘⌃ and an arrow resizes. Drop files on a pane to paste their paths (hold Option to quote them). ⌘-click opens links and files. A terminal is ended from its sidebar row's ⋯ menu (click twice to confirm). Settings → General picks whether new terminals open in Talaria or in Rex. The layout button docks a terminal beside or under the conversation."),
+    ask("shortcuts", "Keyboard shortcuts",
+        "⌘N new session; ⌘⇧N new session in a folder; ⌘K command palette; ⌘F search sessions; ⌘, Settings; ⌘⇧P switch profile; ⌘B show or hide the sidebar; ⌘\\ move the sidebar to the other side; ⌘W close the window; ⌘Q quit; ⌘⇧Space from any app opens quick entry, to send a prompt without switching. In the message box: Return sends, Shift-Return new line, Esc stops the agent, Tab completes, and the usual Mac text keys (⌥ word moves, ⌘ line moves, undo and redo) work."),
+    ask("attention-more", "Alerts, the Dock and the menu bar",
+        "Needs you (an approval or question) and Failed show at the top of the sidebar, apart from Running. A finished reply you have not looked at stays green until you open it. The Dock icon counts what needs you; Talaria's menu-bar item lists it; a banner appears when a session finishes or asks something while Talaria is behind. Banners and the menu name the session and the kind of prompt only, never its text, since they can show on the lock screen."),
+    ask("scheduled-more", "Scheduled tasks in depth",
+        "The Scheduled tasks screen (gear menu) makes, edits, pauses, resumes, deletes and runs tasks, for any profile. Each task has a prompt, a schedule, and optionally a model and a folder; presets are starting points. Run now runs one at once and Cancel stops a run. Results land in the Inbox; a task with a folder also shows its latest run on that project's card until dismissed. In a scheduled task, agents update existing artifacts rather than making new ones each run."),
+    ask("artifacts-more", "Artifacts in depth",
+        "An artifact is a page, Markdown document or PDF an agent saved in the Hermes profile. It opens beside the sessions, belongs to the project of the folder it was made in (else Home) and stays on its card until dismissed; pin the ones you use often. Pages run sealed off from the network. Interactive pages save what you tick or edit, and agents keep those changes when they update the page. A page may offer actions that start a session; Talaria asks before the first run, limits how often they run, and lists every run and data change under ⋯ → Activity. Agents make artifacts with Talaria's artifacts plugin for Hermes, which Talaria installs and updates itself; the Artifacts screen also installs a Claude Code skill so Claude Code can make them (hermes artifacts guide prints the rules)."),
+    ask("agent-settings", "Skills, tools and MCP servers",
+        "Settings → Skills lists and manages Hermes's skills; Settings → Tools turns toolsets on or off for the profile (new sessions get the change); Settings → MCP servers lists the configured servers and their state, and adds new ones from Hermes's catalog, showing what each will run first. Settings → Machines adds SSH hosts. These are Hermes's settings, saved per profile."),
+    ask("usage", "Usage and cost",
+        "The Usage screen (gear menu) shows tokens and cost by day, model and tool over 7, 30 or 90 days. A session's header shows its own tokens, context use and cost."),
+    ask("project-tools", "Project tools",
+        "A project's ⋯ menu can run your own development commands (start, stop, logs, checks) for projects that use a tool. Tools are defined in project-tools.json in ~/Library/Application Support/Talaria/: {\"tools\": [{\"id\", \"name\", \"marker\" (a file whose presence in a project folder says the project uses the tool), \"program\": {\"name\", \"candidates\", \"version\", \"build\"}, \"actions\": [{\"id\", \"label\", \"role\" (start, stop, restart, logs, attach, check or other), \"argv\", \"background\"}]}]}. The first time, you choose which copy of the program Talaria always calls; it never looks the program up on PATH. An action runs in a titled terminal at the project's root, or quietly in the background with \"background\": true, its state shown under the project."),
+    ask("appearance", "Appearance",
+        "Settings → General: light, dark or follow the Mac, and a colour (Blue, Charcoal or Midnight black). Terminals follow it. Settings → Model icons gives each model family or model an icon; known makers show their logo until you pick another. The window opens where you left it."),
+    ask("buddy", "ESP Buddy",
+        "ESP Buddy is a small desk display whose face shows whether agents are working, waiting for you or finished. Set it up on Settings → ESP Buddy, where its looks can be changed and characters given to sessions and terminals (their faces then replace the row's icon). It never shows any text from a session. Claude Code in Talaria's terminals can report to it once its switch is on."),
+    ask("updates", "Updates and what's new",
+        "On its second launch Talaria asks whether to check for updates automatically; Check for Updates… in the Talaria menu checks now. What's new, in the gear menu or the About box, lists what changed in each version. Hermes is updated with Hermes's own tools."),
+    ask("privacy", "What stays private",
+        "Talaria never stores keys or passwords (they go to Hermes), never logs prompts, replies or terminal output, and names only the session in notifications. Artifacts run sealed off from the network. Its helper for agents can explain the app, open a screen, list session titles and draft an issue for the user to submit; it cannot change a setting, send a prompt or read a key. Talaria adds the helper to Hermes on this Mac and to Claude Code the first time it connects; to turn it off, remove the talaria server on Settings → MCP servers and run claude mcp remove --scope user talaria. Talaria does not add it again; Settings → Get started turns it back on."),
+    ask("for-agents", "For agents working in Talaria",
+        "You may be a Hermes session shown in Talaria, or a program such as Claude Code in a Talaria terminal (TALARIA_PANE is set there). Answer questions about the app from this manual, naming the screen and the exact steps; if it does not cover something, say so rather than guess. The user types keys and passwords into Talaria themselves: never ask for one. To save a page, report, tracker or dashboard for the user, make an artifact (Hermes: artifact_create; Claude Code: the talaria-artifacts skill). Settings are changed by the user on Talaria's screens; with Talaria's helper you can open the right screen for them (talaria_open_screen). Report a Talaria bug by preparing an issue for the user to submit (talaria_report_issue), with nothing private in it. Talaria's helper (the talaria_* tools) is on by default for Hermes and Claude Code on this Mac (Settings → Get started turns it back on if it was removed); talaria help prints this manual in any terminal."),
 ];
 
 pub fn tour() -> Vec<&'static Topic> {
@@ -94,6 +131,70 @@ pub fn tour() -> Vec<&'static Topic> {
 
 pub fn topic(id: &str) -> Option<&'static Topic> {
     TOPICS.iter().find(|t| t.id == id)
+}
+
+/// The artifacts plugin's copy of the manual, from the repository root: Hermes sessions read it
+/// through the plugin's `talaria_guide` tool, with no Talaria needed on that machine.
+pub const MANUAL_FILE: &str = "hermes-plugin/talaria-artifacts/talaria_manual.json";
+
+fn section(t: &Topic) -> String {
+    format!("## {} ({})\n{}", t.title, t.id, t.body)
+}
+
+/// What an agent asks for: no topic gives what Talaria is and the list of topics, `all` the whole
+/// manual. The plugin's `talaria_guide` answers the same way.
+pub fn help(topic: Option<&str>) -> Result<String, String> {
+    match topic.map(str::trim).filter(|t| !t.is_empty()) {
+        None => {
+            let about = self::topic("about").map_or("", |t| t.body);
+            let list: Vec<String> = TOPICS
+                .iter()
+                .map(|t| format!("- {}: {}", t.id, t.title))
+                .collect();
+            Ok(format!(
+                "# Talaria\n{about}\n\nTopics (ask for one by id, or all):\n{}",
+                list.join("\n")
+            ))
+        }
+        Some("all") => Ok(format!(
+            "# Talaria manual\n\n{}",
+            TOPICS.iter().map(section).collect::<Vec<_>>().join("\n\n")
+        )),
+        Some(id) => self::topic(id)
+            .map(section)
+            .ok_or_else(|| format!("No topic {id}. Ask without a topic for the list.")),
+    }
+}
+
+/// The text of `MANUAL_FILE`.
+pub fn manual_json() -> String {
+    // Structs, not `json!`: a map's key order depends on serde_json features other crates turn on.
+    #[derive(serde::Serialize)]
+    struct Entry {
+        id: &'static str,
+        title: &'static str,
+        body: &'static str,
+    }
+    #[derive(serde::Serialize)]
+    struct Manual {
+        about: &'static str,
+        topics: Vec<Entry>,
+    }
+    let topics = TOPICS
+        .iter()
+        .map(|t| Entry {
+            id: t.id,
+            title: t.title,
+            body: t.body,
+        })
+        .collect();
+    let mut s = serde_json::to_string_pretty(&Manual {
+        about: "Talaria's manual, written by talaria_core::guide; do not edit by hand.",
+        topics,
+    })
+    .expect("json");
+    s.push('\n');
+    s
 }
 
 const ISSUES: &str = "https://github.com/Trimeego/talaria/issues/new";
@@ -133,6 +234,36 @@ mod tests {
             assert!(TOPICS[..i].iter().all(|o| o.id != t.id), "{}", t.id);
         }
         assert_eq!(tour().last().unwrap().id, "help");
+    }
+
+    #[test]
+    fn agents_get_an_index_a_topic_or_everything() {
+        let index = help(None).unwrap();
+        assert!(
+            index.contains("Hermes Agent") && index.contains("- shortcuts: Keyboard shortcuts")
+        );
+        assert!(help(Some("editor")).unwrap().contains("Settings → Editor"));
+        assert!(help(Some("all"))
+            .unwrap()
+            .contains("## Keyboard shortcuts (shortcuts)"));
+        assert!(help(Some("nope")).is_err());
+    }
+
+    /// The plugin's copy is this text. `TALARIA_WRITE_MANUAL=1 cargo test -p talaria-core guide`
+    /// writes it after a change.
+    #[test]
+    fn the_plugin_carries_this_manual() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../..")
+            .join(MANUAL_FILE);
+        if std::env::var_os("TALARIA_WRITE_MANUAL").is_some() {
+            std::fs::write(&path, manual_json()).unwrap();
+        }
+        let on_disk = std::fs::read_to_string(&path).unwrap_or_default();
+        assert!(
+            on_disk == manual_json(),
+            "{MANUAL_FILE} is out of date: run TALARIA_WRITE_MANUAL=1 cargo test -p talaria-core guide"
+        );
     }
 
     #[test]

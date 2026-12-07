@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+### New
+
+- **Every agent knows Talaria.** Sessions and scheduled tasks are told what Talaria is and can read its whole manual: features, settings, shortcuts and the talaria command. Ask one how to do something in Talaria and it answers with the screen and the steps. Claude Code knows it too: Talaria's helper is now added to Hermes and Claude Code on this Mac by itself, once (remove it on Settings → MCP servers and it stays removed). talaria help prints the manual in any terminal. <!-- bot -->
+
 ## 0.1.16 · 2026-12-06
 
 Terminals in Home, and ⌘-click to open links and files from a terminal.

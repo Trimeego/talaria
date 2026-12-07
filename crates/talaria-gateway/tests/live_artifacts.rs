@@ -381,6 +381,8 @@ async fn talaria_installs_and_updates_the_plugin_through_hermes() {
         "cli.py",
         "guide.py",
         "store.py",
+        "talaria_manual.py",
+        "talaria_manual.json",
         "plugin.yaml",
     ] {
         std::fs::copy(src.join(name), repo.join(name)).unwrap();
@@ -837,4 +839,11 @@ async fn interactive_artifacts_against_a_real_gateway() {
         "no way to reach the artifact tools: {tools:?}"
     );
     assert!(system.contains("artifact_guide"));
+    // And what Talaria is, with its manual one tool away.
+    assert!(system.contains("Talaria: the user runs Hermes with Talaria"));
+    assert!(system.contains("talaria_guide"));
+    assert!(
+        tools.contains(&"talaria_guide") || tools.contains(&"tool_search"),
+        "no way to reach the manual: {tools:?}"
+    );
 }

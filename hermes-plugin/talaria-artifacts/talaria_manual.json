@@ -1,0 +1,175 @@
+{
+  "about": "Talaria's manual, written by talaria_core::guide; do not edit by hand.",
+  "topics": [
+    {
+      "id": "projects",
+      "title": "Your work, by project",
+      "body": "Each project lists its sessions, terminals, scheduled runs and artifacts until you dismiss them. Click a project to go inside it. Its arrow folds it, and its ⋯ menu starts a session there or opens the folder in your editor."
+    },
+    {
+      "id": "sessions",
+      "title": "Talk to an agent",
+      "body": "Press ⌘N for a new session, type what you want and press Return. The model's name under the session's title changes the model and how hard it thinks. Type / for commands."
+    },
+    {
+      "id": "attention",
+      "title": "It tells you when it needs you",
+      "body": "A session or terminal waiting for your answer moves to Needs you at the top of the sidebar, and counts on the Dock icon. Green means it finished something you have not looked at."
+    },
+    {
+      "id": "terminals",
+      "title": "Terminals and Claude Code",
+      "body": "Inside a project, the terminal button opens a shell or Claude Code in its folder; inside Home it opens one in your home folder, for quick commands that belong to no project. ⌘-click a link to open it in your browser, or a file to open it: text in your editor (Settings → Editor), a PDF in Preview, anything else in the Finder. Terminals keep running when you quit Talaria, and stay listed until you end them."
+    },
+    {
+      "id": "layout",
+      "title": "Side by side",
+      "body": "The layout button puts a terminal beside or under the conversation. ⌘B hides the sidebar."
+    },
+    {
+      "id": "scheduled",
+      "title": "Work on a schedule",
+      "body": "A scheduled task runs a prompt at set times. Press + to make one, from a preset if you like. Its results wait in the Inbox and on the project's card."
+    },
+    {
+      "id": "artifacts",
+      "title": "Things agents make for you",
+      "body": "Ask a session for a page, a document or a dashboard and it opens here. Pin the ones you use often. Pages can be interactive: what you tick or change in one is saved for you and for the agents that update it. A page that asks to start a session asks you first; ⋯ → Activity lists what changed it and every session it started."
+    },
+    {
+      "id": "models",
+      "title": "Models",
+      "body": "Nothing is offered until you tick it. Tick the models your sessions and scheduled tasks can pick from, and choose the one new sessions start with."
+    },
+    {
+      "id": "help",
+      "title": "When something is wrong",
+      "body": "⌘K finds any screen or session by name, and ⌘, opens Settings. Settings → Get started checks your setup and repairs what it can. The Help menu reports an issue. What's new, in the gear menu, lists what changed in each version. You can also just ask a session how Talaria works: sessions are told about the app, and Claude Code learns it from Talaria's helper."
+    },
+    {
+      "id": "providers",
+      "title": "Connecting a model provider",
+      "body": "Open Settings → Providers; the filter at the top finds one by name. Add key… stores an API key in Hermes (the user types it into a masked field; Talaria never keeps it), Sign in… uses an account, and Set up… runs Hermes's own setup in a terminal. Connected providers show first, the one in use marked, with Disconnect. Local models have their own section: setting one up runs hermes model in a terminal (choose Local models), and once a model is downloaded it is listed as Local. Custom endpoints (a model server you name yourself) have their own section too, with Add a custom endpoint… and Change…. Hermes's own setup saves what it picks as the profile's default model, and Talaria says so when that changed. A Claude subscription is set up from Settings → Get started. Keys are typed there by the user, never given to an agent."
+    },
+    {
+      "id": "editor",
+      "title": "Choosing the editor",
+      "body": "Open Settings → Editor and give the editor's command, such as code or zed, or its full path. A project's ⋯ menu then opens its folder there, and ⌘-clicking a text file in a terminal opens it there. Only for profiles on this Mac."
+    },
+    {
+      "id": "connection",
+      "title": "Talaria is not connected",
+      "body": "Talaria is a window onto Hermes Agent. Open Settings → Get started to see whether Hermes is installed and answering. If it stopped, press Retry. When Hermes is not installed, Talaria offers to install it, showing each step. Talaria's own log is ~/Library/Logs/Talaria/talaria.log; it holds no prompts or keys."
+    },
+    {
+      "id": "permissions",
+      "title": "macOS keeps asking for a permission",
+      "body": "Programs in Talaria's terminals use Talaria's permissions. After an update, terminals that were left running may make macOS ask again. If it keeps asking, end every terminal, wait half a minute, open a new one, and allow Talaria again in System Settings → Privacy & Security."
+    },
+    {
+      "id": "remotes",
+      "title": "Sessions on another machine",
+      "body": "Open Settings → Machines and add an SSH host from your own SSH setup (it must connect without a password prompt, with a key or agent). Its profiles join the sidebar. Talaria installs nothing there. When Talaria is open on that machine too, its terminals show in the remote profile's projects, and the terminal button opens new ones there. A terminal has one size, set by the last screen that typed or clicked in it. Splits are made on the Mac a terminal runs on."
+    },
+    {
+      "id": "phone",
+      "title": "Talaria on the phone",
+      "body": "Open Settings → Phone, turn on Available on the go and sign in to Tailscale, then scan the code with Talaria on the iPhone. The Mac must be on with Talaria open; it stays awake while plugged in. On the phone: what needs you first, projects, sessions, live terminals, artifacts, new work and scheduled tasks, behind Face ID. A terminal opened on the phone takes the phone's size until someone types or clicks in it on the Mac. Terminals opened in Rex can only be used there. Phones are removed on the same screen."
+    },
+    {
+      "id": "command",
+      "title": "The talaria command",
+      "body": "Install it from Settings → General (The talaria command) or Install Command Line Tool… in the Talaria menu. Then: talaria status [--json] [--watch] shows what every session is doing; talaria open [<session>] brings the app forward, on a session; talaria send <text> [--session <id> | --new] sends a prompt (text - reads standard input); talaria sessions [--json] lists recent sessions; talaria help [<topic>] prints this manual; talaria mcp is Talaria's helper for agents."
+    },
+    {
+      "id": "about",
+      "title": "What Talaria is",
+      "body": "Talaria is a native Mac app for Hermes Agent. Hermes runs the agents: their models, tools, skills, memory, profiles and scheduled tasks. Talaria is the window onto it: every session grouped by project, terminals and Claude Code beside them, artifacts, and alerts when something needs the user. Settings made in Talaria are saved in Hermes when they are Hermes's (models, providers, tools, skills, MCP servers, scheduled tasks) and in Talaria when they are about the window. Talaria works with Hermes on this Mac and on other machines over SSH, and from an iPhone."
+    },
+    {
+      "id": "conversation",
+      "title": "Working in a session",
+      "body": "Return sends, Shift-Return starts a new line and Esc stops the agent. Each session keeps its own unsent draft. Drop files on the message box to attach them. Type / for Hermes's commands, with completion. The model's name under the title picks the model and reasoning effort; picked mid-turn, it applies from the next turn. When the agent asks for approval or a choice, the question stays in sight with its ⌘ shortcuts, and nothing is chosen for the user. Tool calls show their arguments, output, how long they took and whether they failed; click one to expand it. Drag across any part of the conversation to select and copy it. Hover a message you sent for Branch (a new session from that point) and Rewind (go back to it and put its text back in the message box). The header shows the folder, model, tokens and cost. File → Export saves a session as Markdown, JSON or HTML."
+    },
+    {
+      "id": "session-list",
+      "title": "Finding, renaming and tidying sessions",
+      "body": "⌘K finds any session or screen by name; ⌘F searches sessions, by title and by what was said in them. Sessions can be renamed, pinned and archived; Archived in the sidebar lists archived ones, with Restore. Sessions with no messages leave the lists. ⌘⇧P switches between Hermes profiles, each with its own sessions, settings and projects. If Hermes does not do something you asked (a rename, a new session), Talaria shows a short note and catches up with what Hermes holds."
+    },
+    {
+      "id": "projects-more",
+      "title": "Projects in depth",
+      "body": "Projects are Hermes's: a name, an icon, a colour and one or more folders. Home holds sessions and terminals that belong to no project. Click a project to go inside it and click the Projects heading to come back; sort the overview A to Z or by recent activity. A project's card keeps its sessions, terminals, scheduled runs and artifacts until you dismiss them. New sessions start in the project you are in (⌘⇧N asks for a folder). Click a project's icon to search about 2,700 icons and logos and pick a colour. A folder Hermes lists that you do not care about can be hidden from its ⋯ menu. Sessions cannot be moved between projects."
+    },
+    {
+      "id": "branch-lanes",
+      "title": "Branch lanes",
+      "body": "New branch lane… in a project's ⋯ menu makes a git worktree for a new branch beside the repository (<repo>-<branch>) and a session in it, so work on several branches runs side by side without touching the main checkout. Hermes lists a lane once a session there has a message; removing the lane detaches its folder from the project."
+    },
+    {
+      "id": "terminal-panes",
+      "title": "Terminal panes and shortcuts",
+      "body": "In a terminal: ⌘D splits right, ⌘⇧D splits down, ⌘⇧Return zooms the pane, ⌘⌥ and an arrow moves to the pane that way, ⌘] and ⌘[ go to the next or previous pane, and ⌘⌃ and an arrow resizes. Drop files on a pane to paste their paths (hold Option to quote them). ⌘-click opens links and files. A terminal is ended from its sidebar row's ⋯ menu (click twice to confirm). Settings → General picks whether new terminals open in Talaria or in Rex. The layout button docks a terminal beside or under the conversation."
+    },
+    {
+      "id": "shortcuts",
+      "title": "Keyboard shortcuts",
+      "body": "⌘N new session; ⌘⇧N new session in a folder; ⌘K command palette; ⌘F search sessions; ⌘, Settings; ⌘⇧P switch profile; ⌘B show or hide the sidebar; ⌘\\ move the sidebar to the other side; ⌘W close the window; ⌘Q quit; ⌘⇧Space from any app opens quick entry, to send a prompt without switching. In the message box: Return sends, Shift-Return new line, Esc stops the agent, Tab completes, and the usual Mac text keys (⌥ word moves, ⌘ line moves, undo and redo) work."
+    },
+    {
+      "id": "attention-more",
+      "title": "Alerts, the Dock and the menu bar",
+      "body": "Needs you (an approval or question) and Failed show at the top of the sidebar, apart from Running. A finished reply you have not looked at stays green until you open it. The Dock icon counts what needs you; Talaria's menu-bar item lists it; a banner appears when a session finishes or asks something while Talaria is behind. Banners and the menu name the session and the kind of prompt only, never its text, since they can show on the lock screen."
+    },
+    {
+      "id": "scheduled-more",
+      "title": "Scheduled tasks in depth",
+      "body": "The Scheduled tasks screen (gear menu) makes, edits, pauses, resumes, deletes and runs tasks, for any profile. Each task has a prompt, a schedule, and optionally a model and a folder; presets are starting points. Run now runs one at once and Cancel stops a run. Results land in the Inbox; a task with a folder also shows its latest run on that project's card until dismissed. In a scheduled task, agents update existing artifacts rather than making new ones each run."
+    },
+    {
+      "id": "artifacts-more",
+      "title": "Artifacts in depth",
+      "body": "An artifact is a page, Markdown document or PDF an agent saved in the Hermes profile. It opens beside the sessions, belongs to the project of the folder it was made in (else Home) and stays on its card until dismissed; pin the ones you use often. Pages run sealed off from the network. Interactive pages save what you tick or edit, and agents keep those changes when they update the page. A page may offer actions that start a session; Talaria asks before the first run, limits how often they run, and lists every run and data change under ⋯ → Activity. Agents make artifacts with Talaria's artifacts plugin for Hermes, which Talaria installs and updates itself; the Artifacts screen also installs a Claude Code skill so Claude Code can make them (hermes artifacts guide prints the rules)."
+    },
+    {
+      "id": "agent-settings",
+      "title": "Skills, tools and MCP servers",
+      "body": "Settings → Skills lists and manages Hermes's skills; Settings → Tools turns toolsets on or off for the profile (new sessions get the change); Settings → MCP servers lists the configured servers and their state, and adds new ones from Hermes's catalog, showing what each will run first. Settings → Machines adds SSH hosts. These are Hermes's settings, saved per profile."
+    },
+    {
+      "id": "usage",
+      "title": "Usage and cost",
+      "body": "The Usage screen (gear menu) shows tokens and cost by day, model and tool over 7, 30 or 90 days. A session's header shows its own tokens, context use and cost."
+    },
+    {
+      "id": "project-tools",
+      "title": "Project tools",
+      "body": "A project's ⋯ menu can run your own development commands (start, stop, logs, checks) for projects that use a tool. Tools are defined in project-tools.json in ~/Library/Application Support/Talaria/: {\"tools\": [{\"id\", \"name\", \"marker\" (a file whose presence in a project folder says the project uses the tool), \"program\": {\"name\", \"candidates\", \"version\", \"build\"}, \"actions\": [{\"id\", \"label\", \"role\" (start, stop, restart, logs, attach, check or other), \"argv\", \"background\"}]}]}. The first time, you choose which copy of the program Talaria always calls; it never looks the program up on PATH. An action runs in a titled terminal at the project's root, or quietly in the background with \"background\": true, its state shown under the project."
+    },
+    {
+      "id": "appearance",
+      "title": "Appearance",
+      "body": "Settings → General: light, dark or follow the Mac, and a colour (Blue, Charcoal or Midnight black). Terminals follow it. Settings → Model icons gives each model family or model an icon; known makers show their logo until you pick another. The window opens where you left it."
+    },
+    {
+      "id": "buddy",
+      "title": "ESP Buddy",
+      "body": "ESP Buddy is a small desk display whose face shows whether agents are working, waiting for you or finished. Set it up on Settings → ESP Buddy, where its looks can be changed and characters given to sessions and terminals (their faces then replace the row's icon). It never shows any text from a session. Claude Code in Talaria's terminals can report to it once its switch is on."
+    },
+    {
+      "id": "updates",
+      "title": "Updates and what's new",
+      "body": "On its second launch Talaria asks whether to check for updates automatically; Check for Updates… in the Talaria menu checks now. What's new, in the gear menu or the About box, lists what changed in each version. Hermes is updated with Hermes's own tools."
+    },
+    {
+      "id": "privacy",
+      "title": "What stays private",
+      "body": "Talaria never stores keys or passwords (they go to Hermes), never logs prompts, replies or terminal output, and names only the session in notifications. Artifacts run sealed off from the network. Its helper for agents can explain the app, open a screen, list session titles and draft an issue for the user to submit; it cannot change a setting, send a prompt or read a key. Talaria adds the helper to Hermes on this Mac and to Claude Code the first time it connects; to turn it off, remove the talaria server on Settings → MCP servers and run claude mcp remove --scope user talaria. Talaria does not add it again; Settings → Get started turns it back on."
+    },
+    {
+      "id": "for-agents",
+      "title": "For agents working in Talaria",
+      "body": "You may be a Hermes session shown in Talaria, or a program such as Claude Code in a Talaria terminal (TALARIA_PANE is set there). Answer questions about the app from this manual, naming the screen and the exact steps; if it does not cover something, say so rather than guess. The user types keys and passwords into Talaria themselves: never ask for one. To save a page, report, tracker or dashboard for the user, make an artifact (Hermes: artifact_create; Claude Code: the talaria-artifacts skill). Settings are changed by the user on Talaria's screens; with Talaria's helper you can open the right screen for them (talaria_open_screen). Report a Talaria bug by preparing an issue for the user to submit (talaria_report_issue), with nothing private in it. Talaria's helper (the talaria_* tools) is on by default for Hermes and Claude Code on this Mac (Settings → Get started turns it back on if it was removed); talaria help prints this manual in any terminal."
+    }
+  ]
+}

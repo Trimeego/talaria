@@ -16,6 +16,7 @@ from typing import Any
 
 from .guide import ACTIONS_RULES, DATA_RULES, GUIDE, SESSION_NOTE, HTML_RULES as HTML_GUIDE  # one text for every agent (guide.py)
 from .store import KINDS, Store, StoreError, UserChanged, kind_for
+from . import talaria_manual  # Talaria's own manual, copied from the app (talaria_manual.py)
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +155,17 @@ GUIDE_TOOL = {
 }
 
 
+TALARIA_GUIDE_TOOL = {
+    "name": "talaria_guide",
+    "description": ("Talaria's manual: what the Mac app the user runs you from does, how to set up and use each "
+                    "feature, its settings, keyboard shortcuts and the talaria command. Without a topic: what "
+                    "Talaria is and the list of topics; \"all\": the whole manual. Read it before explaining, "
+                    "configuring or troubleshooting anything about Talaria."),
+    "parameters": {"type": "object", "properties": {
+        "topic": {"type": "string", "description": "A topic id from the list, or all."}}},
+}
+
+
 def _store() -> Store:
     from plugins.plugin_storage import plugin_db
     return Store(lambda: plugin_db(PLUGIN))
@@ -279,8 +291,13 @@ def register(ctx):
     def t_guide(args: dict, **_kw) -> str:
         return _ok(guide=GUIDE)
 
+    def t_talaria(args: dict, **_kw) -> str:
+        found, text = talaria_manual.answer(args.get("topic"))
+        return _ok(manual=text) if found else _err(text)
+
     for schema, handler in ((CREATE, t_create), (UPDATE, t_update), (SET_DATA, t_set_data),
-                            (PATCH_DATA, t_patch_data), (LIST, t_list), (READ, t_read), (GUIDE_TOOL, t_guide)):
+                            (PATCH_DATA, t_patch_data), (LIST, t_list), (READ, t_read), (GUIDE_TOOL, t_guide),
+                            (TALARIA_GUIDE_TOOL, t_talaria)):
         ctx.register_tool(name=schema["name"], toolset=TOOLSET, schema=schema, handler=handler)
 
     # Every new session (scheduled runs too) learns that artifacts exist and where the rules are. A Hermes
@@ -290,6 +307,11 @@ def register(ctx):
             ctx.register_system_prompt_section("talaria-artifacts", SESSION_NOTE, max_chars=2000)
         except (ValueError, TypeError):
             logger.warning("talaria-artifacts: Hermes refused the session note")
+        # Its own section, so a refusal of one never takes the other with it.
+        try:
+            ctx.register_system_prompt_section("talaria-manual", talaria_manual.SESSION_NOTE, max_chars=1200)
+        except (ValueError, TypeError):
+            logger.warning("talaria-artifacts: Hermes refused the Talaria note")
 
     # --- RPC methods for Talaria (plugin.talaria-artifacts.<name>) ---------------------------------
 
