@@ -166,6 +166,8 @@ fn demo_terminals() -> talaria_rex::Terminals {
 
 /// `TALARIA_DEMO_TOOL=1` gives Kraft a made-up dev-environment tool (ADR 0015), pinned;
 /// `TALARIA_DEMO_TOOL=unpinned` shows the choice of copies and the build instead.
+/// `TALARIA_DEMO_TOOL_UP=1|0` says its running check passed or failed (logs and the shell show only
+/// when it passed).
 fn demo_tools(ui: &UnboundedSender<UiUpdate>) {
     use talaria_core::project_tools::{Candidate, Config};
     let Ok(mode) = std::env::var("TALARIA_DEMO_TOOL") else {
@@ -175,13 +177,14 @@ fn demo_tools(ui: &UnboundedSender<UiUpdate>) {
         r#"{ "tools": [ { "id": "devenv", "name": "Dev environment", "marker": "devenv/project.env",
           "program": { "name": "devenv", "version": ["version"],
                        "build": { "source": "../platform/devenv", "argv": ["go", "install", "./cmd/devenv"] } },
+          "running": ["running"],
           "actions": [
             { "id": "up", "label": "Start", "role": "start", "argv": ["up"] },
             { "id": "restart", "label": "Restart", "role": "restart", "argv": ["restart"] },
             { "id": "down", "label": "Stop", "role": "stop", "argv": ["down"] },
-            { "id": "logs-web", "label": "Follow web logs", "role": "logs", "argv": ["logs", "-f", "web"] },
-            { "id": "logs-worker", "label": "Follow worker logs", "role": "logs", "argv": ["logs", "-f", "worker"] },
-            { "id": "attach", "label": "Open a shell inside", "role": "attach", "argv": ["shell"] },
+            { "id": "logs-web", "label": "Follow web logs", "role": "logs", "argv": ["logs", "-f", "web"], "when_running": true },
+            { "id": "logs-worker", "label": "Follow worker logs", "role": "logs", "argv": ["logs", "-f", "worker"], "when_running": true },
+            { "id": "attach", "label": "Open a shell inside", "role": "attach", "argv": ["shell"], "when_running": true },
             { "id": "check", "label": "Check setup", "role": "check", "argv": ["doctor"] }
           ] } ] }"#,
     );
@@ -225,6 +228,9 @@ fn demo_tools(ui: &UnboundedSender<UiUpdate>) {
         );
         if let Some(run) = run {
             t.runs.insert("/w/kraft".into(), run);
+        }
+        if let Ok(up) = std::env::var("TALARIA_DEMO_TOOL_UP") {
+            t.up.insert("/w/kraft".into(), up == "1");
         }
     })));
 }

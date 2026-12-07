@@ -72,6 +72,16 @@ pinned copy is when that copy has the program's name, so the copy Talaria calls 
 otherwise into the install folder. Matching words, not a runner's exact message, keeps runner specifics out
 of the repo.
 
+## Amendment: actions that need it running (2026-12-07)
+
+Following logs before the runner was up opened a terminal that only printed an error. A tool may now name
+a `running` check (arguments after the program; exit status 0 means it is running in the project), and an
+action marked `"when_running": true` is offered only while the check passes (`ToolsView::offers`; a tool
+without a check offers everything). Talaria runs the check like a background action (login shell, in the
+root, through direnv), reads nothing from it, waits at most ten seconds, when the project menu opens and
+after every background run (`ToolsView.up`). The tool's row says "running" while it passes, and a note says
+why actions are missing when it fails. `TALARIA_DEMO_TOOL_UP=1|0` shows either.
+
 ## Amendment: actions behind the tool's row (2026-12-07)
 
 A tool with many actions took over the project's ⋯ menu. The menu now shows the tool as one row (its

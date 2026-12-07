@@ -45,6 +45,9 @@ pub struct ToolAction {
     /// again in a terminal (it cannot answer questions in the background).
     #[serde(default)]
     pub background: bool,
+    /// Offered only while the tool's `running` check says it is running (logs, a shell inside).
+    #[serde(default)]
+    pub when_running: bool,
 }
 
 /// How to build the program from source when no copy is found: `argv` runs in `source` (absolute,
@@ -83,6 +86,10 @@ pub struct Tool {
     pub program: Program,
     #[serde(default)]
     pub actions: Vec<ToolAction>,
+    /// Arguments that ask whether it is running in the project: exit status 0 means it is. Run
+    /// like a background action (in the root, through direnv), with nothing read from it.
+    #[serde(default)]
+    pub running: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -133,6 +140,7 @@ impl Config {
                 .iter()
                 .map(|a| &a.argv)
                 .chain(std::iter::once(&t.program.version))
+                .chain(std::iter::once(&t.running))
                 .chain(t.program.build.iter().map(|b| &b.argv));
             for argv in argvs {
                 if argv.iter().any(|a| !clean(a)) {
@@ -368,6 +376,9 @@ pub struct ToolsView {
     pub roots: BTreeMap<String, Option<(String, PathBuf)>>,
     /// Background runs, by the root they run in.
     pub runs: BTreeMap<PathBuf, Run>,
+    /// Whether the tool is running in a root, by its `running` check (absent: not known yet, or
+    /// the tool has no check).
+    pub up: BTreeMap<PathBuf, bool>,
 }
 
 impl ToolsView {
@@ -382,6 +393,22 @@ impl ToolsView {
             let (id, root) = self.roots.get(f)?.as_ref()?;
             Some((cfg.tool(id)?, root.as_path()))
         })
+    }
+
+    /// Whether an action is offered in `root` now: one that needs the tool running waits for its
+    /// check to say so (a tool without a check offers everything).
+    pub fn offers(&self, tool: &Tool, action: &ToolAction, root: &Path) -> bool {
+        !action.when_running || tool.running.is_empty() || self.up.get(root) == Some(&true)
+    }
+
+    /// The tool whose root this is.
+    pub fn tool_at(&self, root: &Path) -> Option<&Tool> {
+        let cfg = self.config()?;
+        self.roots
+            .values()
+            .flatten()
+            .find(|(_, r)| r == root)
+            .and_then(|(id, _)| cfg.tool(id))
     }
 
     /// The pinned program of `tool`, while it is still there.
@@ -492,6 +519,43 @@ mod tests {
         let ids: Vec<&str> = ordered(&t.actions).iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids, ["up", "down", "logs-web", "check"]);
         assert_eq!(Config::parse("{}").unwrap().tools.len(), 0);
+    }
+
+    #[test]
+    fn actions_that_need_the_tool_running_wait_for_its_check() {
+        let text = SAMPLE
+            .replace(
+                r#""argv": ["logs", "-f", "web"] }"#,
+                r#""argv": ["logs", "-f", "web"], "when_running": true }"#,
+            )
+            .replace(r#""actions": ["#, r#""running": ["running"], "actions": ["#);
+        let c = Config::parse(&text).unwrap();
+        let t = c.tool("devenv").unwrap().clone();
+        let root = Path::new("/w/kraft");
+        let mut v = ToolsView {
+            config: Some(Ok(c)),
+            ..ToolsView::default()
+        };
+        v.roots.insert(
+            "/w/kraft".into(),
+            Some(("devenv".into(), root.to_path_buf())),
+        );
+        let logs = t.actions.iter().find(|a| a.id == "logs-web").unwrap();
+        let up = t.actions.iter().find(|a| a.id == "up").unwrap();
+        assert_eq!(v.tool_at(root).map(|t| t.id.as_str()), Some("devenv"));
+        // Not known, then not running: hidden. Running: offered. Start is always offered.
+        assert!(!v.offers(&t, logs, root) && v.offers(&t, up, root));
+        v.up.insert(root.to_path_buf(), false);
+        assert!(!v.offers(&t, logs, root));
+        v.up.insert(root.to_path_buf(), true);
+        assert!(v.offers(&t, logs, root));
+        // A tool without a check offers everything.
+        let mut plain = t.clone();
+        plain.running.clear();
+        v.up.clear();
+        assert!(v.offers(&plain, logs, root));
+        // The check is typed like any other command.
+        assert!(Config::parse(&text.replace(r#"["running"]"#, "[\"run\\nning\"]")).is_err());
     }
 
     #[test]

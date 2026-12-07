@@ -1290,8 +1290,15 @@ impl Root {
                         "Working in the background; its state shows under the project.",
                     ));
                 }
+                let root_path = std::path::Path::new(&root);
+                let mut waiting = false;
                 for a in pt::ordered(&tool.actions) {
                     if busy && a.background {
+                        continue;
+                    }
+                    // Logs and the like only while it is running (its check said so).
+                    if !tools.offers(tool, a, root_path) {
+                        waiting = true;
                         continue;
                     }
                     let Some(command) = pt::command_line(program, &a.argv) else {
@@ -1333,6 +1340,12 @@ impl Root {
                             this.model.read(cx).dispatch(action);
                             cx.notify();
                         }),
+                    ));
+                }
+                if waiting && tools.up.get(root_path) == Some(&false) {
+                    items.push(Item::note(
+                        format!("pt-{}-notup-{}", tool.id, p.id),
+                        "Logs and the like appear while it is running.",
                     ));
                 }
             }
@@ -1407,6 +1420,8 @@ impl Root {
             format!("pt-{}-open-{}", tool.id, p.id),
             if busy {
                 format!("{} · working", tool.name)
+            } else if tools.up.get(std::path::Path::new(&root)) == Some(&true) {
+                format!("{} · running", tool.name)
             } else {
                 tool.name.clone()
             },

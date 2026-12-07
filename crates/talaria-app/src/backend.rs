@@ -1252,9 +1252,64 @@ async fn detect_tools(ui: UnboundedSender<UiUpdate>, folders: Vec<String>) {
         }
         candidates.insert(t.id.clone(), found);
     }
+    let found: Vec<std::path::PathBuf> = roots
+        .iter()
+        .filter_map(|(_, f)| f.as_ref().map(|(_, r)| r.clone()))
+        .collect();
     let _ = ui.send(UiUpdate::Tools(Box::new(move |t| {
         t.roots.extend(roots);
         t.candidates.extend(candidates);
+    })));
+    // Whether each tool is running there, for the actions that need it (the menu is opening).
+    let mut seen = std::collections::BTreeSet::new();
+    for root in found {
+        if seen.insert(root.clone()) {
+            tokio::spawn(check_running(ui.clone(), root));
+        }
+    }
+}
+
+/// Asks the tool at `root` whether it is running there: its `running` command (exit status 0 means
+/// yes), typed like a background action (login shell, in the root, through direnv), nothing read
+/// from it, at most ten seconds. No check, or no pinned program: nothing to say.
+async fn check_running(ui: UnboundedSender<UiUpdate>, root: std::path::PathBuf) {
+    use talaria_core::project_tools as pt;
+    let Some(view) = tools_view(&ui).await else {
+        return;
+    };
+    let Some(line) = view.tool_at(&root).and_then(|tool| {
+        let program = view.pinned(&tool.id)?;
+        if tool.running.is_empty() {
+            return None;
+        }
+        pt::background_line(program, &tool.running, &root, pt::find_direnv().as_deref())
+    }) else {
+        return;
+    };
+    let shell = std::env::var("SHELL")
+        .ok()
+        .filter(|s| s.starts_with('/'))
+        .unwrap_or_else(|| "/bin/zsh".into());
+    let mut cmd = tokio::process::Command::new(shell);
+    cmd.arg("-lc")
+        .arg(&line)
+        .current_dir(&root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .kill_on_drop(true);
+    let up = match tokio::time::timeout(Duration::from_secs(10), cmd.status()).await {
+        Ok(Ok(s)) => Some(s.success()),
+        _ => None,
+    };
+    let _ = ui.send(UiUpdate::Tools(Box::new(move |t| match up {
+        Some(u) => {
+            t.up.insert(root, u);
+        }
+        None => {
+            t.up.remove(&root);
+        }
     })));
 }
 
@@ -1466,6 +1521,8 @@ async fn run_in_background(
         }),
         _ => set(failed(err_last.or(out_last).unwrap_or_default())),
     }
+    // A start or stop changes whether it is running (its own task: it asks the UI for the tools).
+    tokio::spawn(check_running(ui, key));
 }
 
 /// Shows the open terminal with this label in this folder, or opens one typing `command`.

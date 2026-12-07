@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+### Better
+
+- **Logs only when there is something running.** A project tool can tell Talaria how to check that it is running; then following its logs or opening a shell inside is offered only while it is, and its row in the project menu says "running". <!-- terminal -->
+
 ### Fixed
 
 - **No more Rex error under every project when Rex is closed.** Rex is optional: when it is not running, Talaria simply lists no Rex terminals. <!-- terminal -->
