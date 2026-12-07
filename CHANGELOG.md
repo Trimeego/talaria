@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+## 0.1.22 · 2026-12-07
+
+See which session you are in, and when AI really changes an artifact.
+
 ### Better
 
 - **Know when AI really changes an artifact.** An artifact's header now says whether a scheduled task keeps it current and when its last run finished, and when you last changed it yourself. The "updated" time in lists no longer counts your own ticks and edits, so a page you use does not look as if AI keeps running. <!-- clock -->
