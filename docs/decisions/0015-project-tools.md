@@ -72,6 +72,13 @@ pinned copy is when that copy has the program's name, so the copy Talaria calls 
 otherwise into the install folder. Matching words, not a runner's exact message, keeps runner specifics out
 of the repo.
 
+## Amendment: actions behind the tool's row (2026-12-07)
+
+A tool with many actions took over the project's ⋯ menu. The menu now shows the tool as one row (its
+name, "· working" while a background run is going) with a chevron; a click shows its actions, indented
+under it, and a second click hides them. The menu stays open meanwhile. Choosing an action closes the menu
+and the next opening starts folded (`Root::project_tool`). `TALARIA_DEMO_TOOL_OPEN=1` shows them unfolded.
+
 ## Amendment: the editor is the user's program (2026-12-04)
 
 "Open in <editor>" no longer comes from a built-in list of editors. The user names one program on Settings →

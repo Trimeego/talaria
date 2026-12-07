@@ -222,6 +222,8 @@ pub struct Root {
     project_menu: Option<String>,
     /// The project whose menu shows its icon and colour pickers (Appearance…).
     project_appearance: Option<String>,
+    /// The project whose menu shows its tool's actions (they stay behind the tool's row).
+    project_tool: Option<String>,
     project_renaming: Option<talaria_core::projects::ProjectSummary>,
     project_name_box: Entity<Composer>,
     /// The sidebar row being renamed from its ⋯ menu: its menu key (a session listed twice shows
@@ -833,6 +835,8 @@ impl Root {
             },
             // `TALARIA_DEMO_MENU=project` with `TALARIA_DEMO_APPEARANCE=1` also opens Appearance.
             project_appearance: std::env::var_os("TALARIA_DEMO_APPEARANCE").map(|_| demo_project()),
+            // `TALARIA_DEMO_TOOL_OPEN=1` shows the demo project's tool actions, for screenshots.
+            project_tool: std::env::var_os("TALARIA_DEMO_TOOL_OPEN").map(|_| demo_project()),
             project_renaming: None,
             lane_form: None,
             provider_key_for: None,

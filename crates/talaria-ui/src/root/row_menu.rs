@@ -16,6 +16,10 @@ pub(super) struct Item {
     label: String,
     danger: bool,
     note: bool,
+    /// A disclosure: `Some(open)` draws a chevron after the label.
+    chevron: Option<bool>,
+    /// Indented under the disclosure above it.
+    sub: bool,
     on_click: OnClick,
 }
 
@@ -30,6 +34,8 @@ impl Item {
             label: label.into(),
             danger: false,
             note: false,
+            chevron: None,
+            sub: false,
             on_click: Box::new(on_click),
         }
     }
@@ -39,6 +45,18 @@ impl Item {
         let mut i = Self::new(id, label, |_, _, _| {});
         i.note = true;
         i
+    }
+
+    /// A row that shows or hides the items under it (a project tool's actions).
+    pub(super) fn disclosure(mut self, open: bool) -> Self {
+        self.chevron = Some(open);
+        self
+    }
+
+    /// Indented, under a disclosure.
+    pub(super) fn sub(mut self) -> Self {
+        self.sub = true;
+        self
     }
 
     /// Drawn in the error colour (Delete, Remove).
@@ -104,10 +122,12 @@ pub(super) fn panel(indent: f32, sections: Vec<Section>) -> gpui::Div {
                 })
                 .children(s.items.into_iter().map(|i| {
                     let on_click = i.on_click;
+                    let pad = if i.sub { px(24.) } else { px(12.) };
                     if i.note {
                         return div()
                             .id(SharedString::from(i.id))
-                            .px_3()
+                            .pl(pad)
+                            .pr_3()
                             .py(px(3.))
                             .text_xs()
                             .text_color(THEME.muted)
@@ -116,12 +136,27 @@ pub(super) fn panel(indent: f32, sections: Vec<Section>) -> gpui::Div {
                     div()
                         .id(SharedString::from(i.id))
                         .cursor_pointer()
-                        .px_3()
+                        .pl(pad)
+                        .pr_3()
                         .py(px(3.))
+                        .flex()
+                        .items_center()
+                        .gap_1()
                         .text_sm()
                         .text_color(if i.danger { THEME.error } else { THEME.text })
                         .hover(|d| d.bg(THEME.bg))
                         .child(i.label)
+                        .when_some(i.chevron, |d, open| {
+                            d.child(crate::icons::icon(
+                                if open {
+                                    "chevron-down"
+                                } else {
+                                    "chevron-right"
+                                },
+                                12.,
+                                THEME.muted,
+                            ))
+                        })
                         .on_click(move |ev, window, cx| {
                             cx.stop_propagation();
                             on_click(ev, window, cx)

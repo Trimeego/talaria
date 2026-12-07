@@ -909,6 +909,7 @@ impl Root {
         };
         self.confirm_project_delete = None;
         self.project_appearance = None;
+        self.project_tool = None;
         // Project tools (ADR 0015): look for one in the project's folders, on this Mac only.
         if self.project_menu.is_some() && self.profile_is_local(cx) {
             let folders: Vec<String> = self
@@ -1348,7 +1349,34 @@ impl Root {
                 }
             }
         }
-        Some(Section::new(Some(&tool.name), items))
+        // The actions stay behind the tool's own row, so the menu stays short.
+        let open = self.project_tool.as_deref() == Some(p.id.as_str());
+        let busy = matches!(
+            tools.runs.get(std::path::Path::new(&root)),
+            Some(pt::Run::Running { .. })
+        );
+        let pid = p.id.clone();
+        let mut shown = vec![Item::new(
+            format!("pt-{}-open-{}", tool.id, p.id),
+            if busy {
+                format!("{} · working", tool.name)
+            } else {
+                tool.name.clone()
+            },
+            cx.listener(move |this, _, _, cx| {
+                this.project_tool = if this.project_tool.as_deref() == Some(pid.as_str()) {
+                    None
+                } else {
+                    Some(pid.clone())
+                };
+                cx.notify();
+            }),
+        )
+        .disclosure(open)];
+        if open {
+            shown.extend(items.into_iter().map(Item::sub));
+        }
+        Some(Section::new(None, shown))
     }
 
     /// A project tool's background run, under the project: running, done (dismissable), or failed

@@ -144,7 +144,7 @@
     {
       "id": "project-tools",
       "title": "Project tools",
-      "body": "A project's ⋯ menu can run your own development commands (start, stop, logs, checks) for projects that use a tool. Tools are defined in project-tools.json in ~/Library/Application Support/Talaria/: {\"tools\": [{\"id\", \"name\", \"marker\" (a file whose presence in a project folder says the project uses the tool), \"program\": {\"name\", \"candidates\", \"version\", \"build\"}, \"actions\": [{\"id\", \"label\", \"role\" (start, stop, restart, logs, attach, check or other), \"argv\", \"background\"}]}]}. The first time, you choose which copy of the program Talaria always calls; it never looks the program up on PATH. An action runs in a titled terminal at the project's root, or quietly in the background with \"background\": true, its state shown under the project."
+      "body": "A project's ⋯ menu can run your own development commands (start, stop, logs, checks) for projects that use a tool: the tool shows as one row named after it, and clicking it shows its actions. Tools are defined in project-tools.json in ~/Library/Application Support/Talaria/: {\"tools\": [{\"id\", \"name\", \"marker\" (a file whose presence in a project folder says the project uses the tool), \"program\": {\"name\", \"candidates\", \"version\", \"build\"}, \"actions\": [{\"id\", \"label\", \"role\" (start, stop, restart, logs, attach, check or other), \"argv\", \"background\"}]}]}. The first time, you choose which copy of the program Talaria always calls; it never looks the program up on PATH. An action runs in a titled terminal at the project's root, or quietly in the background with \"background\": true, its state shown under the project."
     },
     {
       "id": "appearance",
