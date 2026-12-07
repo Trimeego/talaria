@@ -352,7 +352,7 @@ impl Root {
             .child(field_col(
                 "When",
                 self.cron_schedule.clone(),
-                Some("For example: every 2h, weekdays at 9am, every monday 9am, 0 9 * * * (cron), or in 30m (once).".into()),
+                Some("Say it your way: Thursdays at 10am, weekdays at 9am, every 2h, in 30m (once), or cron such as 0 9 * * *.".into()),
             ))
             .child(
                 div()
