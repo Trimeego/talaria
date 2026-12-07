@@ -586,21 +586,32 @@ impl TerminalView {
         cx.notify();
     }
 
-    /// A window position as pixels inside the canvas.
-    fn local(&self, p: gpui::Point<Pixels>) -> (f32, f32) {
+    /// The cell size libghostty is told: whole pixels, as the host reports it to programs
+    /// (`talaria_terminal::grid` rounds the same way).
+    fn cell_px(&self) -> (u32, u32) {
         (
-            f32::from(p.x - self.bounds.origin.x),
-            f32::from(p.y - self.bounds.origin.y),
+            (f32::from(self.cell.width).round() as u32).max(1),
+            (f32::from(self.cell.height).round() as u32).max(1),
         )
+    }
+
+    /// A window position inside the canvas, in a space where each cell is `cell_px` wide and
+    /// tall. The drawn cell is fractional (a 13 pt glyph is about 7.8 px wide), and libghostty's
+    /// mouse encoder and selection gestures take whole-pixel cells: raw pixels against a
+    /// truncated width put the column further right the further right the pointer goes.
+    fn local(&self, p: gpui::Point<Pixels>) -> (f32, f32) {
+        let (w, h) = self.cell_px();
+        let x = f32::from(p.x - self.bounds.origin.x) / f32::from(self.cell.width).max(1.);
+        let y = f32::from(p.y - self.bounds.origin.y) / f32::from(self.cell.height).max(1.);
+        (x * w as f32, y * h as f32)
     }
 
     fn viewport_point(&self, x: f32, y: f32) -> GPoint {
         let cols = self.term.cols().unwrap_or(1);
         let rows = self.term.rows().unwrap_or(1);
-        let cx =
-            (x / f32::from(self.cell.width)).clamp(0., f32::from(cols.saturating_sub(1))) as u16;
-        let cy =
-            (y / f32::from(self.cell.height)).clamp(0., f32::from(rows.saturating_sub(1))) as u32;
+        let (w, h) = self.cell_px();
+        let cx = (x / w as f32).clamp(0., f32::from(cols.saturating_sub(1))) as u16;
+        let cy = (y / h as f32).clamp(0., f32::from(rows.saturating_sub(1))) as u32;
         GPoint::Viewport(Coordinate { x: cx, y: cy })
     }
 
@@ -617,9 +628,10 @@ impl TerminalView {
         m: &gpui::Modifiers,
         pressed: bool,
     ) {
+        let (cw, ch) = self.cell_px();
         let (w, h) = (
-            f32::from(self.bounds.size.width),
-            f32::from(self.bounds.size.height),
+            f32::from(self.bounds.size.width) / f32::from(self.cell.width).max(1.) * cw as f32,
+            f32::from(self.bounds.size.height) / f32::from(self.cell.height).max(1.) * ch as f32,
         );
         self.mouse_event
             .set_action(action)
@@ -632,8 +644,8 @@ impl TerminalView {
             .set_size(mouse::EncoderSize {
                 screen_width: w as u32,
                 screen_height: h as u32,
-                cell_width: f32::from(self.cell.width) as u32,
-                cell_height: f32::from(self.cell.height) as u32,
+                cell_width: cw,
+                cell_height: ch,
                 padding_top: 0,
                 padding_bottom: 0,
                 padding_left: 0,
@@ -677,7 +689,7 @@ impl TerminalView {
             return;
         }
         let point = self.viewport_point(pos.0, pos.1);
-        let width = f64::from(f32::from(self.cell.width));
+        let width = f64::from(self.cell_px().0);
         let elapsed = self.started.elapsed();
         if let Ok(grid_ref) = self.term.grid_ref(point) {
             let sel = self
@@ -710,11 +722,15 @@ impl TerminalView {
             return;
         }
         let point = self.viewport_point(pos.0, pos.1);
+        let (cw, ch) = self.cell_px();
         let geometry = Geometry {
             columns: u32::from(self.term.cols().unwrap_or(1)),
-            cell_width: (f32::from(self.cell.width) as u32).max(1),
+            cell_width: cw,
             padding_left: 0,
-            screen_height: (f32::from(self.bounds.size.height) as u32).max(1),
+            screen_height: ((f32::from(self.bounds.size.height)
+                / f32::from(self.cell.height).max(1.)
+                * ch as f32) as u32)
+                .max(1),
         };
         if let Ok(grid_ref) = self.term.grid_ref(point) {
             let sel = self

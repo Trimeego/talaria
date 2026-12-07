@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+### Fixed
+
+- **Terminal selection follows the pointer.** Selecting text in a terminal, including in programs that handle the mouse themselves, ran ahead of the pointer the further right it went; it now stays under it. <!-- terminal -->
+
 ## 0.1.16 · 2026-12-06
 
 Terminals in Home, and ⌘-click to open links and files from a terminal.
