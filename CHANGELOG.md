@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+## 0.1.21 · 2026-12-07
+
+A shorter project menu.
+
 ### Better
 
 - **A shorter project menu.** A project's development tool now shows as one row in its ⋯ menu; click it to see its actions. <!-- terminal -->
