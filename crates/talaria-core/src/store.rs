@@ -93,6 +93,9 @@ pub struct ProfileSaved {
     /// Projects whose card is folded in the overview, by id.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub folded_projects: std::collections::BTreeSet<String>,
+    /// The order the user gave rows inside projects, by lane (`row_order`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub row_orders: crate::row_order::RowOrders,
     /// Icons chosen in Talaria that Hermes Desktop cannot draw, by project id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub project_icons: BTreeMap<String, crate::icon_catalog::ProjectIcon>,

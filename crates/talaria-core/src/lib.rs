@@ -33,6 +33,7 @@ pub mod phone;
 pub mod pictures;
 pub mod project_tools;
 pub mod projects;
+pub mod row_order;
 pub mod session;
 pub mod store;
 pub mod terminal_links;

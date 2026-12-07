@@ -3605,6 +3605,17 @@ impl gpui::Render for Root {
                 });
             }
         }
+        // `TALARIA_DEMO_MENU=row:<menu key>`: any row's ⋯ menu (`<indent>-<session id>`,
+        // `t-<indent>-<block id>`), for screenshots.
+        if self.session_menu_open.is_none() && !self.demo_sheet_done {
+            if let Some(key) = std::env::var("TALARIA_DEMO_MENU")
+                .ok()
+                .and_then(|m| m.strip_prefix("row:").map(str::to_owned))
+            {
+                self.session_menu_open = Some(key);
+                self.demo_sheet_done = true;
+            }
+        }
         // `TALARIA_DEMO_MENU=session`: the first recent session's ⋯ menu open, for screenshots.
         if self.session_menu_open.is_none()
             && !self.demo_sheet_done

@@ -371,6 +371,8 @@ pub struct AppState {
     pub models: crate::models::Selectable,
     /// Projects whose card the user folded in the overview (saved per profile; open by default).
     pub folded_projects: std::collections::BTreeSet<String>,
+    /// The order the user gave rows inside projects, by lane (saved per profile; `row_order`).
+    pub row_orders: crate::row_order::RowOrders,
     /// Icons chosen in Talaria that Hermes Desktop cannot draw, by project id (saved per profile;
     /// `icon_catalog::ProjectIcon`).
     pub project_icons: std::collections::BTreeMap<String, crate::icon_catalog::ProjectIcon>,
@@ -459,6 +461,7 @@ impl AppState {
             cards_seeded: false,
             hidden_groups: Default::default(),
             folded_projects: Default::default(),
+            row_orders: Default::default(),
             project_icons: Default::default(),
             models: Default::default(),
             hidden_projects: Vec::new(),
@@ -863,6 +866,7 @@ impl AppState {
                     cards_seeded: self.cards_seeded,
                     hidden_groups: self.hidden_groups.clone(),
                     folded_projects: self.folded_projects.clone(),
+                    row_orders: self.row_orders.clone(),
                     project_icons: self.project_icons.clone(),
                     models: self.models.clone(),
                     unseen: self.unseen.clone(),

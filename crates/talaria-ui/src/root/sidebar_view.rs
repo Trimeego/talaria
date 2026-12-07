@@ -36,6 +36,8 @@ struct Line<'a> {
     model: Option<&'a str>,
     /// Where it stands with its project's card in the Projects overview (None outside projects).
     card: Option<CardMark>,
+    /// Its place in its lane inside a project, for Move up / Move down (None elsewhere).
+    place: Option<talaria_core::row_order::Place>,
 }
 
 /// A project session's place on its project's card, which decides its hover action.
@@ -58,6 +60,7 @@ impl<'a> Line<'a> {
             row: Some(r),
             model: r.model.as_deref(),
             card: None,
+            place: None,
         }
     }
 }
@@ -400,6 +403,7 @@ impl Root {
             row,
             model,
             card,
+            place,
         } = line;
         // The open session's own model when it has one (what the header shows, and current after a
         // /model switch); otherwise the list's.
@@ -418,8 +422,8 @@ impl Root {
         let has_menu = row.is_some() || card.is_some();
         let menu_key = format!("{indent}-{id}");
         let menu_open = self.session_menu_open.as_deref() == Some(menu_key.as_str());
-        let menu =
-            (has_menu && menu_open).then(|| self.session_menu(id, title, indent, row, card, cx));
+        let menu = (has_menu && menu_open)
+            .then(|| self.session_menu(id, title, indent, row, card, place.as_ref(), cx));
         let more = has_menu.then(|| {
             let key = menu_key.clone();
             icon_button(format!("sess-more-{menu_key}"), "ellipsis", menu_open)
@@ -531,6 +535,7 @@ impl Root {
         &self,
         s: &ProjectSession,
         indent: f32,
+        place: Option<talaria_core::row_order::Place>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let state = &self.model.read(cx).state;
@@ -560,6 +565,7 @@ impl Root {
                 row: row.as_ref(),
                 model: model.as_deref(),
                 card: Some(card),
+                place,
             },
             cx,
         )
@@ -1933,11 +1939,11 @@ impl Root {
             let dismissed = self.model.read(cx).state.dismissed_sessions.clone();
             let shown = talaria_core::projects::card_sessions(p, &dismissed);
             for s in &shown {
-                out.push(self.project_session_line(s, 14., cx));
+                out.push(self.project_session_line(s, 14., None, cx));
             }
             // Every open terminal, idle ones too: one that finished must not get lost.
             for t in self.terminals_of(&p.id, cx) {
-                out.push(self.terminal_line(&t, 14., p.path.as_deref(), cx));
+                out.push(self.terminal_line(&t, 14., p.path.as_deref(), None, cx));
             }
             let more = p.session_count as usize;
             if more > shown.len() {
@@ -2277,12 +2283,15 @@ impl Root {
                     indent,
                     cx,
                 ));
-                for s in &lane.sessions {
-                    out.push(self.project_session_line(s, indent + 14., cx));
-                }
-                for t in &lane_terminals {
-                    out.push(self.terminal_line(t, indent + 14., lane.path.as_deref(), cx));
-                }
+                out.extend(self.lane_rows(
+                    id,
+                    &lane.id,
+                    &lane.sessions,
+                    &lane_terminals,
+                    indent + 14.,
+                    lane.path.as_deref(),
+                    cx,
+                ));
             }
             for l in repo_pending {
                 out.push(self.lane_header(
@@ -2306,9 +2315,15 @@ impl Root {
                             .into_any_element(),
                     );
                 }
-                for t in &terms {
-                    out.push(self.terminal_line(t, indent + 14., Some(&l.path), cx));
-                }
+                out.extend(self.lane_rows(
+                    id,
+                    &format!("new:{}", l.path),
+                    &[],
+                    &terms,
+                    indent + 14.,
+                    Some(&l.path),
+                    cx,
+                ));
             }
         }
         // Terminals in the project's Rex session but working somewhere outside its folders.
@@ -2336,11 +2351,51 @@ impl Root {
                     .child(div().text_xs().text_color(THEME.muted).child("Terminals"))
                     .into_any_element(),
             );
-            for (_, t) in loose {
-                out.push(self.terminal_line(t, 14., root.as_deref(), cx));
-            }
+            let loose: Vec<talaria_rex::Terminal> =
+                loose.into_iter().map(|(_, t)| t.clone()).collect();
+            out.extend(self.lane_rows(id, "loose", &[], &loose, 14., root.as_deref(), cx));
         }
         out
+    }
+
+    /// A lane's rows inside a project, sessions and terminals in the order the user gave them
+    /// (`talaria_core::row_order`; new rows first, listed order otherwise).
+    #[allow(clippy::too_many_arguments)]
+    fn lane_rows(
+        &self,
+        project: &str,
+        lane: &str,
+        sessions: &[ProjectSession],
+        terminals: &[talaria_rex::Terminal],
+        indent: f32,
+        root: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        use talaria_core::row_order as order;
+        let lane = order::lane_key(project, lane);
+        let listed: Vec<String> = sessions
+            .iter()
+            .map(|s| order::session(&s.id))
+            .chain(terminals.iter().map(|t| order::terminal(&t.block_id)))
+            .collect();
+        let arranged = order::arrange(listed, self.model.read(cx).state.row_orders.get(&lane));
+        arranged
+            .iter()
+            .filter_map(|key| {
+                let place = Some(order::Place {
+                    lane: lane.clone(),
+                    key: key.clone(),
+                    arranged: arranged.clone(),
+                });
+                if let Some(s) = sessions.iter().find(|s| order::session(&s.id) == *key) {
+                    return Some(self.project_session_line(s, indent, place, cx));
+                }
+                let t = terminals
+                    .iter()
+                    .find(|t| order::terminal(&t.block_id) == *key)?;
+                Some(self.terminal_line(t, indent, root, place, cx))
+            })
+            .collect()
     }
 
     /// A lane's header: house or branch icon and name; on hover, a new session or Claude Code in the
@@ -2687,6 +2742,7 @@ impl Root {
         t: &talaria_rex::Terminal,
         indent: f32,
         root: Option<&str>,
+        place: Option<talaria_core::row_order::Place>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         use talaria_core::terminals::TerminalActivity as A;
@@ -2741,7 +2797,7 @@ impl Root {
             && std::env::var("TALARIA_DEMO_MENU").as_deref() == Ok("terminal");
         let menu_open =
             has_menu && (demo_open || self.session_menu_open.as_deref() == Some(menu_key.as_str()));
-        let menu = menu_open.then(|| self.terminal_menu(t, &menu_key, indent, cx));
+        let menu = menu_open.then(|| self.terminal_menu(t, &menu_key, indent, place.as_ref(), cx));
         let more = has_menu.then(|| {
             let key = menu_key.clone();
             icon_button(format!("term-more-{menu_key}"), "ellipsis", menu_open)
@@ -2890,6 +2946,7 @@ impl Root {
         t: &talaria_rex::Terminal,
         menu_key: &str,
         indent: f32,
+        place: Option<&talaria_core::row_order::Place>,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         use super::row_menu::{panel, Item, Section};
@@ -2952,6 +3009,7 @@ impl Root {
         .danger();
         let agent = talaria_core::buddy::terminal_key(block);
         let mut sections = vec![Section::new(None, vec![rename])];
+        sections.extend(self.move_section(place, &format!("tm-{indent}-{block}"), cx));
         sections.extend(self.character_section(&agent, cx));
         if talaria_rex::is_embedded(block) {
             sections.push(Section::new(None, vec![end]));
@@ -3311,7 +3369,7 @@ impl Root {
                     .child(section_label("NEEDS YOU".to_owned()).text_color(THEME.accent)),
             );
             for t in &waiting_terminals {
-                list = list.child(self.terminal_line(t, 0., None, cx));
+                list = list.child(self.terminal_line(t, 0., None, None, cx));
             }
         }
         for (section, rows) in sections {
@@ -3354,7 +3412,7 @@ impl Root {
             }
             if section == Section::NeedsYou {
                 for t in &waiting_terminals {
-                    list = list.child(self.terminal_line(t, 0., None, cx));
+                    list = list.child(self.terminal_line(t, 0., None, None, cx));
                 }
             }
             if section == Section::Results {

@@ -134,6 +134,7 @@ pub(super) fn panel(indent: f32, sections: Vec<Section>) -> gpui::Div {
 impl Root {
     /// A session's menu: Rename, the card it is on (Dismiss, or Keep on card), then Pin, Archive and
     /// Delete for a listed session. Delete asks twice; the second click expires.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn session_menu(
         &self,
         id: &str,
@@ -141,6 +142,7 @@ impl Root {
         indent: f32,
         row: Option<&SessionRow>,
         card: Option<CardMark>,
+        place: Option<&talaria_core::row_order::Place>,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         // A session can be listed twice (Recents and its project): the key tells the rows apart.
@@ -174,6 +176,7 @@ impl Root {
                 }),
             )],
         ));
+        sections.extend(self.move_section(place, &format!("sm-{key}"), cx));
         if let Some(card) = card {
             let dismissed = card == CardMark::Dismissed;
             let (sid, name) = (id.clone(), name.clone());
@@ -300,6 +303,41 @@ impl Root {
             ));
         }
         panel(indent, sections)
+    }
+
+    /// Move up / Move down for a row inside a project (only the ways it can go). None outside
+    /// projects, and for a row alone in its lane.
+    pub(super) fn move_section(
+        &self,
+        place: Option<&talaria_core::row_order::Place>,
+        id: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<Section> {
+        let place = place?;
+        let items: Vec<Item> = [(true, "Move up"), (false, "Move down")]
+            .into_iter()
+            .filter(|(up, _)| place.can_move(*up))
+            .map(|(up, label)| {
+                let p = place.clone();
+                Item::new(
+                    format!("{id}-mv-{up}"),
+                    label,
+                    cx.listener(move |this, _, _, cx| {
+                        let Some(order) = talaria_core::row_order::moved(&p.arranged, &p.key, up)
+                        else {
+                            return;
+                        };
+                        // The menu stays open under the row, so a row can be moved several places.
+                        this.model.read(cx).dispatch(Action::SetRowOrder {
+                            lane: p.lane.clone(),
+                            order,
+                        });
+                        cx.notify();
+                    }),
+                )
+            })
+            .collect();
+        (!items.is_empty()).then(|| Section::new(None, items))
     }
 
     pub(super) fn toggle_session_menu(&mut self, key: &str, cx: &mut Context<Self>) {

@@ -414,6 +414,11 @@ pub enum Action {
     HideGroup {
         id: String,
     },
+    /// Save the order of a lane's rows inside a project (`talaria_core::row_order`). Talaria's own.
+    SetRowOrder {
+        lane: String,
+        order: Vec<String>,
+    },
     /// Fold a project's card in the overview, or open it again (remembered across launches).
     ToggleFold {
         id: String,

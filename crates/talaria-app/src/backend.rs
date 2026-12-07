@@ -325,6 +325,7 @@ impl Hub {
                 s.cards_seeded = ps.cards_seeded;
                 s.hidden_groups = ps.hidden_groups;
                 s.folded_projects = ps.folded_projects;
+                s.row_orders = ps.row_orders;
                 s.project_icons = ps.project_icons;
                 s.models = ps.models;
                 s.unseen = ps.unseen;
@@ -3428,6 +3429,11 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
                 s.hide_group(&id);
             }));
             persist(&ui);
+        }
+        Action::SetRowOrder { lane, order } => {
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.row_orders.insert(lane, order);
+            }));
         }
         Action::ToggleFold { id } => {
             let _ = ui.send(UiUpdate::new(move |s| s.toggle_fold(&id)));
