@@ -30,6 +30,9 @@ pub const MAX_LINE: usize = 16 * 1024 * 1024;
 /// Calls one page may make in a second, and how many may wait on the server at once.
 pub const CALLS_PER_SECOND: usize = 10;
 pub const IN_FLIGHT: usize = 4;
+/// Links a page may open: at most this many a minute, and never two within `LINK_GAP_SECS`.
+pub const LINKS_PER_MINUTE: usize = 3;
+pub const LINK_GAP_SECS: f64 = 2.0;
 /// How long a call may wait on the server.
 pub const CALL_TIMEOUT_SECS: u64 = 30;
 /// How long a server stays up after its page closed.
@@ -457,6 +460,11 @@ pub struct PageBridge {
     pub in_flight: usize,
     /// A call waiting on the user's answer (it takes no server slot).
     pub asking: bool,
+    /// The user said "Not now" to allowing the app: its calls are refused without asking again
+    /// until the page loads anew or the user allows it from the header.
+    pub declined: bool,
+    /// When the page last opened links (seconds).
+    links: VecDeque<f64>,
     /// Messages for the page held until it is ready.
     held: Vec<Value>,
     /// The theme the page was last told.
@@ -545,6 +553,9 @@ impl PageBridge {
                 } else {
                     Ask::No
                 };
+                if ask == Ask::Allow && self.declined {
+                    return fail(&id, code::DECLINED, "the user has not allowed this app");
+                }
                 if ask != Ask::No {
                     if self.asking {
                         return fail(&id, code::BUSY, "Talaria is already asking the user");
@@ -594,11 +605,15 @@ impl PageBridge {
                 if !link_ok(url) {
                     return fail(&id, code::INVALID_PARAMS, "only http and https links open");
                 }
-                if let Err(why) = self.take_slot(f.now) {
-                    return fail(&id, code::BUSY, why);
+                // An open holds no server slot; it has its own, tighter limit.
+                while self.links.front().is_some_and(|t| f.now - t >= 60.0) {
+                    self.links.pop_front();
                 }
-                // An open is done at once: it holds no server slot.
-                self.in_flight -= 1;
+                let recent = self.links.back().is_some_and(|t| f.now - t < LINK_GAP_SECS);
+                if recent || self.links.len() >= LINKS_PER_MINUTE {
+                    return fail(&id, code::BUSY, "too many links; try again in a moment");
+                }
+                self.links.push_back(f.now);
                 Outcome::OpenLink {
                     id,
                     url: url.to_owned(),
@@ -626,9 +641,13 @@ impl PageBridge {
         Ok(())
     }
 
-    /// The user answered about a call: yes takes a server slot (or fails on the limits).
-    pub fn answered(&mut self, yes: bool, now: f64) -> Result<(), &'static str> {
+    /// The user answered about a call: yes takes a server slot (or fails on the limits); no to
+    /// allowing the app stops the page asking again.
+    pub fn answered(&mut self, yes: bool, ask: Ask, now: f64) -> Result<(), &'static str> {
         self.asking = false;
+        if !yes && ask == Ask::Allow {
+            self.declined = true;
+        }
         if yes {
             self.take_slot(now)
         } else {
@@ -756,14 +775,18 @@ pub struct Answer {
     pub key: String,
     pub id: Value,
     pub result: Result<Value, RpcError>,
+    /// The call held one of the page's server slots (a tool call or a read; not a link).
+    pub slot: bool,
 }
 
-/// A call recorded for Activity: the tool's name and when, never its arguments or result.
+/// Calls recorded for Activity: the tool's name and when, never arguments or results. Calls of one
+/// tool in a row (a page polling) are one entry with a count and the last time.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Called {
     pub tool: String,
     pub at: f64,
     pub failed: bool,
+    pub count: u32,
 }
 
 /// What the app knows of MCP Apps, shared by every profile on this Mac.
@@ -786,10 +809,19 @@ impl AppsView {
 
     pub fn record(&mut self, root: &std::path::Path, tool: &str, at: f64, failed: bool) {
         let list = self.activity.entry(root.to_path_buf()).or_default();
+        if let Some(last) = list
+            .back_mut()
+            .filter(|c| c.tool == tool && c.failed == failed)
+        {
+            last.at = at;
+            last.count = last.count.saturating_add(1);
+            return;
+        }
         list.push_back(Called {
             tool: tool.to_owned(),
             at,
             failed,
+            count: 1,
         });
         while list.len() > ACTIVITY_KEPT {
             list.pop_front();
@@ -923,8 +955,14 @@ mod tests {
             error_code(&call(&mut b, "overview", false)),
             Some(code::BUSY)
         );
-        b.answered(false, 0.).unwrap();
+        b.answered(false, Ask::Allow, 0.).unwrap();
         assert_eq!(b.in_flight, 0, "a no takes no slot");
+        // "Not now" holds: the next poll is refused without asking again, until allowed.
+        assert_eq!(
+            error_code(&call(&mut b, "overview", false)),
+            Some(code::DECLINED)
+        );
+        assert!(!b.asking);
         // Allowed: read-only and non-destructive calls go straight through; destructive ones ask.
         match call(&mut b, "overview", true) {
             Outcome::Call { ask, arguments, .. } => {
@@ -1005,7 +1043,12 @@ mod tests {
             open(&mut b, "https://docs.example/x", true),
             Outcome::OpenLink { .. }
         ));
-        assert_eq!(b.in_flight, 0);
+        assert_eq!(b.in_flight, 0, "a link holds no server slot");
+        // Links have their own limit: not two within a moment.
+        assert_eq!(
+            error_code(&open(&mut b, "https://docs.example/y", true)),
+            Some(code::BUSY)
+        );
         for bad in [
             "javascript:alert(1)",
             "file:///etc/hosts",
@@ -1069,6 +1112,32 @@ mod tests {
         let n =
             r#"{"jsonrpc":"2.0","method":"ui/notifications/size-changed","params":{"width":1}}"#;
         assert_eq!(b.decide(n, &facts(&t, true, 0.)), Outcome::Ignore);
+    }
+
+    #[test]
+    fn activity_folds_a_polling_page_into_one_line() {
+        let mut v = AppsView::default();
+        let root = std::path::Path::new("/w/kraft");
+        for i in 0..50 {
+            v.record(root, "overview", f64::from(i), false);
+        }
+        v.record(root, "stop", 60., false);
+        v.record(root, "overview", 61., false);
+        v.record(root, "overview", 62., true);
+        let list: Vec<(&str, u32, bool)> = v.activity[root]
+            .iter()
+            .map(|c| (c.tool.as_str(), c.count, c.failed))
+            .collect();
+        assert_eq!(
+            list,
+            [
+                ("overview", 50, false),
+                ("stop", 1, false),
+                ("overview", 1, false),
+                ("overview", 1, true)
+            ]
+        );
+        assert_eq!(v.activity[root][0].at, 49.);
     }
 
     #[test]

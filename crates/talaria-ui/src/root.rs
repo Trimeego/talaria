@@ -102,6 +102,8 @@ pub struct Root {
     app_ask: Option<app_view::AppAsk>,
     /// The dashboard's Activity list is open.
     app_activity: bool,
+    /// The dashboard is open but behind a session (its server was told it is idle).
+    app_hidden: bool,
     /// The page version whose activity was asked for (once per version).
     activity_asked: Option<String>,
     artifact_scroll: gpui::ScrollHandle,
@@ -1000,6 +1002,7 @@ impl Root {
             app_bridge: None,
             app_ask: None,
             app_activity: false,
+            app_hidden: false,
             activity_asked: None,
             web_page: None,
             web_pdf: None,
@@ -3822,8 +3825,36 @@ impl gpui::Render for Root {
             self.app_bridge = None;
             self.app_ask = None;
             self.app_activity = false;
-        } else if !self.app_web_wanted(cx) {
-            self.app_web.borrow_mut().hide();
+            self.app_hidden = false;
+        } else {
+            // Behind a session it counts as closed (its server idles out); back on screen it is
+            // kept, or started again if it idled out meanwhile.
+            let m = self.model.read(cx);
+            let on = m.shown_app().is_some();
+            let root = m.app.as_ref().map(|a| a.root.clone()).unwrap_or_default();
+            let action = if !on && !self.app_hidden {
+                self.app_hidden = true;
+                Some(Action::CloseApp(root.to_string_lossy().into_owned()))
+            } else if on && self.app_hidden {
+                self.app_hidden = false;
+                let r = root.to_string_lossy().into_owned();
+                Some(if m.apps.apps.contains_key(&root) {
+                    Action::KeepApp(r)
+                } else {
+                    Action::OpenApp {
+                        root: r,
+                        restart: false,
+                    }
+                })
+            } else {
+                None
+            };
+            if let Some(a) = action {
+                self.model.read(cx).dispatch(a);
+            }
+            if !self.app_web_wanted(cx) {
+                self.app_web.borrow_mut().hide();
+            }
         }
         self.tick_running_tools(cx);
         // A terminal just put on screen takes the keyboard (never in a demo window, which must not

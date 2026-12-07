@@ -23,7 +23,7 @@ VERSION = os.environ.get("KILN_VERSION", "0.0.0-stub")
 APP = "ui://kiln/dashboard"
 MIME = "text/html;profile=mcp-app"
 
-state = {"running": False, "since": None, "calls": 0, "restarts": 0}
+state = {"running": False, "since": None, "calls": 0, "restarts": 0, "initialized": False}
 
 TOOLS = [
     {
@@ -276,6 +276,11 @@ def main():
         if mid is None:
             continue  # notifications
         if method == "initialize":
+            if state["initialized"]:
+                # One initialize per connection, as MCP says.
+                answer(mid, error={"code": -32600, "message": "already initialized"})
+                continue
+            state["initialized"] = True
             answer(mid, {
                 "protocolVersion": "2025-06-18",
                 "capabilities": {"tools": {}, "resources": {},

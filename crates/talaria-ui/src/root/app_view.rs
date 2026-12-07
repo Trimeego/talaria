@@ -87,6 +87,15 @@ fn time_zone() -> String {
         .unwrap_or_else(|| "UTC".into())
 }
 
+/// " ×12" after a tool called several times in a row.
+fn times(n: u32) -> String {
+    if n > 1 {
+        format!(" ×{n}")
+    } else {
+        String::new()
+    }
+}
+
 /// "12 s ago", "3 min ago", "2 h ago".
 fn ago(secs: f64) -> String {
     let s = secs.max(0.0) as u64;
@@ -208,13 +217,13 @@ impl Root {
                         .to_owned(),
                     approval,
                 };
-                // Demo windows only: `TALARIA_DEMO_APP_YES=1` says yes for the user (synthetic clicks
-                // do not reach the window).
-                if std::env::var_os("TALARIA_DEMO").is_some()
-                    && std::env::var_os("TALARIA_DEMO_APP_YES").is_some()
-                {
+                // Demo windows only: `TALARIA_DEMO_APP_YES=1` says yes for the user, `=0` no (synthetic
+                // clicks do not reach the window).
+                let demo_answer = std::env::var_os("TALARIA_DEMO")
+                    .and(std::env::var("TALARIA_DEMO_APP_YES").ok());
+                if let Some(yes) = demo_answer {
                     self.app_ask = Some(a);
-                    self.answer_app_ask(true, cx);
+                    self.answer_app_ask(yes != "0", cx);
                     return;
                 }
                 self.app_ask = Some(a);
@@ -260,7 +269,7 @@ impl Root {
             }
         }
         let bridge = self.app_bridge_for(&ask.key);
-        let error = match bridge.answered(yes, now()) {
+        let error = match bridge.answered(yes, ask.ask, now()) {
             Ok(()) if yes => None,
             Ok(()) => Some(RpcError::new(code::DECLINED, "the user said no")),
             Err(why) => Some(RpcError::new(code::BUSY, why)),
@@ -285,7 +294,7 @@ impl Root {
             .update(cx, |m, _| std::mem::take(&mut m.apps.answers));
         for a in answers {
             if let Some((k, b)) = self.app_bridge.as_mut() {
-                if *k == a.key {
+                if *k == a.key && a.slot {
                     b.finished();
                 }
             }
@@ -321,7 +330,11 @@ impl Root {
                 Some(Status::Ready(r)) => m.state.app_approvals.contains(&r.server.approval_key()),
                 _ => false,
             };
-            let calls = m.apps.activity.get(&shown.root).map_or(0, |a| a.len());
+            let calls = m
+                .apps
+                .activity
+                .get(&shown.root)
+                .map_or(0, |a| a.iter().map(|c| c.count as usize).sum());
             (status, allowed, calls)
         };
         let dark = !crate::theme::is_light();
@@ -331,6 +344,16 @@ impl Root {
             if let Some(msg) = self.app_bridge_for(&key).theme(dark) {
                 self.app_send(&key, &msg);
             }
+        }
+        let declined = self.app_bridge.as_ref().is_some_and(|(_, b)| b.declined) && !allowed;
+        // `TALARIA_DEMO_APP_ACTIVITY=1` opens Activity once, for screenshots.
+        if std::env::var_os("TALARIA_DEMO").is_some()
+            && std::env::var_os("TALARIA_DEMO_APP_ACTIVITY").is_some()
+            && !self.demo_artifact_done
+            && calls > 3
+        {
+            self.demo_artifact_done = true;
+            self.app_activity = true;
         }
         let mut sub = vec![shown.project.clone()];
         if let Some(Status::Ready(r)) = &status {
@@ -374,6 +397,31 @@ impl Root {
                             .child(sub.join(" · ")),
                     ),
             )
+            .when(declined, |d| {
+                d.child(
+                    div()
+                        .id("app-declined")
+                        .cursor_pointer()
+                        .px_2()
+                        .py_0p5()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(THEME.border)
+                        .text_xs()
+                        .text_color(THEME.muted)
+                        .hover(|d| d.bg(THEME.panel))
+                        .child("Not allowed · Ask again")
+                        .tooltip(tip(
+                            "The dashboard asks again the next time it uses its tool",
+                        ))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some((_, b)) = this.app_bridge.as_mut() {
+                                b.declined = false;
+                            }
+                            cx.notify();
+                        })),
+                )
+            })
             .child(
                 header_button("app-activity", "history", self.app_activity)
                     .tooltip(tip("Activity"))
@@ -430,6 +478,10 @@ impl Root {
                     move |bounds, (), window, _| {
                         if !visible {
                             pane.borrow_mut().hide();
+                            // A demo's check still reads the hidden page (a question is up).
+                            if super::artifact_view::demo_check(&pane, window) {
+                                window.on_next_frame(|w, _| w.refresh());
+                            }
                             return;
                         }
                         let content = Content::Html {
@@ -589,9 +641,9 @@ impl Root {
                                     .truncate()
                                     .text_color(if c.failed { THEME.error } else { THEME.text })
                                     .child(if c.failed {
-                                        format!("{} (failed)", c.tool)
+                                        format!("{} (failed){}", c.tool, times(c.count))
                                     } else {
-                                        c.tool.clone()
+                                        format!("{}{}", c.tool, times(c.count))
                                     }),
                             )
                             .into_any_element()

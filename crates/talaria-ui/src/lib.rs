@@ -281,6 +281,8 @@ pub enum Action {
     },
     /// The dashboard at `root` closed: its server stops once no page has been open for a while.
     CloseApp(String),
+    /// The dashboard at `root` is on screen again: its server no longer counts as idle.
+    KeepApp(String),
     /// A page's request for its server, already checked by `mcp_app::PageBridge` (`tools/call`,
     /// `resources/read` or `ui/open-link`). The answer goes to `Model.apps.answers` for the page
     /// loaded as `key`.

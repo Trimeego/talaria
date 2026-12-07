@@ -31,6 +31,10 @@ pub struct Client {
     next: AtomicU64,
     pgid: Option<u32>,
     alive: Arc<AtomicBool>,
+    /// The process has exited and been reaped: its group id may belong to another process now.
+    reaped: Arc<AtomicBool>,
+    /// Who the server said it is, once initialized (one `initialize` per connection).
+    server: Mutex<Option<ma::ServerInfo>>,
 }
 
 impl Client {
@@ -65,6 +69,7 @@ impl Client {
         let stdout = child.stdout.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
         let waiting: Waiting = Default::default();
         let alive = Arc::new(AtomicBool::new(true));
+        let reaped = Arc::new(AtomicBool::new(false));
         let (died_tx, died_rx) = oneshot::channel();
         let client = Arc::new(Client {
             stdin: stdin.clone(),
@@ -72,6 +77,8 @@ impl Client {
             next: AtomicU64::new(1),
             pgid,
             alive: alive.clone(),
+            reaped: reaped.clone(),
+            server: Mutex::new(None),
         });
         tokio::spawn(async move {
             let mut lines = tokio::io::BufReader::new(stdout).lines();
@@ -102,6 +109,7 @@ impl Client {
                 let _ = tx.send(Err(RpcError::new(code::SERVER, "the server stopped")));
             }
             let _ = child.wait().await;
+            reaped.store(true, Ordering::SeqCst);
             let _ = died_tx.send(());
         });
         Ok((client, died_rx))
@@ -165,6 +173,9 @@ impl Client {
 
     /// Ends the server's whole process group.
     pub fn stop(&self) {
+        if self.reaped.load(Ordering::SeqCst) {
+            return;
+        }
         if let Some(pid) = self.pgid {
             // SAFETY: a plain signal to our own child's group.
             unsafe {
@@ -180,24 +191,35 @@ impl Drop for Client {
     }
 }
 
-/// The handshake: initialize with the UI extension, list the tools, read the app's page.
+/// The handshake: initialize with the UI extension (once per connection: a reused server is not
+/// initialized again), list the tools, read the app's page.
 pub async fn handshake(client: &Client, uri: &str) -> Result<ma::Ready, String> {
     let version = env!("CARGO_PKG_VERSION");
     let plain = |e: RpcError| match e.code {
         code::SERVER => format!("The tool's server {}.", e.message),
         _ => "The tool's server refused to start its dashboard.".to_owned(),
     };
-    // A login shell and direnv can take a while before the server reads anything.
-    let init = client
-        .call(
-            "initialize",
-            ma::initialize_params(version),
-            Duration::from_secs(30),
-        )
-        .await
-        .map_err(plain)?;
-    let server = ma::server_info(&init)?;
-    client.notify("notifications/initialized", None).await;
+    let known = client.server.lock().ok().and_then(|s| s.clone());
+    let server = match known {
+        Some(s) => s,
+        None => {
+            // A login shell and direnv can take a while before the server reads anything.
+            let init = client
+                .call(
+                    "initialize",
+                    ma::initialize_params(version),
+                    Duration::from_secs(30),
+                )
+                .await
+                .map_err(plain)?;
+            let server = ma::server_info(&init)?;
+            client.notify("notifications/initialized", None).await;
+            if let Ok(mut s) = client.server.lock() {
+                *s = Some(server.clone());
+            }
+            server
+        }
+    };
     let mut tools = Vec::new();
     let mut cursor: Option<Value> = None;
     for _ in 0..20 {
@@ -259,6 +281,11 @@ pub fn handle(a: Action, ui: &UnboundedSender<UiUpdate>) -> Option<Action> {
             tokio::spawn(open(ui.clone(), PathBuf::from(root), restart));
         }
         Action::CloseApp(root) => closed(ui.clone(), PathBuf::from(root)),
+        Action::KeepApp(root) => {
+            if let Some(e) = APPS.lock().unwrap().get_mut(Path::new(&root)) {
+                e.closed = None;
+            }
+        }
         Action::AppCall {
             root,
             key,
@@ -399,6 +426,7 @@ async fn call(
     method: String,
     params: Value,
 ) {
+    let slot = method != "ui/open-link";
     let tool = (method == "tools/call")
         .then(|| {
             params
@@ -466,7 +494,12 @@ async fn call(
             };
             a.record(&root, t, now, failed);
         }
-        a.answers.push(ma::Answer { key, id, result });
+        a.answers.push(ma::Answer {
+            key,
+            id,
+            result,
+            slot,
+        });
     })));
 }
 
@@ -513,6 +546,10 @@ mod tests {
         let stop = ready.tools.iter().find(|t| t.name == "stop").unwrap();
         assert!(stop.destructive && !stop.read_only);
         assert_eq!(ready.app_tool().map(|t| t.name.as_str()), Some("overview"));
+        // Opened again on the same server: not initialized a second time (the stub refuses that).
+        let again = handshake(&client, "ui://kiln/dashboard").await.unwrap();
+        assert_eq!(again.server, ready.server);
+        assert!(again.generation > ready.generation);
         let r = client
             .call(
                 "tools/call",

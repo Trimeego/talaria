@@ -25,7 +25,8 @@ bridge).
   unfolded section; the actions stay as the fallback when there is no app or it fails.
 - **Talaria has a small MCP client**, gpui-free protocol and rules in `talaria_core::mcp_app`, the process in
   `talaria-app/src/mcp_app.rs`: stdio, newline-delimited JSON-RPC, one server per tool root, started on first open
-  and stopped `IDLE_SECS` (five minutes) after its page closed. The server runs as a background action does:
+  and stopped `IDLE_SECS` (five minutes) after its page closed or went behind a session (back on screen it is
+  kept, or started again). A reused server is not initialized again: one `initialize` per connection. The server runs as a background action does:
   `$SHELL -lc`, `cd <root> && exec [direnv exec <root>] <program> <mcp argv…>`
   (`project_tools::server_line`), its own process group (the whole group is signalled; also on quit), stdin and
   stdout piped, stderr discarded. It initializes with protocol `2025-06-18` and
@@ -85,12 +86,15 @@ bridge).
   default for `destructiveHint` is true for a tool that is not `readOnlyHint`, so only an explicit
   `destructiveHint: false` (or `readOnlyHint: true`) spares a tool. Annotations come from `tools/list` only.
   Only one call waits on the user at a time (others asking are refused -32002); calls that need no answer keep
-  flowing meanwhile, so a page's polling continues behind a confirmation.
+  flowing meanwhile, so a page's polling continues behind a confirmation. "Not now" to allowing the app holds for that
+  page: its calls are refused (-32001) without asking again until the page loads anew or the user clicks
+  "Not allowed · Ask again" in the header.
 - **Limits.** At most `CALLS_PER_SECOND` (10) calls to the server per page per second and `IN_FLIGHT` (4)
   waiting on it; a call waiting on the user holds no slot. A page polling a tool every second or two never meets
   them.
 - **Activity.** Every call is recorded with the tool's name, the time and whether it failed (never arguments or
-  results), at most 200 per app, listed from the header's clock button (`AppsView.activity`).
+  results), at most 200 per app, listed from the header's clock button (`AppsView.activity`); calls of one tool
+  in a row (a polling page) fold into one line with a count and the last time.
 - **Never log** tool arguments, results, log lines, server stderr or what the page sends.
 - **This Mac first.** SSH remotes and the phone come later and stay additive.
 
@@ -103,7 +107,8 @@ bridge).
 - Host requests other than open-link (open in editor, ask an agent, summary state and sidebar dot) are phase 2.
 - `TALARIA_DEMO=mcp-app` runs the stub server (`scripts/stub_mcp_app.py`, "kiln", python3 standard library),
   written to a temporary folder from the binary; `TALARIA_DEMO_APP_ALLOWED=1` has it allowed,
-  `TALARIA_DEMO_APP_YES=1` answers every question yes (synthetic clicks do not reach the window).
+  `TALARIA_DEMO_APP_YES=1` answers every question yes and `=0` no (synthetic clicks do not reach the window),
+  `TALARIA_DEMO_APP_ACTIVITY=1` opens Activity.
   `KILN_HOSTILE_PORT=<port>` makes the stub serve a page that tries every way out (and every refused request);
   with TCP and UDP listeners on that port nothing arrived.
 

@@ -3042,6 +3042,7 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         | Action::RunInBackground { .. }
         | Action::OpenApp { .. }
         | Action::CloseApp(_)
+        | Action::KeepApp(_)
         | Action::AppCall { .. }
         | Action::AllowApp { .. }
         | Action::DismissToolRun(_)
