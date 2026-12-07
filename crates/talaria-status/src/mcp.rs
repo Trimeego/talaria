@@ -45,7 +45,7 @@ fn answer(line: &str, ask: &dyn Fn(Request) -> Result<Value, String>) -> Option<
             "protocolVersion": m["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "talaria", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": "Helps the user with Talaria, the Mac app they run their agent sessions in. Read talaria_help before explaining the app. The user types API keys and passwords into Talaria themselves: never ask for one.",
+            "instructions": instructions(in_talaria()),
         }),
         "ping" => json!({}),
         "tools/list" => json!({ "tools": tools() }),
@@ -63,15 +63,33 @@ fn answer(line: &str, ask: &dyn Fn(Request) -> Result<Value, String>) -> Option<
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
 }
 
+/// Whether this server runs inside a Talaria (or Rex) terminal: Claude Code passes its environment
+/// on. Added with `--scope user`, the helper also runs in Claude Code started anywhere else.
+fn in_talaria() -> bool {
+    ["TALARIA_PANE", "REX_BLOCK"]
+        .iter()
+        .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
+}
+
+/// Put in the agent's system prompt by clients that show servers' instructions (Claude Code does).
+fn instructions(inside: bool) -> String {
+    let base = "Talaria is the native Mac app the user runs their Hermes agent sessions and terminals in. Before explaining, configuring or troubleshooting anything about Talaria, read talaria_help (no topic gives the list; topic all gives the whole manual) and answer from it, naming the screen and the exact steps. The user types API keys and passwords into Talaria themselves: never ask for one. No tool here changes a setting or sends a prompt: talaria_open_screen takes the user to the right screen.";
+    if inside {
+        format!("You are running inside a Talaria terminal, so the user is looking at Talaria now. {base}")
+    } else {
+        base.to_owned()
+    }
+}
+
 fn tools() -> Value {
-    let topics: Vec<&str> = guide::TOPICS.iter().map(|t| t.id).collect();
+    let topics: Vec<&str> = guide::TOPICS.iter().map(|t| t.id).chain(["all"]).collect();
     let screens: Vec<String> = Panel::ALL.iter().map(|p| p.slug()).collect();
     let tool = |name: &str, about: &str, props: Value, required: Value| {
         json!({ "name": name, "description": about,
             "inputSchema": { "type": "object", "properties": props, "required": required } })
     };
     json!([
-        tool("talaria_help", "How Talaria works, by topic. Without a topic: all of them.",
+        tool("talaria_help", "Talaria's manual: what each feature does, how to set it up and use it, its settings, shortcuts and the talaria command. Without a topic: what Talaria is and the list of topics; all: the whole manual.",
             json!({ "topic": { "type": "string", "enum": topics } }), json!([])),
         tool("talaria_open_screen",
             "Bring Talaria forward on one of its screens, such as providers to connect a model provider or get-started to check the setup. The user does the rest there.",
@@ -99,17 +117,7 @@ fn call(
         }
     };
     match name {
-        "talaria_help" => {
-            let text = |t: &guide::Topic| format!("# {} ({})\n{}", t.title, t.id, t.body);
-            match arg("topic") {
-                Some(id) => guide::topic(id).map(text).ok_or("No such topic.".into()),
-                None => Ok(guide::TOPICS
-                    .iter()
-                    .map(text)
-                    .collect::<Vec<_>>()
-                    .join("\n\n")),
-            }
-        }
+        "talaria_help" => guide::help(arg("topic")),
         "talaria_open_screen" => {
             let screen = arg("screen").ok_or("Say which screen.")?.to_owned();
             app(Request::Screen { screen }).map(|_| "Opened in Talaria.".into())
@@ -180,5 +188,15 @@ mod tests {
         let (failed, text) = call("talaria_report_issue", json!({ "title": "t", "body": "b" }));
         assert!(!failed && text.contains("issues/new?title=t"));
         assert!(call("talaria_send", json!({})).0, "no tool sends a prompt");
+        assert!(call("talaria_help", json!({})).1.contains("- editor: "));
+        assert!(call("talaria_help", json!({ "topic": "all" }))
+            .1
+            .contains("(shortcuts)"));
+    }
+
+    #[test]
+    fn says_it_is_in_talaria_only_inside_a_terminal() {
+        assert!(instructions(true).starts_with("You are running inside a Talaria terminal"));
+        assert!(!instructions(false).contains("inside"));
     }
 }

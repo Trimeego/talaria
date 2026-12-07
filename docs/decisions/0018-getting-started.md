@@ -32,3 +32,36 @@ than API keys, see only the models their team uses, and know where to get help.
 
 The catalog name, provider id and REST routes are Hermes's: `live_setup` checks them against a real gateway.
 Hermes on an SSH remote is not set up from here.
+
+## Amendment (2026-12-06): every agent knows Talaria
+
+The user wants any agent working in Talaria to know what it is and how to set up and use every feature.
+
+- **One manual, still `talaria_core::guide`.** The tour keeps its short `tour` topics; the other topics make a
+  user manual (what Talaria is, sessions, projects, terminals and panes, shortcuts, providers, scheduled tasks,
+  artifacts, remotes, phone, project tools, privacy, and a topic on how an agent should behave inside Talaria).
+  Developer flags (`TALARIA_DEMO*` and the like) stay out. No topic gives what Talaria is and the list of topics;
+  `all` gives everything. A change to a feature changes its topic.
+- **Hermes sessions learn it from the artifacts plugin,** which Talaria already installs and updates in every
+  profile: a second system prompt section (`talaria-manual`, apart from the artifacts note so a refusal of one
+  cannot drop the other) says what Talaria is and points to the plugin's new `talaria_guide` tool. The plugin
+  carries a copy of the manual (`talaria_manual.json`), written and checked by a test in `talaria-core`, so it
+  works for scheduled runs and SSH remotes with no Talaria on that machine. A copy from GitHub `main` may be newer
+  than the app; it only describes more features.
+- **Claude Code learns it from the helper.** `talaria mcp`'s instructions (which Claude Code puts in the system
+  prompt) say what Talaria is and send it to `talaria_help`; they say "you are inside a Talaria terminal" only
+  when `TALARIA_PANE` or `REX_BLOCK` is in its environment, since a user-scope server also runs in Claude Code
+  started elsewhere.
+- **`talaria help [<topic> | all]`** prints the same text, for any agent with a shell.
+
+- **The helper is on by default** (decided by the user the same day, replacing "only when the user turns it
+  on" above). The first time a bundled Talaria connects to a profile on this Mac, it adds `talaria mcp` to that
+  profile's Hermes (`POST /api/mcp/servers`) and, once, to Claude Code (`claude mcp add --scope user`). Each is
+  done once and recorded in `helper.json` beside the state file (`onboarding::HelperAdded`; an unreadable file
+  counts as done), so a helper the user removes stays removed; Get started still offers Turn on. A development
+  build (not run from an app bundle) never adds itself, so it cannot write a `target/` path into the user's
+  config. Remotes are left alone. The helper's path is the bundle's executable, which Sparkle updates in place.
+
+Not covered: Hermes profiles without the plugin, and agents other than Claude Code in terminals unless they
+run `talaria help` themselves.
+

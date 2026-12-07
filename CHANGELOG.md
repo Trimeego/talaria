@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+### New
+
+- **Every agent knows Talaria.** Sessions and scheduled tasks are told what Talaria is and can read its whole manual: features, settings, shortcuts and the talaria command. Ask one how to do something in Talaria and it answers with the screen and the steps. Claude Code knows it too: Talaria's helper is now added to Hermes and Claude Code on this Mac by itself, once (remove it on Settings → MCP servers and it stays removed). talaria help prints the manual in any terminal. <!-- bot -->
+
 ### Fixed
 
 - **Pictures go with your message.** Pictures added from the Mac or the phone were left behind when the message was sent; now the model receives them, and the message shows them in the conversation. A picture added just before pressing Return waits to go with that message. <!-- file -->

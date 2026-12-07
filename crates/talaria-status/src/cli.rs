@@ -16,6 +16,7 @@ const USAGE: &str = "usage:
   talaria send <text> [--session <id> | --new]
                                           send a prompt (text '-' reads standard input)
   talaria sessions [--json]               recent sessions
+  talaria help [<topic> | all]            Talaria's manual (talaria help lists the topics)
   talaria mcp                             an MCP server that helps agents help you with Talaria";
 
 /// Runs a CLI subcommand if `args` (after the program name) is one. `None` means start the app.
@@ -69,8 +70,27 @@ pub fn run(args: &[String]) -> Option<u8> {
                 json,
             ))
         }
+        // `talaria help` alone keeps printing the usage; with a topic it is the manual.
+        Some("help") if args.len() > 1 => {
+            match talaria_core::guide::help(Some(&args[1..].join(" "))) {
+                Ok(text) => {
+                    println!("{text}");
+                    Some(0)
+                }
+                Err(e) => {
+                    eprintln!(
+                        "{e}\n\n{}",
+                        talaria_core::guide::help(None).unwrap_or_default()
+                    );
+                    Some(2)
+                }
+            }
+        }
         Some("--help" | "-h" | "help") => {
-            println!("{USAGE}");
+            println!(
+                "{USAGE}\n\n{}",
+                talaria_core::guide::help(None).unwrap_or_default()
+            );
             Some(0)
         }
         _ => None,

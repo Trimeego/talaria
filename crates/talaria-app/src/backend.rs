@@ -435,6 +435,10 @@ impl Hub {
                         let (sup, ui) = (sup.clone(), ui.clone());
                         tokio::spawn(async move { artifacts::refresh(&sup, &ui).await });
                     }
+                    {
+                        let (sup, ui) = (sup.clone(), ui.clone());
+                        tokio::spawn(async move { setup::default_helper(&sup, &ui).await });
+                    }
                     let machine = talaria_core::machines::split(&profile).1.map(str::to_owned);
                     refresh_profiles(&sup, &raw_ui, machine).await;
                     // Resend what a previous run left unconfirmed, once; the gateway dedupes by input_id.
