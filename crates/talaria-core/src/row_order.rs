@@ -77,6 +77,29 @@ impl Place {
     pub fn can_move(&self, up: bool) -> bool {
         moved(&self.arranged, &self.key, up).is_some()
     }
+
+    /// Where a row dragged from `from` lands on this row: Some(true) before it (dragged up),
+    /// Some(false) after it (dragged down), None when it cannot (another lane, or itself).
+    pub fn drop_edge(&self, from: &Place) -> Option<bool> {
+        if from.lane != self.lane || from.key == self.key {
+            return None;
+        }
+        let at = |k: &str| self.arranged.iter().position(|a| a == k);
+        Some(at(&from.key)? > at(&self.key)?)
+    }
+
+    /// The lane's order once the row dragged from `from` is dropped on this row; None when
+    /// nothing changes.
+    pub fn dropped(&self, from: &Place) -> Option<Vec<String>> {
+        let a = &self.arranged;
+        let before = if self.drop_edge(from)? {
+            Some(self.key.as_str())
+        } else {
+            let i = a.iter().position(|k| *k == self.key)?;
+            a.get(i + 1).map(String::as_str)
+        };
+        placed(a, &from.key, before)
+    }
 }
 
 #[cfg(test)]
@@ -112,6 +135,31 @@ mod tests {
             arranged: a,
         };
         assert!(!p.can_move(true) && p.can_move(false));
+    }
+
+    #[test]
+    fn a_row_dragged_down_lands_after_its_target_and_up_before_it() {
+        let a = keys(&["s:a", "t:b", "s:c"]);
+        let at = |k: &str, lane: &str| Place {
+            lane: lane.into(),
+            key: k.into(),
+            arranged: a.clone(),
+        };
+        assert_eq!(at("s:c", "l").drop_edge(&at("s:a", "l")), Some(false));
+        assert_eq!(
+            at("s:c", "l").dropped(&at("s:a", "l")),
+            Some(keys(&["t:b", "s:c", "s:a"]))
+        );
+        assert_eq!(
+            at("s:a", "l").dropped(&at("s:c", "l")),
+            Some(keys(&["s:c", "s:a", "t:b"]))
+        );
+        assert_eq!(
+            at("t:b", "l").dropped(&at("s:a", "l")),
+            Some(keys(&["t:b", "s:a", "s:c"]))
+        );
+        assert_eq!(at("s:a", "l").dropped(&at("s:a", "l")), None);
+        assert_eq!(at("s:a", "l").dropped(&at("s:c", "other")), None);
     }
 
     #[test]

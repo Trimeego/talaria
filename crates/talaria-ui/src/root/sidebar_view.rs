@@ -65,6 +65,31 @@ impl<'a> Line<'a> {
     }
 }
 
+/// A row of a project's lane being dragged to a new place (`Root::reorderable`).
+struct RowDrag {
+    place: talaria_core::row_order::Place,
+    name: String,
+}
+
+/// What follows the pointer while a row is dragged: its name.
+struct RowGhost(String);
+
+impl gpui::Render for RowGhost {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(THEME.panel)
+            .border_1()
+            .border_color(THEME.border)
+            .shadow_md()
+            .text_sm()
+            .text_color(THEME.text)
+            .child(self.0.clone())
+    }
+}
+
 /// A machine in the profile rail: its name, health colour, and (key, name) of each profile.
 type RailGroup = (String, Option<Rgba>, Vec<(String, String)>);
 
@@ -498,7 +523,7 @@ impl Root {
                             .text_sm()
                             .text_color(THEME.text)
                             .when(loud, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .child(title)
+                            .child(title.clone())
                             .into_any_element(),
                     })
                     .when(!subtitle.is_empty(), |d| {
@@ -519,6 +544,7 @@ impl Root {
             )
             .children(more)
             .on_click(move |_, _, cx| model.read(cx).dispatch(Action::Select(sid.clone())));
+        let line = self.reorderable(line, place.as_ref(), &title, cx);
         match menu {
             None => line.into_any_element(),
             Some(menu) => div()
@@ -2358,6 +2384,44 @@ impl Root {
         out
     }
 
+    /// Lets a row inside a project be dragged to another place in its lane, and take drops from
+    /// rows of the same lane: one dragged down lands after it, one dragged up before it, and an
+    /// accent line on that edge shows where. Rows outside projects (no place) are left as they are.
+    fn reorderable(
+        &self,
+        row: gpui::Stateful<gpui::Div>,
+        place: Option<&talaria_core::row_order::Place>,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let Some(place) = place.cloned() else {
+            return row;
+        };
+        let target = place.clone();
+        let over = place.clone();
+        row.on_drag(
+            RowDrag {
+                place,
+                name: name.to_owned(),
+            },
+            |d, _, _, cx| cx.new(|_| RowGhost(d.name.clone())),
+        )
+        .drag_over::<RowDrag>(move |style, d, _, _| match over.drop_edge(&d.place) {
+            Some(true) => style.border_t_2().border_color(THEME.accent),
+            Some(false) => style.border_b_2().border_color(THEME.accent),
+            None => style,
+        })
+        .on_drop(cx.listener(move |this, d: &RowDrag, _, cx| {
+            if let Some(order) = target.dropped(&d.place) {
+                this.model.read(cx).dispatch(Action::SetRowOrder {
+                    lane: target.lane.clone(),
+                    order,
+                });
+                cx.notify();
+            }
+        }))
+    }
+
     /// A lane's rows inside a project, sessions and terminals in the order the user gave them
     /// (`talaria_core::row_order`; new rows first, listed order otherwise).
     #[allow(clippy::too_many_arguments)]
@@ -2880,7 +2944,7 @@ impl Root {
                                     .text_sm()
                                     .text_color(THEME.text)
                                     .when(loud, |d| d.font_weight(FontWeight::SEMIBOLD))
-                                    .child(name)
+                                    .child(name.clone())
                                     .into_any_element(),
                             })
                             // Split into panes: a small muted mark and the count, on the name's line.
@@ -2915,6 +2979,7 @@ impl Root {
                     }),
             )
             .when(!embedded, |d| d.tooltip(tip("Open in Rex")))
+            .map(|d| self.reorderable(d, place.as_ref(), &name, cx))
             .when(panes > 1, |d| d.tooltip(tip(format!("{panes} panes"))))
             .children(more)
             .on_click(move |_, _, cx| {

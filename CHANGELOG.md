@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+### New
+
+- **Put a project's sessions and terminals in your own order.** Inside a project, drag a session, terminal or Claude Code to another place in its lane, or use Move up and Move down in its ⋯ menu. Talaria remembers the order; new ones appear at the top. <!-- layers -->
+
 ## 0.1.19 · 2026-12-07
 
 Rename terminals, Claude Code and sessions from the sidebar.

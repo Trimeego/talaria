@@ -170,3 +170,16 @@ Desktop cannot draw is kept by Talaria (`AppState.project_icons`, per profile, b
 edit adopts a folder group) and Hermes gets Desktop's closest codicon (most shared search words, else none).
 Talaria shows its pick only while Hermes still holds the codicon written with it, so a change made in Desktop
 wins. The phone still draws a tinted folder.
+
+## Amendment 2026-12-07: the user's order inside a project
+
+Inside a project, a lane's rows (its sessions and terminals, mixed) can be put in the user's order: Move up /
+Move down in a row's ⋯ menu, or dragging the row onto another of the same lane (dragged down it lands after
+it, dragged up before it). Rows move only within their lane: a lane is a folder, and Hermes does not move
+sessions between folders. New lanes Talaria made and terminals working outside the project's folders are lanes
+of their own here. The order is Talaria's (`talaria_core::row_order`), saved per profile by project and lane
+as a list of row keys (`s:<session>`, `t:<block>`): rows it does not name come first, in the order Hermes and
+the terminal lists give, so new ones show at the top; rows that went are skipped and dropped at the next move
+in that lane. The overview's cards keep their own order (recent first, capped), as do Recents and Needs you.
+A Rex terminal that restarts gets a new block id and so a new place.
+

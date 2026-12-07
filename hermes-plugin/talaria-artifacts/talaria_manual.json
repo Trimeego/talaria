@@ -99,7 +99,7 @@
     {
       "id": "projects-more",
       "title": "Projects in depth",
-      "body": "Projects are Hermes's: a name, an icon, a colour and one or more folders. Home holds sessions and terminals that belong to no project. Click a project to go inside it and click the Projects heading to come back; sort the overview A to Z or by recent activity. A project's card keeps its sessions, terminals, scheduled runs and artifacts until you dismiss them. New sessions start in the project you are in (⌘⇧N asks for a folder). Click a project's icon to search about 2,700 icons and logos and pick a colour. A folder Hermes lists that you do not care about can be hidden from its ⋯ menu. Sessions cannot be moved between projects."
+      "body": "Projects are Hermes's: a name, an icon, a colour and one or more folders. Home holds sessions and terminals that belong to no project. Click a project to go inside it and click the Projects heading to come back; sort the overview A to Z or by recent activity. A project's card keeps its sessions, terminals, scheduled runs and artifacts until you dismiss them. New sessions start in the project you are in (⌘⇧N asks for a folder). Click a project's icon to search about 2,700 icons and logos and pick a colour. A folder Hermes lists that you do not care about can be hidden from its ⋯ menu. Inside a project, drag a session, terminal or Claude Code row to another place in its lane, or use Move up and Move down in its ⋯ menu; Talaria keeps the order, and new ones appear at the top. Sessions cannot be moved between projects."
     },
     {
       "id": "branch-lanes",
