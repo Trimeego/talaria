@@ -129,6 +129,10 @@ impl Root {
     pub(super) fn app_page_message(&mut self, key: String, text: String, cx: &mut Context<Self>) {
         let m = self.model.read(cx);
         let Some(shown) = m.shown_app().cloned() else {
+            // Kept loaded behind a session: its requests are refused, so its promises settle.
+            if let Some(v) = ma::off_screen(&text) {
+                self.app_send(&key, &v);
+            }
             return;
         };
         let Some(ready) = m.apps.ready(&shown.root).cloned() else {

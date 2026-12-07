@@ -1,5 +1,5 @@
 name: talaria-artifacts
-version: 0.4.7
+version: 0.4.8
 description: >-
   Versioned artifacts (HTML dashboards, Markdown, PDF) that any model, scheduled task or the command
   line can make, for Talaria to show and pin. Stored per profile in this plugin's data folder. Also tells

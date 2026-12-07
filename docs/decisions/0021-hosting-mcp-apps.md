@@ -1,6 +1,6 @@
 # 0021: Hosting MCP Apps from project tools
 
-2026-12-07. Proposed.
+2026-12-07. Accepted (phases 0 and 1 built; see "As built").
 
 ## Context
 
@@ -10,50 +10,116 @@ runner's health, and every new feature of the runner needs its user to edit `pro
 runner to ship its own interactive dashboard (start and stop, live logs, restart, memory and other stats) and to
 update it with each release of the runner, without a Talaria release.
 
-The MCP Apps extension (`io.modelcontextprotocol/ui`, draft, ext-apps repository) is the standard way for an MCP
-server to bring a UI: a tool names a `ui://` resource, the resource is HTML (`text/html;profile=mcp-app`), and the
-page talks to its host over postMessage JSON-RPC. ADR 0016 already lists "export as an MCP App" for later, and
-Talaria already draws untrusted pages safely (the artifact web view and its bridge).
+The MCP Apps extension (`io.modelcontextprotocol/ui`, ext-apps repository, stable version 2026-01-26) is the
+standard way for an MCP server to bring a UI: a tool names a `ui://` resource, the resource is HTML
+(`text/html;profile=mcp-app`), and the page talks to its host over postMessage JSON-RPC. ADR 0016 already lists
+"export as an MCP App" for later, and Talaria already draws untrusted pages safely (the artifact web view and its
+bridge).
 
-## Decision (proposed)
+## Decision
 
 - **Talaria hosts MCP Apps; it knows nothing about any runner.** A tool in `project-tools.json` may name an
-  MCP server command (`"mcp": ["serve-mcp"]`, run by the tool's pinned program, never PATH, like its other
-  argv) and the app's resource (`"app": "ui://…"`). The project menu then offers the dashboard first; the actions
-  stay as the fallback when there is no app or it fails.
-- **Talaria gains a small MCP client** (gpui-free, in `talaria-core` for the protocol and `talaria-app` for the
-  process): stdio, one server per tool root, started on first open and stopped when idle; initialize with the UI
-  extension, list tools, read the resource, call tools, take notifications. It is a client only of servers the user
-  configured.
-- **The page lives in the artifact web view, with every layer kept.** CSP from the resource's metadata (fields to
-  confirm against the pinned spec in phase 0) but never wider than artifacts allow (no network at all at first), `guard.js` before any page script, the content rule list,
-  the one-load navigation guard, a non-persistent store, WebRTC off, and one message handler. The bridge speaks
-  the MCP Apps dialect for this page: `tools/call` only for tools of its own server, plus the host requests below.
-  Talaria decides which server a message goes to (the one on screen), never the page.
-- **Consent.** The user allows an app once per server version (as artifact actions are allowed per page version).
-  A tool annotated `destructiveHint` is confirmed by Talaria each time, whatever the page says. Calls are rate
-  limited, and every call is recorded (tool name and time, never arguments or results) for an Activity view.
-- **Live data is pushed, and throttled.** Progress and notifications reach the page at most a few times a second
-  (the drawing-cost rule); a page may poll a tool no faster than once a second.
-- **Host requests, each optional and additive:** open a file at a line in the chosen editor (existing files on
-  this Mac only, as ⌘-click), start an agent session in the project with text the user selected (only on the
-  user's click, shown in the composer, never sent by itself), and a summary state for a sidebar dot (starting,
-  ready, degraded, stopped) with notifications naming the project only.
-- **Never log** tool arguments, results, log lines or what the page sends.
+  MCP server command (`"mcp": ["mcp", "--app"]`, the arguments after the tool's pinned program, never PATH, checked
+  like its other argv) and the app's resource (`"app": "ui://…"`, which needs `mcp`). Both are optional and
+  additive: older configs load unchanged. The project menu then offers **Open dashboard** first in the tool's
+  unfolded section; the actions stay as the fallback when there is no app or it fails.
+- **Talaria has a small MCP client**, gpui-free protocol and rules in `talaria_core::mcp_app`, the process in
+  `talaria-app/src/mcp_app.rs`: stdio, newline-delimited JSON-RPC, one server per tool root, started on first open
+  and stopped `IDLE_SECS` (five minutes) after its page closed. The server runs as a background action does:
+  `$SHELL -lc`, `cd <root> && exec [direnv exec <root>] <program> <mcp argv…>`
+  (`project_tools::server_line`), its own process group (the whole group is signalled; also on quit), stdin and
+  stdout piped, stderr discarded. It initializes with protocol `2025-06-18` and
+  `capabilities.extensions["io.modelcontextprotocol/ui"].mimeTypes = ["text/html;profile=mcp-app"]`, sends
+  `notifications/initialized`, lists tools (following `nextCursor`, keeping each tool's `_meta.ui` and
+  `annotations`), and reads the app resource. Lines that are not JSON-RPC (a chatty login shell) are skipped; a
+  server `ping` is answered, other server requests get -32601. Each call times out after 30 s, and every call
+  waiting when the server's output ends fails at once. A server that stops shows "The dashboard's server
+  stopped." with Retry; the menu actions keep working. It is a client only of servers the user configured.
+- **The page lives in the artifact web view, with every layer kept**: its own `WebPane`
+  (`WebPane::for_mcp_app`), `guard.js` before any page script, the content rule list, the one-load navigation
+  guard, a non-persistent store, WebRTC off, one message handler (main frame, size-capped), hidden whenever a gpui
+  overlay could be under it (`Root::overlay_open`), and the keyboard rules of `web_view::take_keyboard`.
+  **No app reaches the network**, whatever its resource's `_meta.ui.csp` declares: the page gets
+  `mcp_app::CSP` (`default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;
+  font-src data:; connect-src 'none'; frame-src 'none'; …; form-action 'none'; base-uri 'none'`, no
+  `unsafe-eval`) first in the document. `permissions`, `domain` and `prefersBorder` are read and ignored for now.
+- **The bridge** (`assets/web/mcp_bridge.js`, used only for MCP App pages; the artifact bridge is untouched): an
+  MCP App expects an iframe. In the top-level WKWebView a document-start script replaces `window.parent` (a
+  replaceable property) with a frozen stand-in whose `postMessage(msg)` sends `JSON.stringify(msg)` to the
+  `talaria` handler (256 KiB cap); Talaria's messages arrive as `message` events on `window` whose `data` is the
+  JSON-RPC object and whose `source` is that same stand-in (set on the event, since `MessageEvent` takes no plain
+  object as source), so the ext-apps SDK's `event.source === window.parent` check holds. `window.top` is the page
+  itself.
+- **What a page may ask** (`mcp_app::PageBridge`, on the UI thread; Talaria decides which server a message goes
+  to: the dashboard on screen, and only from the page loaded now, never one the page names):
+  - `ui/initialize` → `{protocolVersion: "2026-01-26", hostInfo: {name: "Talaria", version},
+    hostCapabilities: {serverTools: {}, openLinks: {}}, hostContext: {theme: "light"|"dark",
+    displayMode: "inline", availableDisplayModes: ["inline"], platform: "desktop", locale, timeZone, userAgent,
+    toolInfo?: {tool}}}` (`toolInfo` is the listed tool whose `resourceUri` is the app). Nothing is sent to the
+    page before `ui/notifications/initialized`; then Talaria sends `ui/notifications/tool-input`
+    `{arguments: {}}` (a dashboard opened from the menu has none) and anything held.
+  - `tools/call {name, arguments}` → only a tool of its own server whose visibility includes "app" (default
+    both); rebuilt as `{name, arguments}` before it reaches the server (page JSON never goes to the server's
+    stdin as is); the result (`content`, `structuredContent`, `isError`) comes back unchanged.
+  - `resources/read {uri}` → only the app's own `ui://` resource or one a listed tool names.
+  - `ui/open-link {url}` → http(s) with a host only, through `/usr/bin/open --`, and only once the app is
+    allowed: the page picks the URL, so a link can carry what the page read.
+  - `ping` → `{}`. `ui/message`, `ui/update-model-context`, `ui/request-display-mode`, `ui/download-file` and
+    anything else → -32601 (`ui/message` will open a session in the project with the text in its composer:
+    phase 2).
+  - Notifications: `ui/notifications/request-teardown` closes the dashboard; `notifications/message`,
+    `ui/notifications/size-changed` and others are ignored.
+  - Host → page: `ui/notifications/host-context-changed {theme}` when light or dark changes; before the view
+    closes, the request `ui/resource-teardown {reason: "closed"}` (id `"talaria-teardown"`), waiting 250 ms.
+  - Ids may be numbers or strings and are answered as they came. A request sent while the dashboard is behind a
+    session is refused (-32002), so the page's promise settles.
+- **Error codes the page sees**: -32601 not offered; -32602 bad params or not allowed (a model-only tool, an
+  unknown tool, another resource, a link that is not http(s)); -32000 the server failed,
+  stopped or timed out; -32001 the user said no (or has not allowed the app, for reads and links); -32002 busy
+  (rate limit, too many in flight, already asking the user, or off screen); -32003 a request before
+  `ui/initialize`.
+- **Consent.** Before a page's first `tools/call`, Talaria asks in its own overlay (never inside the page):
+  "Allow the <server name> <version> dashboard?". The yes is saved per profile (`ProfileSaved.app_approvals`,
+  `name@version` from `serverInfo`), so a new server version asks again; Activity offers "Stop allowing". A tool
+  that may destroy something is confirmed by Talaria every time, naming only the tool's title or name: MCP's
+  default for `destructiveHint` is true for a tool that is not `readOnlyHint`, so only an explicit
+  `destructiveHint: false` (or `readOnlyHint: true`) spares a tool. Annotations come from `tools/list` only.
+  Only one call waits on the user at a time (others asking are refused -32002); calls that need no answer keep
+  flowing meanwhile, so a page's polling continues behind a confirmation.
+- **Limits.** At most `CALLS_PER_SECOND` (10) calls to the server per page per second and `IN_FLIGHT` (4)
+  waiting on it; a call waiting on the user holds no slot. A page polling a tool every second or two never meets
+  them.
+- **Activity.** Every call is recorded with the tool's name, the time and whether it failed (never arguments or
+  results), at most 200 per app, listed from the header's clock button (`AppsView.activity`).
+- **Never log** tool arguments, results, log lines, server stderr or what the page sends.
 - **This Mac first.** SSH remotes and the phone come later and stay additive.
+
+## As built (differences from the proposal)
+
+- Pinned to the stable 2026-01-26 spec rather than the draft; a server's own protocol version is only checked
+  to look like a date, and its UI extension capability is not required (the resource's MIME type is).
+- Live data is polled by the page (the spec has no host push for tool data outside a tool call); Talaria pushes
+  only the theme. The once-a-second poll floor became the per-second and in-flight limits above.
+- Host requests other than open-link (open in editor, ask an agent, summary state and sidebar dot) are phase 2.
+- `TALARIA_DEMO=mcp-app` runs the stub server (`scripts/stub_mcp_app.py`, "kiln", python3 standard library),
+  written to a temporary folder from the binary; `TALARIA_DEMO_APP_ALLOWED=1` has it allowed,
+  `TALARIA_DEMO_APP_YES=1` answers every question yes (synthetic clicks do not reach the window).
+  `KILN_HOSTILE_PORT=<port>` makes the stub serve a page that tries every way out (and every refused request);
+  with TCP and UDP listeners on that port nothing arrived.
 
 ## Consequences
 
 - A runner adds features by shipping a new binary; Talaria needs no change.
-- The web view's security review now covers a second kind of page; rerun the hostile-page checks with an MCP App.
-- The spec is a draft: pin the version in the client, and refuse a server whose UI extension version we do not
-  know (the actions still work).
+- The web view's security review now covers a second kind of page: rerun the hostile-page check with the stub's
+  `KILN_HOSTILE_PORT` after any web view or bridge change.
+- A runner's server must exit when its stdin closes (Talaria killed hard cannot signal it).
 - Developed and tested against a stub MCP App with made-up names (no runner of the user's in the repo, demo data
-  included); `TALARIA_DEMO=mcp-app` shows it.
+  included).
 
 ## Phases
 
-0. Spike: minimal client, stub server and stub app drawn in the web view; a button calls a tool.
-1. Host: config fields, process lifecycle, consent, destructive confirm, throttled push, fallback, Activity.
-2. Host requests: open in editor, ask an agent, summary state and sidebar dot, notifications.
+0. Spike: minimal client, stub server and stub app drawn in the web view; a button calls a tool. Done.
+1. Host: config fields, process lifecycle, consent, destructive confirm, limits, fallback, Activity. Done.
+2. Host requests: `ui/message` to a new session's composer, open in editor, summary state and sidebar dot,
+   notifications.
 3. Later: remotes and the phone; any MCP server's app, not just project tools (Settings → MCP).

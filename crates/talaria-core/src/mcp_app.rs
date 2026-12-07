@@ -44,7 +44,6 @@ pub mod code {
     /// Bad parameters, or something the page may not ask for (a model-only tool, another server's
     /// resource, a link that is not http(s)).
     pub const INVALID_PARAMS: i64 = -32602;
-    pub const INVALID_REQUEST: i64 = -32600;
     /// The server failed, stopped or did not answer in time.
     pub const SERVER: i64 = -32000;
     /// The user said no (to the app, or to a destructive call).
@@ -679,6 +678,21 @@ impl PageBridge {
     }
 }
 
+/// The answer to a request the page sent while its dashboard is off screen (a session took the
+/// pane): refused, so the page's promise settles. None for anything that is not a request.
+pub fn off_screen(text: &str) -> Option<Value> {
+    if text.len() > MAX_MESSAGE {
+        return None;
+    }
+    let v: Value = serde_json::from_str(text).ok()?;
+    v.get("method")?.as_str()?;
+    let id = v.get("id").filter(|i| i.is_string() || i.is_number())?;
+    Some(reply(
+        id,
+        Err(RpcError::new(code::BUSY, "the dashboard is not on screen")),
+    ))
+}
+
 /// An http(s) link with a host, no spaces or control characters, not too long.
 pub fn link_ok(url: &str) -> bool {
     let rest = url
@@ -1049,6 +1063,9 @@ mod tests {
         }
         let n = r#"{"jsonrpc":"2.0","method":"ui/notifications/request-teardown"}"#;
         assert_eq!(b.decide(n, &facts(&t, true, 0.)), Outcome::Teardown);
+        assert_eq!(off_screen(n), None, "a notification needs no answer");
+        let r = off_screen(r#"{"jsonrpc":"2.0","id":9,"method":"tools/call"}"#).unwrap();
+        assert_eq!(r["error"]["code"], code::BUSY);
         let n =
             r#"{"jsonrpc":"2.0","method":"ui/notifications/size-changed","params":{"width":1}}"#;
         assert_eq!(b.decide(n, &facts(&t, true, 0.)), Outcome::Ignore);

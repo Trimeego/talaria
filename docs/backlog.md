@@ -6,9 +6,9 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 ## Requested
 
 - **Project tools for a profile on another machine.** Today tools appear only where the project lives (the marker is checked on this Mac's disk), so Talaria on a second Mac talking to the first one's Hermes shows none. Idea: ask the other machine's Talaria over the peer connection (ADR 0020) for the project's tools and run them there, showing the run or attaching to its terminal; needs an ADR 0015 amendment first.
-- **Runners bring their own dashboard** (requested 2026-12-07, ADR 0021, proposed): project tools may name an MCP
-  server whose MCP App Talaria shows in the artifact web view (start, live logs, restart, stats), updated by the
-  runner's own releases; the menu actions stay as the fallback.
+- **Dashboards, next steps** (ADR 0021 phases 2 and 3): `ui/message` starts a session in the project with the
+  selected text in its composer; open a file at a line in the chosen editor; a summary state and sidebar dot with
+  notifications naming the project only; dashboards for SSH remotes and the phone; any MCP server's app (Settings → MCP).
 - **Other agents in Talaria terminals know Talaria** (requested 2026-12-06): Codex and the like learn it only by running `talaria help`; consider a note they read.
 - **Talaria on another Mac, next steps** (ADR 0020): split panes and their layout for a remote's terminals, Rex
   terminals there, remote terminals in Needs you and on the Dock badge, a demo mode for screenshots.
@@ -77,6 +77,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Runners bring their own dashboard (requested 2026-12-07, ADR 0021): a project tool's `"mcp"` and `"app"` show its MCP App (MCP Apps 2026-01-26) from Open dashboard in the project menu, in the artifact web view behind a stand-in `window.parent`; consent per server version, destructive tools confirmed each time, rate limits, Activity; the menu actions stay as the fallback (`talaria_core::mcp_app`, `talaria-app/src/mcp_app.rs`, `root/app_view.rs`).
 - Tab and Shift-Tab between a form's fields, and text boxes that keep the caret in sight (requested 2026-12-07): scheduled task, custom endpoint, add a machine and MCP settings forms (`Root::step_form`, `talaria_core::forms`, no wrap; the form scrolls to the field); the scheduled task prompt and every other tall text box scroll as you type. `TALARIA_DEMO_LONG_PROMPT=1`, `TALARIA_DEMO_FOCUS=<n>[,-<m>]`.
 - Your own order inside a project (requested 2026-12-07, ADR 0010 amendment): sessions and terminals of a lane move with Move up / Move down in their ⋯ menu or by dragging; saved per profile by lane (`talaria_core::row_order`), new rows first.
 - Rename from the sidebar (requested 2026-12-07): Rename is first in every session, terminal and Claude Code row's ⋯ menu, an inline field in the row; a session goes through `session.mutate` as from its header, a terminal's name is Talaria's own (`RexView::names`, saved as `terminal_names`), shown in the sidebar, the pane header, notifications, the menu bar and on the phone.

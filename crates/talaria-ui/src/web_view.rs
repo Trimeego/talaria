@@ -11,6 +11,10 @@
 //! main frame only, text only, size-capped, passed on as is to `talaria_core::artifact_bridge`, which
 //! checks them. The artifact a message is about is the one on screen, never one the page names.
 //! A native view draws above gpui, so the pane hides it while any overlay is open (`hide`).
+//!
+//! A project tool's dashboard (an MCP App, ADR 0021) uses a pane of its own (`WebPane::for_mcp_app`):
+//! the same layers, with `assets/web/mcp_bridge.js` (a stand-in `window.parent`) in place of
+//! `window.talaria`; its messages go to `talaria_core::mcp_app::PageBridge`.
 
 use std::cell::{Cell, RefCell};
 
