@@ -40,8 +40,16 @@ pub(super) fn signature(row: &Row, expanded: bool) -> u64 {
     expanded.hash(&mut h);
     let len = |s: &Option<String>| s.as_ref().map(String::len);
     match row {
-        Row::User { text, delivery, .. } => {
-            (text.len(), std::mem::discriminant(delivery)).hash(&mut h)
+        Row::User {
+            text,
+            delivery,
+            pictures,
+            ..
+        } => {
+            (text.len(), std::mem::discriminant(delivery)).hash(&mut h);
+            for p in pictures {
+                std::mem::discriminant(p).hash(&mut h);
+            }
         }
         Row::Reasoning { text, open, .. } | Row::Assistant { text, open, .. } => {
             (text.len(), open).hash(&mut h)

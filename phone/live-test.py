@@ -93,6 +93,15 @@ ok("its reply arrived", any(r["t"] == "say" for r in p.rows.values()))
 png = base64.b64encode(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")).decode()
 ok("a photo", p.ask("file", at=at, name="photo.png", data=png).get("photo"))
 p.until("joins the next message", lambda: p.session["photos"] == 1, 20)
+# Sent straight after, as the phone does: the photo goes with this message, to the model.
+ok("sent with the photo", p.ask("send", at=at, text="What is in the photo?")["ok"])
+p.until("the photo is spent", lambda: p.session["photos"] == 0, 20)
+def model_got_photo():
+    try:
+        return "What is in the photo?" in open(sys.argv[3]).read() and ".png" in open(sys.argv[3]).read()
+    except OSError:
+        return False
+p.until("the model got the photo", model_got_photo, 60)
 f = p.ask("file", at=at, name="../../notes.txt", data=base64.b64encode(b"hi").decode())
 ok("a file, kept in its own folder, only the user's", "/from-phone/" in f["path"] and os.stat(f["path"]).st_mode & 0o77 == 0)
 

@@ -57,7 +57,7 @@ pub const TOPICS: &[Topic] = &[
     step("projects", "Your work, by project", Spot::Sidebar, None,
         "Each project lists its sessions, terminals, scheduled runs and artifacts until you dismiss them. Click a project to go inside it. Its arrow folds it, and its ⋯ menu starts a session there or opens the folder in your editor."),
     step("sessions", "Talk to an agent", Spot::Main, None,
-        "Press ⌘N for a new session, type what you want and press Return. The model's name under the session's title changes the model and how hard it thinks. Type / for commands."),
+        "Press ⌘N for a new session, type what you want and press Return. The model's name under the session's title changes the model and how hard it thinks. Type / for commands. Drag pictures onto the session (or press Attach image) to send them with your message."),
     step("attention", "It tells you when it needs you", Spot::Sidebar, None,
         "A session or terminal waiting for your answer moves to Needs you at the top of the sidebar, and counts on the Dock icon. Green means it finished something you have not looked at."),
     step("terminals", "Terminals and Claude Code", Spot::Sidebar, None,

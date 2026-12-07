@@ -21,13 +21,10 @@ use talaria_gateway::{
     supervisor::{ConnState, Msg, Supervisor, SupervisorConfig},
 };
 use talaria_protocol::{
-    methods::{
-        ImageAttachBytes, ImageDetach, PromptSteerQueued, SessionCreate, SessionInterrupt,
-        SessionList,
-    },
+    methods::{ImageAttachBytes, PromptSteerQueued, SessionCreate, SessionInterrupt, SessionList},
     types::{
         CanonicalControlParams, CanonicalCreateParams, CanonicalListParams, CanonicalSnapshot,
-        CanonicalSteerQueuedParams, ImageAttachBytesParams, ImageDetachParams,
+        CanonicalSteerQueuedParams, ImageAttachBytesParams,
     },
 };
 use talaria_ui::{Action, Dispatch};
@@ -906,8 +903,17 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
         }
         let sup = hub.ensure(&profile);
         let ui = Ui::new(ui.clone(), &profile);
+        // Counted here, in the order actions arrive, so a message sent right after a drop waits for it;
+        // the count drops with the task, however it ends.
+        let staging = match &action {
+            Action::AttachImage { session_id, .. } => Some(Attaching::begin(session_id)),
+            _ => None,
+        };
         // Each action runs on its own task so a slow call never blocks the next click.
-        tokio::spawn(async move { handle(action, sup, ui).await });
+        tokio::spawn(async move {
+            let _staging = staging;
+            handle(action, sup, ui).await
+        });
     }
 }
 
@@ -1707,6 +1713,62 @@ async fn load_project(sup: &Supervisor, ui: &Ui, id: &str) {
 /// Largest image sent in one message; the gateway carries it base64-encoded in one frame.
 const MAX_IMAGE_BYTES: u64 = 15 * 1024 * 1024;
 
+/// Images still being staged, by session. Each action runs on its own task, so a message sent right
+/// after a drop (or a phone's photo then its text) could otherwise go before the image is staged
+/// and leave without it.
+static ATTACHING: std::sync::LazyLock<(
+    std::sync::Mutex<std::collections::HashMap<String, usize>>,
+    tokio::sync::Notify,
+)> = std::sync::LazyLock::new(Default::default);
+
+/// One image being staged; dropping it marks it done.
+struct Attaching(String);
+
+impl Attaching {
+    #[must_use]
+    fn begin(session_id: &str) -> Self {
+        let mut m = ATTACHING.0.lock().unwrap_or_else(|e| e.into_inner());
+        *m.entry(session_id.to_owned()).or_default() += 1;
+        Self(session_id.to_owned())
+    }
+
+    fn busy(session_id: &str) -> bool {
+        let m = ATTACHING.0.lock().unwrap_or_else(|e| e.into_inner());
+        m.get(session_id).is_some_and(|n| *n > 0)
+    }
+
+    /// Waits until no image is being staged for the session, at most `limit`.
+    async fn settle(session_id: &str, limit: Duration) {
+        let _ = tokio::time::timeout(limit, async {
+            loop {
+                let notified = ATTACHING.1.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if !Self::busy(session_id) {
+                    return;
+                }
+                notified.await;
+            }
+        })
+        .await;
+    }
+}
+
+impl Drop for Attaching {
+    fn drop(&mut self) {
+        {
+            let mut m = ATTACHING.0.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(n) = m.get_mut(&self.0) {
+                *n = n.saturating_sub(1);
+                if *n == 0 {
+                    m.remove(&self.0);
+                }
+            }
+        }
+        ATTACHING.1.notify_waiters();
+    }
+}
+
 async fn attach_image(sup: &Supervisor, ui: &Ui, session_id: String, path: String) {
     use base64::Engine;
     let fail = |msg: String| {
@@ -1730,6 +1792,11 @@ async fn attach_image(sup: &Supervisor, ui: &Ui, session_id: String, path: Strin
         Ok(b) => b,
         Err(e) => return fail(format!("Could not read {name}: {e}")),
     };
+    // The gateway stages images only for a session this connection resumed (a phone's photo may come
+    // for one the Mac has not opened).
+    if !session_resumed(ui, &session_id).await {
+        open(sup, ui, &session_id).await;
+    }
     let params = ImageAttachBytesParams {
         content_base64: Some(base64::engine::general_purpose::STANDARD.encode(bytes)),
         data: None,
@@ -1742,11 +1809,18 @@ async fn attach_image(sup: &Supervisor, ui: &Ui, session_id: String, path: Strin
     };
     match sup.call::<ImageAttachBytes>(&params).await {
         Ok(r) if r.attached => {
-            // The gateway's own path is what detach names; fall back to the file name.
-            let key = r.path.unwrap_or_else(|| name.clone());
-            let shown = r.name.unwrap_or(name);
+            // The staged path is what `prompt.submit` names; without one the image cannot be sent.
+            let Some(staged) = r.path else {
+                return fail(format!("{name} was not attached"));
+            };
+            let a = talaria_core::session::Attachment {
+                name,
+                path: staged,
+                mime: r.mime,
+                source: Some(std::path::PathBuf::from(&path)),
+            };
             let _ = ui.send(UiUpdate::new(move |s| {
-                s.session_mut(&session_id).attached(shown, key)
+                s.session_mut(&session_id).attached(a)
             }));
         }
         Ok(r) => fail(
@@ -1755,6 +1829,12 @@ async fn attach_image(sup: &Supervisor, ui: &Ui, session_id: String, path: Strin
         ),
         Err(e) => fail(format!("Could not attach {name}: {e}")),
     }
+}
+
+/// Whether this connection has resumed the session (the gateway takes its input only then).
+async fn session_resumed(ui: &Ui, session_id: &str) -> bool {
+    let sid = session_id.to_owned();
+    ui_changed(ui, move |s| s.open.get(&sid).is_some_and(|v| v.resumed)).await
 }
 
 /// Reads a session's stored counters and cost (`GET /api/sessions/{id}`) for its header. Failures
@@ -2135,6 +2215,8 @@ async fn submit(
     display: Option<String>,
     queued: bool,
 ) {
+    // An image dropped just before still being staged goes with this message, not the next.
+    Attaching::settle(session_id, Duration::from_secs(60)).await;
     let (tx, rx) = tokio::sync::oneshot::channel();
     let sid = session_id.to_owned();
     let _ = ui.send(UiUpdate::new(move |s| {
@@ -3062,20 +3144,12 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
             }
         }
         Action::AttachImage { session_id, path } => attach_image(sup, &ui, session_id, path).await,
+        // A staged image is not tied to the session (the canonical gateway has no `image.detach`):
+        // it goes with a message only when `prompt.submit` names it, so removing the chip is enough.
         Action::DetachImage { session_id, path } => {
-            let params = ImageDetachParams {
-                path: path.clone(),
-                profile: None,
-                session_id: session_id.clone(),
-            };
-            match sup.call::<ImageDetach>(&params).await {
-                Ok(_) => {
-                    let _ = ui.send(UiUpdate::new(move |s| {
-                        s.session_mut(&session_id).detached(&path)
-                    }));
-                }
-                Err(e) => tracing::warn!("image.detach failed: {e}"),
-            }
+            let _ = ui.send(UiUpdate::new(move |s| {
+                s.session_mut(&session_id).detached(&path)
+            }));
         }
         Action::Steer {
             session_id,
@@ -3670,16 +3744,23 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
                 target_message_id: message_id,
             };
             if let Some(raw) = edit(sup, &ui, &session_id, m).await {
+                // The words go back in the box; the lines naming its pictures do not.
+                let mut pictures = 0;
                 if let Some(text) = talaria_gateway::mutate::rewound_text(&raw) {
+                    let (text, p) = talaria_core::pictures::split(&text);
+                    pictures = p.len();
                     let id = session_id.clone();
                     let _ = ui.send(UiUpdate::new(move |s| s.prefill = Some((id, text))));
                 }
-                notice(
-                    &ui,
-                    &session_id,
+                let mut note =
                     "Went back to before that message. Its text is in the box to edit and resend."
-                        .into(),
-                );
+                        .to_owned();
+                match pictures {
+                    0 => {}
+                    1 => note.push_str(" Add its picture again to send it with it."),
+                    _ => note.push_str(" Add its pictures again to send them with it."),
+                }
+                notice(&ui, &session_id, note);
             }
         }
         Action::Export {
@@ -3811,6 +3892,34 @@ mod tool_run_tests {
             .unwrap();
         drain(&mut rx, &mut view);
         assert!(!view.runs.contains_key(&key), "{:?}", view.runs.get(&key));
+    }
+}
+
+#[cfg(test)]
+mod attaching_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_send_waits_for_images_being_staged_and_only_those_of_its_session() {
+        let staging = Attaching::begin("s-wait");
+        let other = Attaching::begin("s-other");
+        let waiting = tokio::spawn(Attaching::settle("s-wait", Duration::from_secs(5)));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!waiting.is_finished(), "waits while its image is staged");
+        drop(staging);
+        tokio::time::timeout(Duration::from_secs(1), waiting)
+            .await
+            .expect("goes once it is staged")
+            .unwrap();
+        // Another session's staging holds nothing up.
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            Attaching::settle("s-free", Duration::from_secs(5)),
+        )
+        .await
+        .expect("nothing staged, no wait");
+        drop(other);
+        assert!(!Attaching::busy("s-other"));
     }
 }
 

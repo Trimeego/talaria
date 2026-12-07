@@ -24,6 +24,14 @@ use crate::{
 const SUBMIT_TIMEOUT: Duration = Duration::from_secs(30);
 const RETRY_PAUSE: Duration = Duration::from_millis(100);
 
+/// An image staged by `image.attach_bytes`: the gateway's own path for it and its type. The canonical
+/// gateway stages bytes only; a picture goes with a turn only when `prompt.submit` names it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PromptImage {
+    pub path: String,
+    pub mime: String,
+}
+
 /// One thing the user asked to send. Create it once; every retry reuses it unchanged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PromptIntent {
@@ -34,6 +42,8 @@ pub struct PromptIntent {
     pub queued: bool,
     /// What to show in the transcript when `text` is model-facing scaffolding (a skill's body).
     pub display: Option<String>,
+    /// Images that go with the message (`prompt.submit`'s `attachments`).
+    pub images: Vec<PromptImage>,
 }
 
 impl PromptIntent {
@@ -44,6 +54,7 @@ impl PromptIntent {
             text: text.into(),
             queued: false,
             display: None,
+            images: Vec::new(),
         }
     }
 
@@ -52,6 +63,9 @@ impl PromptIntent {
             json!({ "session_id": self.session_id, "text": self.text, "input_id": self.input_id });
         if self.queued {
             v["queued"] = json!(true);
+        }
+        if !self.images.is_empty() {
+            v["attachments"] = json!(self.images);
         }
         serde_json::from_value(v).map_err(|e| GatewayError::Malformed {
             method: "prompt.submit".into(),
@@ -250,4 +264,25 @@ pub async fn respond_clarify(
         answer: answer.to_owned(),
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn staged_images_are_named_in_the_submit() {
+        let mut i = PromptIntent::new("s1", "look");
+        let bare = serde_json::to_value(i.params().unwrap()).unwrap();
+        assert!(bare.get("attachments").is_none());
+        i.images.push(PromptImage {
+            path: "/h/cache/images/upload.png".into(),
+            mime: "image/png".into(),
+        });
+        let v = serde_json::to_value(i.params().unwrap()).unwrap();
+        assert_eq!(
+            v["attachments"],
+            json!([{ "path": "/h/cache/images/upload.png", "mime": "image/png" }])
+        );
+    }
 }

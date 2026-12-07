@@ -17,7 +17,13 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ### Fixed
 
+- **Pictures go with your message.** Pictures added from the Mac or the phone were left behind when the message was sent; now the model receives them, and the message shows them in the conversation. A picture added just before pressing Return waits to go with that message. <!-- file -->
 - **Terminal selection follows the pointer.** Selecting text in a terminal, including in programs that handle the mouse themselves, ran ahead of the pointer the further right it went; it now stays under it. <!-- terminal -->
+
+### Better
+
+- **Drop pictures anywhere on a session.** Drag images from Finder onto the conversation, not only the message box, and they are added to your next message with a small preview. Other files are named in the message as before. <!-- file -->
+- **Markdown everywhere.** Tables, task lists and formatting now show in your own messages and in the model's reasoning as well as in its replies, and the lines you type stay as you typed them. <!-- file-text -->
 
 ## 0.1.14 · 2026-12-05
 

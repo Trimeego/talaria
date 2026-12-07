@@ -1,7 +1,8 @@
 //! Markdown reduced to blocks of styled spans, so the UI draws without knowing about Markdown.
-//! Raw HTML is shown as text, never interpreted.
+//! Raw HTML is shown as text, never interpreted, and images are never fetched: `![alt](url)` reads as
+//! a link with its alt text.
 
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Style {
@@ -38,6 +39,26 @@ pub enum Block {
         items: Vec<Vec<Block>>,
     },
     Rule,
+    Table {
+        aligns: Vec<Align>,
+        head: Vec<Vec<Span>>,
+        rows: Vec<Vec<Vec<Span>>>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align {
+    Left,
+    Center,
+    Right,
+}
+
+#[derive(Default)]
+struct TableState {
+    aligns: Vec<Align>,
+    head: Vec<Vec<Span>>,
+    rows: Vec<Vec<Vec<Span>>>,
+    row: Vec<Vec<Span>>,
 }
 
 struct Builder {
@@ -48,6 +69,7 @@ struct Builder {
     href: Option<String>,
     code: Option<(Option<String>, String)>,
     lists: Vec<(Option<u64>, Vec<Vec<Block>>)>,
+    table: Option<TableState>,
 }
 
 impl Builder {
@@ -91,7 +113,17 @@ impl Builder {
     }
 }
 
+/// Markdown as a model writes it: a single newline joins the lines of a paragraph.
 pub fn parse(src: &str) -> Vec<Block> {
+    parse_with(src, false)
+}
+
+/// Markdown as a person types it into the message box: every newline they typed stays a line break.
+pub fn parse_typed(src: &str) -> Vec<Block> {
+    parse_with(src, true)
+}
+
+fn parse_with(src: &str, typed: bool) -> Vec<Block> {
     let mut b = Builder {
         stack: vec![Vec::new()],
         spans: Vec::new(),
@@ -99,17 +131,32 @@ pub fn parse(src: &str) -> Vec<Block> {
         href: None,
         code: None,
         lists: Vec::new(),
+        table: None,
     };
-    let opts = Options::ENABLE_STRIKETHROUGH;
+    let opts = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
     for ev in Parser::new_ext(src, opts) {
         match ev {
             Event::Start(tag) => match tag {
                 Tag::Emphasis => b.style.italic = true,
                 Tag::Strong => b.style.bold = true,
                 Tag::Strikethrough => b.style.strike = true,
-                Tag::Link { dest_url, .. } => {
+                Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
                     b.style.link = true;
                     b.href = Some(dest_url.to_string());
+                }
+                Tag::Table(aligns) => {
+                    b.close_loose_text();
+                    b.table = Some(TableState {
+                        aligns: aligns
+                            .iter()
+                            .map(|a| match a {
+                                Alignment::Center => Align::Center,
+                                Alignment::Right => Align::Right,
+                                _ => Align::Left,
+                            })
+                            .collect(),
+                        ..TableState::default()
+                    });
                 }
                 Tag::CodeBlock(kind) => {
                     b.close_loose_text();
@@ -134,9 +181,35 @@ pub fn parse(src: &str) -> Vec<Block> {
                 TagEnd::Emphasis => b.style.italic = false,
                 TagEnd::Strong => b.style.bold = false,
                 TagEnd::Strikethrough => b.style.strike = false,
-                TagEnd::Link => {
+                TagEnd::Link | TagEnd::Image => {
                     b.style.link = false;
                     b.href = None;
+                }
+                TagEnd::TableCell => {
+                    let spans = b.flush_inline();
+                    if let Some(t) = &mut b.table {
+                        t.row.push(spans);
+                    }
+                }
+                TagEnd::TableHead => {
+                    if let Some(t) = &mut b.table {
+                        t.head = std::mem::take(&mut t.row);
+                    }
+                }
+                TagEnd::TableRow => {
+                    if let Some(t) = &mut b.table {
+                        let row = std::mem::take(&mut t.row);
+                        t.rows.push(row);
+                    }
+                }
+                TagEnd::Table => {
+                    if let Some(t) = b.table.take() {
+                        b.block(Block::Table {
+                            aligns: t.aligns,
+                            head: t.head,
+                            rows: t.rows,
+                        });
+                    }
                 }
                 TagEnd::Paragraph => {
                     let spans = b.flush_inline();
@@ -189,7 +262,8 @@ pub fn parse(src: &str) -> Vec<Block> {
                 b.style = saved;
             }
             Event::Html(t) | Event::InlineHtml(t) => b.push_text(&t),
-            Event::SoftBreak => b.push_text(" "),
+            Event::SoftBreak => b.push_text(if typed { "\n" } else { " " }),
+            Event::TaskListMarker(done) => b.push_text(if done { "☑ " } else { "☐ " }),
             Event::HardBreak => b.push_text("\n"),
             Event::Rule => b.block(Block::Rule),
             _ => {}
@@ -273,8 +347,65 @@ mod tests {
     }
 
     #[test]
+    fn tables_keep_head_rows_and_alignment() {
+        let b = parse("| Name | **Size** |\n|:--|--:|\n| a.rs | 10 |\n| b.rs | `20` |");
+        let Block::Table { aligns, head, rows } = &b[0] else {
+            panic!("{b:?}")
+        };
+        assert_eq!(aligns, &[Align::Left, Align::Right]);
+        assert_eq!(
+            head.iter().map(|c| plain(c)).collect::<Vec<_>>(),
+            ["Name", "Size"]
+        );
+        assert!(head[1][0].style.bold);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(plain(&rows[1][1]), "20");
+        assert!(rows[1][1][0].style.code);
+    }
+
+    #[test]
+    fn task_items_show_their_box() {
+        let b = parse("- [x] done\n- [ ] todo");
+        let Block::List { items, .. } = &b[0] else {
+            panic!()
+        };
+        assert!(matches!(&items[0][0], Block::Paragraph(s) if plain(s) == "☑ done"));
+        assert!(matches!(&items[1][0], Block::Paragraph(s) if plain(s) == "☐ todo"));
+    }
+
+    #[test]
+    fn images_are_links_never_fetched() {
+        let b = parse("![a chart](https://example.com/c.png)");
+        let Block::Paragraph(s) = &b[0] else { panic!() };
+        assert_eq!(plain(s), "a chart");
+        assert!(s[0].style.link);
+        assert_eq!(s[0].href.as_deref(), Some("https://example.com/c.png"));
+    }
+
+    #[test]
+    fn typed_newlines_stay_line_breaks() {
+        let Block::Paragraph(s) = &parse_typed("first\nsecond")[0] else {
+            panic!()
+        };
+        assert_eq!(plain(s), "first\nsecond");
+        let Block::Paragraph(s) = &parse("first\nsecond")[0] else {
+            panic!()
+        };
+        assert_eq!(plain(s), "first second");
+    }
+
+    #[test]
     fn half_streamed_markdown_does_not_panic() {
-        for src in ["```rust\nfn", "**bol", "- a\n  - ", "> ", "[x](", "`co"] {
+        for src in [
+            "```rust\nfn",
+            "**bol",
+            "- a\n  - ",
+            "> ",
+            "[x](",
+            "`co",
+            "| a |\n|--",
+            "| a | b |\n|---|---|\n| 1",
+        ] {
             let _ = parse(src);
         }
     }

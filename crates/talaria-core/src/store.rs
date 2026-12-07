@@ -10,7 +10,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use talaria_gateway::prompt::PromptIntent;
+use talaria_gateway::prompt::{PromptImage, PromptIntent};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntentRecord {
@@ -24,6 +24,9 @@ pub struct IntentRecord {
     pub queued: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display: Option<String>,
+    /// Staged images that go with the message, so a resend after a quit still carries them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<PromptImage>,
 }
 
 fn default_profile() -> String {
@@ -39,6 +42,7 @@ impl From<&PromptIntent> for IntentRecord {
             text: i.text.clone(),
             queued: i.queued,
             display: i.display.clone(),
+            images: i.images.clone(),
         }
     }
 }
@@ -51,6 +55,7 @@ impl From<IntentRecord> for PromptIntent {
             text: r.text,
             queued: r.queued,
             display: r.display,
+            images: r.images,
         }
     }
 }

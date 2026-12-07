@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """A scripted OpenAI-compatible chat endpoint for Talaria's integration test.
 
-Usage: stub_llm.py PORT [MODE]. With MODE `artifacts` a user message makes the model call
+Usage: stub_llm.py PORT [MODE]. With MODE `plain` every turn is answered "Stub turn complete." at once.
+With MODE `artifacts` a user message makes the model call
 `artifact_create` (a small HTML page with data), and with `set-data:<id>` it calls `artifact_set_data`
 on that artifact; a tool result then ends the turn. Without MODE it answers by what the conversation looks like, so a test can drive a real
 Hermes gateway through a clarify question, then a dangerous command (which needs approval), then a final answer.
@@ -32,6 +33,8 @@ def decide_artifacts(messages):
 
 
 def decide(messages):
+    if MODE == "plain":
+        return {"text": "Stub turn complete."}
     if MODE:
         return decide_artifacts(messages)
     last = messages[-1] if messages else {}
@@ -102,6 +105,11 @@ class H(BaseHTTPRequestHandler):
             tools = [t.get("function", {}).get("name", "") for t in body.get("tools", []) or []]
             with open(os.environ["STUB_SYSTEM_OUT"], "w") as f:
                 json.dump({"system": system, "tools": tools}, f)
+        # STUB_REQUEST_OUT=<file>: keep the user messages a turn got, as sent (for a test to read).
+        if os.environ.get("STUB_REQUEST_OUT") and body.get("tools"):
+            users = [m.get("content") for m in body.get("messages", []) if m.get("role") == "user"]
+            with open(os.environ["STUB_REQUEST_OUT"], "w") as f:
+                json.dump(users, f)
         d = decide(body.get("messages", []))
         stream = bool(body.get("stream"))
         out = completion(model, d, stream)

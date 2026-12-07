@@ -2,19 +2,25 @@
 
 use serde_json::Value;
 use talaria_gateway::{
-    prompt::{PendingPrompt, PromptIntent},
+    prompt::{PendingPrompt, PromptImage, PromptIntent},
     rpc::EventFrame,
     supervisor::SnapshotReason,
 };
 use talaria_protocol::types::CanonicalSnapshot;
 
-use crate::transcript::{str_field, Delivery, Row, Transcript, TurnEnd};
+use crate::{
+    pictures::Picture,
+    transcript::{str_field, Delivery, Row, Transcript, TurnEnd},
+};
 
-/// An image queued on the gateway. `path` is the gateway's own name for it, which `image.detach` takes.
+/// An image staged on the gateway for the next message. `path` is the gateway's own name for it,
+/// which `prompt.submit` names; `source` is the file on this Mac it came from, drawn on its chip.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attachment {
     pub name: String,
     pub path: String,
+    pub mime: String,
+    pub source: Option<std::path::PathBuf>,
 }
 
 /// What an input is waiting on. Only these need tracking: an input the gateway has started is done.
@@ -36,6 +42,7 @@ pub struct PendingInput {
     pub text: String,
     pub queued: bool,
     pub display: Option<String>,
+    pub images: Vec<PromptImage>,
     pub status: InputStatus,
 }
 
@@ -69,8 +76,11 @@ pub struct SessionView {
     pub reasoning: Option<String>,
     /// The session's working directory, as the gateway reports it.
     pub cwd: Option<String>,
-    /// Images queued on the gateway for the next message.
+    /// Images staged on the gateway for the next message.
     pub attachments: Vec<Attachment>,
+    /// The file each sent image came from, by its staged file name (Hermes's copies keep it), so a
+    /// rebuilt transcript still draws it (`link_pictures`). This run only; Hermes's files are never read.
+    pub sent_pictures: std::collections::HashMap<String, std::path::PathBuf>,
     /// Why the last attach failed, shown beside the chips until the next attempt.
     pub attach_error: Option<String>,
     pub status_text: Option<String>,
@@ -171,6 +181,7 @@ impl SessionView {
             reasoning: None,
             cwd: None,
             attachments: Vec::new(),
+            sent_pictures: Default::default(),
             attach_error: None,
             status_text: None,
             running: false,
@@ -223,17 +234,62 @@ impl SessionView {
         let mut intent = PromptIntent::new(&self.session_id, text);
         intent.queued = queued;
         intent.display = display;
+        // Staged images go with this message (`prompt.submit` names them), so the chips are spent.
+        for a in self.attachments.drain(..) {
+            if let Some(src) = a.source {
+                self.sent_pictures
+                    .insert(crate::pictures::staged_name(&a.path).to_owned(), src);
+            }
+            intent.images.push(PromptImage {
+                path: a.path,
+                mime: a.mime,
+            });
+        }
         self.adopt_intent(&intent, InputStatus::Sending, Delivery::Sending);
-        // The gateway sends queued images with the next message, so the chips are spent.
-        self.attachments.clear();
         self.attach_error = None;
         intent
     }
 
-    pub fn attached(&mut self, name: String, path: String) {
+    pub fn attached(&mut self, a: Attachment) {
         self.attach_error = None;
-        if !self.attachments.iter().any(|a| a.path == path) {
-            self.attachments.push(Attachment { name, path });
+        if !self.attachments.iter().any(|b| b.path == a.path) {
+            self.attachments.push(a);
+        }
+    }
+
+    /// What a sent message's images draw as: the dropped file when known, else the staged name.
+    fn pictures_of(&self, images: &[PromptImage]) -> Vec<Picture> {
+        images
+            .iter()
+            .map(|i| {
+                match self
+                    .sent_pictures
+                    .get(crate::pictures::staged_name(&i.path))
+                {
+                    Some(src) => Picture::File(src.clone()),
+                    None => Picture::Staged(i.path.clone()),
+                }
+            })
+            .collect()
+    }
+
+    /// Stored messages name their images by staged path; draw the ones sent from here from their file.
+    pub fn link_pictures(&mut self) {
+        if self.sent_pictures.is_empty() {
+            return;
+        }
+        for r in &mut self.transcript.rows {
+            if let Row::User { pictures, .. } = r {
+                for p in pictures.iter_mut() {
+                    if let Picture::Staged(path) = p {
+                        if let Some(src) =
+                            self.sent_pictures.get(crate::pictures::staged_name(path))
+                        {
+                            *p = Picture::File(src.clone());
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -249,8 +305,10 @@ impl SessionView {
     }
 
     fn adopt_intent(&mut self, intent: &PromptIntent, status: InputStatus, delivery: Delivery) {
-        self.transcript.push_user(
+        let pictures = self.pictures_of(&intent.images);
+        self.transcript.push_user_with(
             intent.display.as_deref().unwrap_or(&intent.text),
+            pictures,
             delivery,
             Some(intent.input_id.clone()),
         );
@@ -259,6 +317,7 @@ impl SessionView {
             text: intent.text.clone(),
             queued: intent.queued,
             display: intent.display.clone(),
+            images: intent.images.clone(),
             status,
         });
     }
@@ -273,6 +332,7 @@ impl SessionView {
                 text: i.text.clone(),
                 queued: i.queued,
                 display: i.display.clone(),
+                images: i.images.clone(),
             })
     }
 
@@ -432,12 +492,15 @@ impl SessionView {
                     InputStatus::Queued { .. } => Delivery::Queued,
                     InputStatus::Failed(m) => Delivery::Failed(m.clone()),
                 };
-                self.transcript.push_user(
+                let pictures = self.pictures_of(&i.images);
+                self.transcript.push_user_with(
                     i.display.as_deref().unwrap_or(&i.text),
+                    pictures,
                     delivery,
                     Some(i.input_id.clone()),
                 );
             }
+            self.link_pictures();
             // Queued inputs from other clients appear too.
             for p in snap.pending.iter().filter(waiting) {
                 if !self.inputs.iter().any(|i| i.input_id == p.input_id) {
@@ -448,6 +511,7 @@ impl SessionView {
                         text: p.text.clone(),
                         queued: true,
                         display: None,
+                        images: Vec::new(),
                         status: InputStatus::Queued {
                             admission_id: p.admission_id.clone(),
                         },
@@ -819,15 +883,57 @@ mod tests {
     #[test]
     fn attachments_are_listed_once_removed_and_spent_by_the_next_submit() {
         let mut v = SessionView::new("s1");
-        v.attached("a.png".into(), "/g/a.png".into());
-        v.attached("a.png".into(), "/g/a.png".into());
-        v.attached("b.png".into(), "/g/b.png".into());
+        v.attached(staged("a"));
+        v.attached(staged("a"));
+        v.attached(staged("b"));
         assert_eq!(v.attachments.len(), 2);
         v.detached("/g/a.png");
         assert_eq!(v.attachments.len(), 1);
         v.attach_error = Some("too big".into());
         v.submit("look", false);
         assert!(v.attachments.is_empty() && v.attach_error.is_none());
+    }
+
+    fn staged(n: &str) -> Attachment {
+        Attachment {
+            name: format!("{n}.png"),
+            path: format!("/g/{n}.png"),
+            mime: "image/png".into(),
+            source: Some(format!("/Users/u/Desktop/{n}.png").into()),
+        }
+    }
+
+    #[test]
+    fn staged_images_go_with_the_message_its_retry_and_its_stored_row() {
+        let mut v = SessionView::new("s1");
+        v.attached(staged("a"));
+        let intent = v.submit("what is this?", false);
+        assert_eq!(
+            intent.images,
+            vec![PromptImage {
+                path: "/g/a.png".into(),
+                mime: "image/png".into()
+            }]
+        );
+        assert_eq!(
+            v.intent_for(&intent.input_id).unwrap().images,
+            intent.images
+        );
+        let shown = |v: &SessionView| {
+            v.transcript.rows.iter().find_map(|r| match r {
+                Row::User { pictures, .. } => Some(pictures.clone()),
+                _ => None,
+            })
+        };
+        let file = vec![Picture::File("/Users/u/Desktop/a.png".into())];
+        assert_eq!(shown(&v), Some(file.clone()));
+        // Read back from Hermes, the stored row names the staged path; it draws the dropped file.
+        v.inputs.clear();
+        let snap = snap_with(|s| {
+            s["messages"] = json!([{ "role": "user", "text": "what is this?\n@image:/g/a.png" }]);
+        });
+        v.apply_snapshot(&snap, None);
+        assert_eq!(shown(&v), Some(file));
     }
 
     #[test]
