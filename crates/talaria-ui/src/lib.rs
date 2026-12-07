@@ -273,6 +273,29 @@ pub enum Action {
         terminal_label: String,
         command: String,
     },
+    /// Open a project tool's dashboard (ADR 0021): start its MCP server at `root` if it is not
+    /// running (or again, with `restart`), and read its page into `Model.apps`.
+    OpenApp {
+        root: String,
+        restart: bool,
+    },
+    /// The dashboard at `root` closed: its server stops once no page has been open for a while.
+    CloseApp(String),
+    /// A page's request for its server, already checked by `mcp_app::PageBridge` (`tools/call`,
+    /// `resources/read` or `ui/open-link`). The answer goes to `Model.apps.answers` for the page
+    /// loaded as `key`.
+    AppCall {
+        root: String,
+        key: String,
+        id: serde_json::Value,
+        method: String,
+        params: serde_json::Value,
+    },
+    /// Allow an MCP App (`name@version` of its server) for this profile, or stop allowing it.
+    AllowApp {
+        key: String,
+        allowed: bool,
+    },
     /// Show usage over this many days (one of `usage::PERIODS`).
     SetUsagePeriod(u32),
     /// Clear a background run's line under its project.
@@ -545,6 +568,10 @@ pub struct Model {
     pub terminal: Option<String>,
     /// The artifact in the main pane (ADR 0016), shown while no session is selected.
     pub artifact: Option<String>,
+    /// The project tool dashboard in the main pane (ADR 0021), shown while no session is selected.
+    pub app: Option<talaria_core::mcp_app::Shown>,
+    /// Project tools' dashboards: their servers' state, answers for pages, activity.
+    pub apps: talaria_core::mcp_app::AppsView,
     /// The session open before a terminal took the main pane: it comes back when the terminal ends.
     return_to: Option<String>,
     /// A docked layout's terminal ended, so its empty place is closed until the layout changes or
@@ -608,6 +635,8 @@ impl Model {
             rex: Default::default(),
             terminal: None,
             artifact: None,
+            app: None,
+            apps: Default::default(),
             return_to: None,
             dock_closed: false,
             panes: Default::default(),
@@ -735,6 +764,7 @@ impl Model {
         self.dock_closed = false;
         if !self.view.panes.docks() {
             self.artifact = None;
+            self.close_app_quietly();
             if let Some(s) = self.state.selected.clone() {
                 self.return_to = Some(s);
             }
@@ -792,7 +822,8 @@ impl Model {
         let shown = self.view.panes.docks()
             || (self.state.selected.is_none()
                 && self.state.manage.panel.is_none()
-                && self.artifact.is_none());
+                && self.artifact.is_none()
+                && self.app.is_none());
         self.terminal.as_deref().filter(|_| shown)
     }
 
@@ -803,6 +834,7 @@ impl Model {
                 self.return_to = Some(s);
             }
         }
+        self.close_app_quietly();
         self.artifact = Some(id.to_owned());
         self.state.selected = None;
         self.state.manage.panel = None;
@@ -831,6 +863,75 @@ impl Model {
     pub fn shown_artifact(&self) -> Option<&str> {
         let shown = self.state.selected.is_none() && self.state.manage.panel.is_none();
         self.artifact.as_deref().filter(|_| shown)
+    }
+
+    /// Shows a project tool's dashboard in the main pane (the docked terminal stays) and starts its
+    /// server if it is not running (ADR 0021).
+    pub fn show_app(&mut self, shown: talaria_core::mcp_app::Shown, cx: &mut Context<Self>) {
+        if let Some(s) = self.state.selected.clone() {
+            self.return_to = Some(s);
+        }
+        if self.app.as_ref().is_some_and(|a| a.root != shown.root) {
+            self.close_app_quietly();
+        }
+        self.artifact = None;
+        self.state.artifacts.open = None;
+        self.state.selected = None;
+        self.state.manage.panel = None;
+        self.discard_abandoned();
+        let root = shown.root.to_string_lossy().into_owned();
+        // Already open and not failed: it stays as it is (opening it again from the menu retries).
+        let running = self.app.as_ref().is_some_and(|a| a.root == shown.root)
+            && matches!(
+                self.apps.apps.get(&shown.root),
+                Some(
+                    talaria_core::mcp_app::Status::Ready(_)
+                        | talaria_core::mcp_app::Status::Starting
+                )
+            );
+        self.app = Some(shown);
+        if !running {
+            self.dispatch(Action::OpenApp {
+                root,
+                restart: false,
+            });
+        }
+        cx.emit(Changed);
+        cx.notify();
+    }
+
+    /// Starts the shown dashboard's server again (after it failed).
+    pub fn retry_app(&mut self, cx: &mut Context<Self>) {
+        if let Some(a) = &self.app {
+            self.dispatch(Action::OpenApp {
+                root: a.root.to_string_lossy().into_owned(),
+                restart: true,
+            });
+            cx.notify();
+        }
+    }
+
+    /// Closes the dashboard, bringing back the session open before it.
+    pub fn close_app(&mut self, cx: &mut Context<Self>) {
+        self.close_app_quietly();
+        if let Some(id) = self.return_to.take() {
+            self.dispatch(Action::Select(id));
+        }
+        cx.emit(Changed);
+        cx.notify();
+    }
+
+    /// Takes the dashboard off screen (another pane takes its place); its server idles out.
+    fn close_app_quietly(&mut self) {
+        if let Some(a) = self.app.take() {
+            self.dispatch(Action::CloseApp(a.root.to_string_lossy().into_owned()));
+        }
+    }
+
+    /// The dashboard on screen: none while a session or management screen is.
+    pub fn shown_app(&self) -> Option<&talaria_core::mcp_app::Shown> {
+        let shown = self.state.selected.is_none() && self.state.manage.panel.is_none();
+        self.app.as_ref().filter(|_| shown)
     }
 
     /// Opens a terminal in a project's folder: in Rex when `rex` and Rex is on this Mac, otherwise

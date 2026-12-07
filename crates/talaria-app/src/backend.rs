@@ -69,6 +69,10 @@ pub enum UiUpdate {
     Phone(Box<dyn FnOnce(&mut talaria_core::phone::View) + Send>),
     /// A change to what Talaria knows of Talaria on the SSH remotes (ADR 0020).
     Peers(Box<dyn FnOnce(&mut talaria_core::peers::Peers) + Send>),
+    /// A change to what Talaria knows of project tools' dashboards (ADR 0021).
+    Apps(Box<dyn FnOnce(&mut talaria_core::mcp_app::AppsView) + Send>),
+    /// Show a project tool's dashboard in the main pane (a demo opens one on launch).
+    ShowApp(talaria_core::mcp_app::Shown),
 }
 
 pub type BuddyApply = Box<dyn FnOnce(&mut talaria_core::buddy::View) + Send>;
@@ -334,6 +338,7 @@ impl Hub {
                     s.artifacts.list = ps.pinned_artifacts;
                 }
                 s.artifacts.approvals = ps.artifact_approvals;
+                s.app_approvals = ps.app_approvals;
             }));
         }
         self.forward(profile, sup.clone(), msgs);
@@ -648,8 +653,24 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
             tracing::warn!("dropping an action for an invalid profile name");
             continue;
         }
+        // Project tools' dashboards belong to this Mac, not to a connection (ADR 0021).
+        let Some(action) = crate::mcp_app::handle(action, &ui) else {
+            continue;
+        };
         // The remotes list belongs to no one connection.
         match action {
+            Action::AllowApp { key, allowed } => {
+                let pui = Ui::new(ui.clone(), &profile);
+                let _ = pui.send(UiUpdate::new(move |s| {
+                    if allowed {
+                        s.app_approvals.insert(key);
+                    } else {
+                        s.app_approvals.remove(&key);
+                    }
+                }));
+                persist(&pui);
+                continue;
+            }
             Action::AddRemote(host) => {
                 let r = {
                     let mut remotes = hub.remotes.lock().unwrap();
@@ -1198,7 +1219,7 @@ fn load_tools(ui: &UnboundedSender<UiUpdate>, pins: &std::collections::BTreeMap<
 }
 
 /// The config as last loaded, read back from the UI thread.
-async fn tools_view(
+pub(crate) async fn tools_view(
     ui: &UnboundedSender<UiUpdate>,
 ) -> Option<talaria_core::project_tools::ToolsView> {
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -3019,6 +3040,10 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         | Action::PinToolProgram { .. }
         | Action::RunInTerminal { .. }
         | Action::RunInBackground { .. }
+        | Action::OpenApp { .. }
+        | Action::CloseApp(_)
+        | Action::AppCall { .. }
+        | Action::AllowApp { .. }
         | Action::DismissToolRun(_)
         | Action::ProviderSetup(_)
         | Action::InstallHermesInTerminal

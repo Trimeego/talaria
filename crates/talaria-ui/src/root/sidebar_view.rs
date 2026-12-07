@@ -1290,6 +1290,24 @@ impl Root {
                         "Working in the background; its state shows under the project.",
                     ));
                 }
+                // The tool's own dashboard (ADR 0021) comes first; its actions stay as the fallback.
+                if tool.dashboard().is_some() {
+                    let shown = talaria_core::mcp_app::Shown {
+                        root: std::path::PathBuf::from(&root),
+                        tool: tool.name.clone(),
+                        project: p.name.clone(),
+                    };
+                    items.push(Item::new(
+                        format!("pt-{}-dashboard-{}", tool.id, p.id),
+                        "Open dashboard",
+                        cx.listener(move |this, _, _, cx| {
+                            close(this);
+                            let shown = shown.clone();
+                            this.model.update(cx, |m, cx| m.show_app(shown, cx));
+                            cx.notify();
+                        }),
+                    ));
+                }
                 let root_path = std::path::Path::new(&root);
                 let mut waiting = false;
                 for a in pt::ordered(&tool.actions) {

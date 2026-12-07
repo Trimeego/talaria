@@ -23,6 +23,7 @@ pub mod job_cards;
 pub mod machines;
 pub mod manage;
 pub mod markdown;
+pub mod mcp_app;
 pub mod mcp_catalog;
 pub mod model_icons;
 pub mod models;

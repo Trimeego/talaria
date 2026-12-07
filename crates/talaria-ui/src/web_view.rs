@@ -95,6 +95,9 @@ const FIRST: &str = include_str!("../assets/web/guard.js");
 /// `window.talaria`, in the main frame after the guard.
 const BRIDGE: &str = include_str!("../assets/web/bridge.js");
 
+/// The stand-in `window.parent` of an MCP App page (ADR 0021), in the main frame after the guard.
+const MCP_BRIDGE: &str = include_str!("../assets/web/mcp_bridge.js");
+
 /// The handler's name in `webkit.messageHandlers`.
 const HANDLER: &str = "talaria";
 
@@ -226,6 +229,8 @@ pub struct WebPane {
     loaded: Option<String>,
     dark: Option<bool>,
     hidden: bool,
+    /// An MCP App page (its bridge script) rather than an artifact.
+    mcp_app: bool,
 }
 
 fn parent_view(window: &Window) -> Option<Retained<NSView>> {
@@ -266,6 +271,14 @@ fn release_keyboard(view: &WKWebView) {
 }
 
 impl WebPane {
+    /// A pane for MCP App pages (ADR 0021): the same lock-down, with the MCP App bridge in place of
+    /// `window.talaria`.
+    pub fn for_mcp_app() -> Self {
+        let mut p = Self::default();
+        p.mcp_app = true;
+        p
+    }
+
     /// Where the page's `window.talaria` requests go (set once, before the first `show`).
     pub fn set_inbox(&mut self, inbox: Inbox) {
         self.inbox = Some(inbox);
@@ -321,7 +334,7 @@ impl WebPane {
             unsafe {
                 let script = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
                     WKUserScript::alloc(mtm),
-                    &NSString::from_str(BRIDGE),
+                    &NSString::from_str(if self.mcp_app { MCP_BRIDGE } else { BRIDGE }),
                     WKUserScriptInjectionTime::AtDocumentStart,
                     true,
                 );

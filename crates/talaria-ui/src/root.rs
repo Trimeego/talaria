@@ -46,6 +46,7 @@ struct Toast {
     undo: Option<Action>,
 }
 
+mod app_view;
 mod artifact_bridge_view;
 mod artifact_view;
 mod buddy_view;
@@ -93,6 +94,14 @@ pub struct Root {
     artifact_ask: Option<artifact_bridge_view::AskRun>,
     /// The open artifact's Activity screen is shown.
     artifact_activity: bool,
+    /// The web view for a project tool's dashboard (ADR 0021), with the MCP App bridge.
+    app_web: std::rc::Rc<std::cell::RefCell<crate::web_view::WebPane>>,
+    /// The loaded dashboard page's conversation with Talaria, by its content key.
+    app_bridge: Option<(String, talaria_core::mcp_app::PageBridge)>,
+    /// A dashboard call waiting for the user (allow the app, or confirm a destructive tool).
+    app_ask: Option<app_view::AppAsk>,
+    /// The dashboard's Activity list is open.
+    app_activity: bool,
     /// The page version whose activity was asked for (once per version).
     activity_asked: Option<String>,
     artifact_scroll: gpui::ScrollHandle,
@@ -912,6 +921,23 @@ impl Root {
             }
         })
         .detach();
+        // Messages from a project tool's dashboard (ADR 0021), likewise.
+        let app_web = std::rc::Rc::new(std::cell::RefCell::new(
+            crate::web_view::WebPane::for_mcp_app(),
+        ));
+        let (app_tx, mut app_rx) = tokio::sync::mpsc::unbounded_channel();
+        app_web.borrow_mut().set_inbox(app_tx);
+        cx.spawn(async move |this, cx| {
+            while let Some((key, message)) = app_rx.recv().await {
+                if this
+                    .update(cx, |root, cx| root.app_page_message(key, message, cx))
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        })
+        .detach();
         let demo = std::env::var("TALARIA_DEMO").ok();
         Self {
             model,
@@ -970,6 +996,10 @@ impl Root {
             web,
             artifact_ask: None,
             artifact_activity: false,
+            app_web,
+            app_bridge: None,
+            app_ask: None,
+            app_activity: false,
             activity_asked: None,
             web_page: None,
             web_pdf: None,
@@ -3089,6 +3119,9 @@ impl Root {
                 return pane;
             }
         }
+        if let Some(shown) = self.model.read(cx).shown_app().cloned() {
+            return self.app_pane(shown, cx);
+        }
         if let Some(id) = self.model.read(cx).shown_artifact().map(str::to_owned) {
             return self.artifact_pane(&id, cx);
         }
@@ -3782,6 +3815,15 @@ impl gpui::Render for Root {
             self.artifact_menu = false;
         } else if !self.web_wanted(cx) {
             self.web.borrow_mut().hide();
+        }
+        // The dashboard's web view likewise (ADR 0021).
+        if self.model.read(cx).app.is_none() {
+            self.app_web.borrow_mut().close();
+            self.app_bridge = None;
+            self.app_ask = None;
+            self.app_activity = false;
+        } else if !self.app_web_wanted(cx) {
+            self.app_web.borrow_mut().hide();
         }
         self.tick_running_tools(cx);
         // A terminal just put on screen takes the keyboard (never in a demo window, which must not

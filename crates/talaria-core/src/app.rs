@@ -397,6 +397,8 @@ pub struct AppState {
     pub install: crate::hermes_install::Install,
     /// The artifacts plugin's list for this profile and the artifact open in the main pane (ADR 0016).
     pub artifacts: crate::artifacts::Artifacts,
+    /// MCP Apps the user allowed (ADR 0021), by their server's `name@version`.
+    pub app_approvals: crate::mcp_app::Approvals,
     list_generation: u64,
 }
 
@@ -472,6 +474,7 @@ impl AppState {
             manage: Default::default(),
             install: Default::default(),
             artifacts: Default::default(),
+            app_approvals: Default::default(),
             list_generation: 0,
         }
     }
@@ -873,6 +876,7 @@ impl AppState {
                     reply_counts: self.reply_counts.clone(),
                     pinned_artifacts: self.artifacts.pinned().cloned().collect(),
                     artifact_approvals: self.artifacts.approvals.clone(),
+                    app_approvals: self.app_approvals.clone(),
                 },
             )]
             .into(),

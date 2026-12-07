@@ -111,6 +111,9 @@ pub struct ProfileSaved {
     /// Artifacts whose actions the user allowed, with the page version allowed (a new page asks again).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub artifact_approvals: BTreeMap<String, i64>,
+    /// MCP Apps the user allowed, by their server's `name@version` (ADR 0021).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub app_approvals: crate::mcp_app::Approvals,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

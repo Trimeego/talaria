@@ -328,7 +328,7 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
     let focus = match mode.as_str() {
         "archived" => Some(talaria_core::projects::Focus::Archived),
         "artifacts" => Some(talaria_core::projects::Focus::Artifacts),
-        "projects" | "project" => Some(talaria_core::projects::Focus::Projects),
+        "projects" | "project" | "mcp-app" => Some(talaria_core::projects::Focus::Projects),
         _ => None,
     };
     if let Some(focus) = focus {
@@ -1166,6 +1166,55 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             _ => {}
         }
     }));
+    if mode == "mcp-app" {
+        demo_mcp_app(&ui);
+    }
+}
+
+/// `TALARIA_DEMO=mcp-app` (ADR 0021): Kraft uses a made-up runner, "kiln", whose MCP server is the
+/// stub (`scripts/stub_mcp_app.py`, written to a temporary folder and run with python3), and its
+/// dashboard opens on launch. `TALARIA_DEMO_APP_ALLOWED=1` has the app allowed already, and
+/// `TALARIA_DEMO_APP_YES=1` says yes to every question (synthetic clicks do not reach the window).
+fn demo_mcp_app(ui: &UnboundedSender<UiUpdate>) {
+    use talaria_core::project_tools::Config;
+    let dir = std::env::temp_dir().join(format!("talaria-demo-kiln-{}", std::process::id()));
+    let root = dir.join("kraft");
+    let script = dir.join("stub_mcp_app.py");
+    if std::fs::create_dir_all(&root).is_err()
+        || std::fs::write(&script, include_str!("../../../scripts/stub_mcp_app.py")).is_err()
+        || std::fs::write(root.join("kiln.toml"), "").is_err()
+    {
+        return;
+    }
+    let config = Config::parse(
+        &serde_json::json!({ "tools": [ {
+            "id": "kiln", "name": "Kiln", "marker": "kiln.toml",
+            "program": { "name": "python3" },
+            "mcp": [script.to_string_lossy()],
+            "app": "ui://kiln/dashboard",
+            "actions": [
+                { "id": "up", "label": "Start", "role": "start", "argv": ["-c", "print('up')"] },
+                { "id": "down", "label": "Stop", "role": "stop", "argv": ["-c", "print('down')"] }
+            ] } ] })
+        .to_string(),
+    );
+    let r = root.clone();
+    let _ = ui.send(UiUpdate::Tools(Box::new(move |t| {
+        t.config = Some(config);
+        t.pins.insert("kiln".into(), "/usr/bin/python3".into());
+        t.roots
+            .insert("/w/kraft".into(), Some(("kiln".into(), r.clone())));
+    })));
+    if std::env::var_os("TALARIA_DEMO_APP_ALLOWED").is_some() {
+        let _ = ui.send(UiUpdate::from_box(Box::new(|s| {
+            s.app_approvals.insert("kiln@0.0.0-stub".into());
+        })));
+    }
+    let _ = ui.send(UiUpdate::ShowApp(talaria_core::mcp_app::Shown {
+        root,
+        tool: "Kiln".into(),
+        project: "Kraft".into(),
+    }));
 }
 
 /// `TALARIA_DEMO=manage`: the management screens filled from real-shaped gateway answers.
@@ -1397,6 +1446,15 @@ pub fn answer_artifact(
         Action::RevokeArtifactActions(id) => {
             send(Box::new(move |s| {
                 s.artifacts.approvals.remove(&id);
+            }));
+        }
+        Action::AllowApp { key, allowed } => {
+            send(Box::new(move |s| {
+                if allowed {
+                    s.app_approvals.insert(key);
+                } else {
+                    s.app_approvals.remove(&key);
+                }
             }));
         }
         Action::LoadArtifactActivity { .. } => {

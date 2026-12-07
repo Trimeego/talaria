@@ -90,6 +90,20 @@ pub struct Tool {
     /// like a background action (in the root, through direnv), with nothing read from it.
     #[serde(default)]
     pub running: Vec<String>,
+    /// Arguments after the program that start its MCP server on stdio (ADR 0021), run like a
+    /// background action. Empty: no server.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp: Vec<String>,
+    /// The server's MCP App to show as the tool's dashboard (`ui://…`); needs `mcp`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
+}
+
+impl Tool {
+    /// The dashboard's resource, when the tool has a server to read it from.
+    pub fn dashboard(&self) -> Option<&str> {
+        self.app.as_deref().filter(|_| !self.mcp.is_empty())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -141,6 +155,7 @@ impl Config {
                 .map(|a| &a.argv)
                 .chain(std::iter::once(&t.program.version))
                 .chain(std::iter::once(&t.running))
+                .chain(std::iter::once(&t.mcp))
                 .chain(t.program.build.iter().map(|b| &b.argv));
             for argv in argvs {
                 if argv.iter().any(|a| !clean(a)) {
@@ -150,6 +165,11 @@ impl Config {
             for a in &t.actions {
                 if !plain(&a.id) || !clean(&a.label) || a.argv.is_empty() {
                     return bad("an action without an id, label or command");
+                }
+            }
+            if let Some(app) = &t.app {
+                if t.mcp.is_empty() || !app.starts_with("ui://") || app.len() <= 5 || !clean(app) {
+                    return bad("an app that is not a ui:// resource of its MCP server");
                 }
             }
             if let Some(b) = &t.program.build {
@@ -244,25 +264,46 @@ pub fn background_line(
     root: &Path,
     direnv: Option<&Path>,
 ) -> Option<String> {
+    let (cd, run) = background_parts(program, argv, root, direnv)?;
+    Some(format!("{cd} && {run}"))
+}
+
+/// The line that starts a tool's MCP server (ADR 0021): a background line whose last step replaces
+/// the shell (`exec`), so the server is the process Talaria started and stops.
+pub fn server_line(
+    program: &Path,
+    argv: &[String],
+    root: &Path,
+    direnv: Option<&Path>,
+) -> Option<String> {
+    if argv.is_empty() {
+        return None;
+    }
+    let (cd, run) = background_parts(program, argv, root, direnv)?;
+    Some(format!("{cd} && exec {run}"))
+}
+
+fn background_parts(
+    program: &Path,
+    argv: &[String],
+    root: &Path,
+    direnv: Option<&Path>,
+) -> Option<(String, String)> {
     let line = command_line(program, argv)?;
     let r = root.to_str()?;
     if !root.is_absolute() || !clean(r) {
         return None;
     }
+    let cd = format!("cd {}", quote(r));
     match direnv {
         Some(d) if root.join(".envrc").exists() => {
             let d = d.to_str()?;
             if !Path::new(d).is_absolute() || !clean(d) {
                 return None;
             }
-            Some(format!(
-                "cd {} && {} exec {} {line}",
-                quote(r),
-                quote(d),
-                quote(r)
-            ))
+            Some((cd, format!("{} exec {} {line}", quote(d), quote(r))))
         }
-        _ => Some(format!("cd {} && {line}", quote(r))),
+        _ => Some((cd, line)),
     }
 }
 
@@ -559,6 +600,22 @@ mod tests {
     }
 
     #[test]
+    fn a_tool_may_name_its_mcp_server_and_app() {
+        let with = |extra: &str| {
+            Config::parse(&SAMPLE.replace(r#""actions": ["#, &format!("{extra} \"actions\": [")))
+        };
+        let c = with(r#""mcp": ["mcp", "--app"], "app": "ui://kiln/dashboard","#).unwrap();
+        let t = c.tool("devenv").unwrap();
+        assert_eq!(t.mcp, ["mcp", "--app"]);
+        assert_eq!(t.dashboard(), Some("ui://kiln/dashboard"));
+        // Older configs load as before; an app needs a server and a ui:// resource.
+        assert_eq!(Config::parse(SAMPLE).unwrap().tools[0].dashboard(), None);
+        assert!(with(r#""app": "ui://kiln/dashboard","#).is_err());
+        assert!(with(r#""mcp": ["mcp"], "app": "https://example.com","#).is_err());
+        assert!(with(r#""mcp": ["mc\np"],"#).is_err());
+    }
+
+    #[test]
     fn unsafe_configs_are_refused_without_echoing_them() {
         let bad = |from: &str, to: &str| Config::parse(&SAMPLE.replace(from, to)).unwrap_err();
         assert!(
@@ -636,6 +693,13 @@ mod tests {
         assert!(background_line(p, &["up".into()], &base, None)
             .unwrap()
             .starts_with("cd "));
+        // A server replaces the shell, through direnv when the root has one.
+        let server = server_line(p, &["mcp".into()], &base, Some(d)).unwrap();
+        assert!(
+            server.contains(" && exec '/opt/homebrew/bin/direnv' exec "),
+            "{server}"
+        );
+        assert_eq!(server_line(p, &[], &base, Some(d)), None);
         let _ = std::fs::remove_dir_all(&base);
     }
 

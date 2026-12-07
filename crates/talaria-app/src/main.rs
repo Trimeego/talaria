@@ -7,6 +7,7 @@ mod demo;
 mod install;
 #[cfg(target_os = "macos")]
 mod macos;
+mod mcp_app;
 mod peers;
 mod phone;
 #[cfg(target_os = "macos")]
@@ -110,7 +111,10 @@ fn main() {
         rt.spawn(async move {
             let mut rx: tokio::sync::mpsc::UnboundedReceiver<talaria_ui::Dispatch> = actions_rx;
             while let Some(d) = rx.recv().await {
-                if let Some(a) = demo::answer_artifact(d.action, &demo_ui) {
+                let Some(a) = mcp_app::handle(d.action, &demo_ui) else {
+                    continue;
+                };
+                if let Some(a) = demo::answer_artifact(a, &demo_ui) {
                     demo::answer_phone(a);
                 }
             }
@@ -126,6 +130,7 @@ fn main() {
             // Quitting exits without dropping running tasks: stop an install's step here.
             cx.on_app_quit(|_| {
                 install::stop_running();
+                mcp_app::stop_all();
                 async {}
             })
             .detach();
@@ -318,6 +323,11 @@ fn main() {
                                 apply(&mut m.phone);
                                 cx.notify();
                             }
+                            backend::UiUpdate::Apps(apply) => {
+                                apply(&mut m.apps);
+                                cx.notify();
+                            }
+                            backend::UiUpdate::ShowApp(shown) => m.show_app(shown, cx),
                             backend::UiUpdate::Peers(apply) => {
                                 apply(&mut m.peers);
                                 m.sync_panes();

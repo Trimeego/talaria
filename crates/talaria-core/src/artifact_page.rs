@@ -31,7 +31,7 @@ pub fn data_literal(json: &str) -> String {
 }
 
 /// The length of a leading BOM, whitespace and `<!doctype …>`, if the page starts with one.
-fn doctype_end(html: &str) -> usize {
+pub(crate) fn doctype_end(html: &str) -> usize {
     let start = html.len()
         - html
             .trim_start_matches(['\u{feff}', ' ', '\t', '\r', '\n'])

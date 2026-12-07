@@ -64,7 +64,7 @@ pub(super) fn kind_icon(kind: Kind) -> &'static str {
     }
 }
 
-fn header_button(
+pub(super) fn header_button(
     id: impl Into<SharedString>,
     name: &'static str,
     on: bool,
@@ -115,6 +115,8 @@ impl Root {
             || self.project_appearance.is_some()
             || self.artifact_ask.is_some()
             || self.artifact_activity
+            || self.app_ask.is_some()
+            || self.app_activity
         // Not `picker_for`: a model picker is drawn in its own session, never over an artifact, and one left
         // open there kept every artifact blank.
     }
@@ -564,7 +566,10 @@ impl Root {
 
 /// `TALARIA_DEMO_WEBCHECK=<dir>` (with `TALARIA_DEMO_ARTIFACT`): four seconds after the demo page
 /// shows, write what WebKit drew. True while still waiting (keep painting).
-fn demo_check(pane: &Rc<std::cell::RefCell<web_view::WebPane>>, window: &gpui::Window) -> bool {
+pub(super) fn demo_check(
+    pane: &Rc<std::cell::RefCell<web_view::WebPane>>,
+    window: &gpui::Window,
+) -> bool {
     thread_local! {
         static STARTED: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
         static DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -574,8 +579,10 @@ fn demo_check(pane: &Rc<std::cell::RefCell<web_view::WebPane>>, window: &gpui::W
         return false;
     };
     // Demo windows only: the check writes the page's text to disk.
-    if std::env::var_os("TALARIA_DEMO").is_none()
-        || std::env::var_os("TALARIA_DEMO_ARTIFACT").is_none()
+    let demo = std::env::var("TALARIA_DEMO").ok();
+    if demo.is_none()
+        || (std::env::var_os("TALARIA_DEMO_ARTIFACT").is_none()
+            && demo.as_deref() != Some("mcp-app"))
         || DONE.with(|d| d.get())
     {
         return false;
