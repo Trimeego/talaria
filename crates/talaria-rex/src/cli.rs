@@ -47,6 +47,17 @@ impl Rex {
         Self { bin: bin.into() }
     }
 
+    /// Whether an error only says the Rex server is not running (reads never start it): then there
+    /// are simply no Rex terminals, which is not worth an error. Rex has worded it "not running",
+    /// "no Rex server is running at …" and a refused connection.
+    pub fn not_running(error: &str) -> bool {
+        let e = error.to_ascii_lowercase();
+        e.contains("not running")
+            || e.contains("no rex server")
+            || e.contains("autostart is disabled")
+            || e.contains("connect")
+    }
+
     /// A `rex` call that never starts a Rex server: reading must not launch Rex for the user.
     fn command(&self, args: &[&str]) -> Command {
         let mut c = self.command_starting(args);
@@ -336,6 +347,16 @@ fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rex_server_that_is_not_running_is_recognised_however_rex_words_it() {
+        assert!(Rex::not_running(
+            "no Rex server is running at /tmp/rex/server.sock, and autostart is disabled"
+        ));
+        assert!(Rex::not_running("Rex is not running"));
+        assert!(Rex::not_running("could not connect to the server"));
+        assert!(!Rex::not_running("no such session: work"));
+    }
 
     /// A stand-in `rex` answering the calls `list` makes, shaped like real output.
     fn fake_rex(dir: &Path) -> Rex {

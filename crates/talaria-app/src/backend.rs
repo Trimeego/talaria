@@ -1039,12 +1039,15 @@ fn start_rex(ui: UnboundedSender<UiUpdate>, sessions: std::collections::BTreeMap
                     ts = fresh.clone();
                     send(Box::new(move |v| v.set(fresh)));
                 }
+                // Rex not running: no Rex terminals, and nothing wrong (it is optional).
+                Err(e) if talaria_rex::cli::Rex::not_running(&e) => {
+                    ts = talaria_rex::Terminals::default();
+                    send(Box::new(move |v| {
+                        v.available = Some(true);
+                        v.set(talaria_rex::Terminals::default());
+                    }));
+                }
                 Err(e) => {
-                    let e = if e.contains("not running") || e.contains("connect") {
-                        "Rex is not running.".to_owned()
-                    } else {
-                        e
-                    };
                     send(Box::new(move |v| {
                         v.available = Some(true);
                         v.error = Some(e);

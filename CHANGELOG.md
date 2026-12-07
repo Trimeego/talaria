@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+### Fixed
+
+- **No more Rex error under every project when Rex is closed.** Rex is optional: when it is not running, Talaria simply lists no Rex terminals. <!-- terminal -->
+
 ## 0.1.22 · 2026-12-07
 
 See which session you are in, and when AI really changes an artifact.
