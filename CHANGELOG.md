@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+## 0.1.24 · 2026-12-07
+
+Schedules in plain words, Tab between form fields, and long prompts that scroll as you type.
+
 ### Better
 
 - **Schedules in your own words.** A scheduled task's schedule can be written the way you would say it, such as "Thursdays at 10:00am" or "mondays and fridays at 5:30pm". When Hermes does not understand one, Talaria asks your default model to turn it into a schedule and tells you what it became. <!-- clock -->
