@@ -18,6 +18,11 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 ### Better
 
 - **Schedules in your own words.** A scheduled task's schedule can be written the way you would say it, such as "Thursdays at 10:00am" or "mondays and fridays at 5:30pm". When Hermes does not understand one, Talaria asks your default model to turn it into a schedule and tells you what it became. <!-- clock -->
+- **Tab through forms.** In forms with several fields, such as a new scheduled task, a custom endpoint, adding a machine or an MCP server's settings, Tab moves to the next field and Shift-Tab to the one before, the prompt box included. The form scrolls to show the field you land on. <!-- settings -->
+
+### Fixed
+
+- **Long prompts scroll as you type.** A text box with more lines than it can show, like a scheduled task's prompt, now scrolls to keep what you are typing in sight. <!-- clock -->
 
 ## 0.1.23 · 2026-12-07
 

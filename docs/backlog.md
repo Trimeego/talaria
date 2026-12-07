@@ -76,6 +76,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Tab and Shift-Tab between a form's fields, and text boxes that keep the caret in sight (requested 2026-12-07): scheduled task, custom endpoint, add a machine and MCP settings forms (`Root::step_form`, `talaria_core::forms`, no wrap; the form scrolls to the field); the scheduled task prompt and every other tall text box scroll as you type. `TALARIA_DEMO_LONG_PROMPT=1`, `TALARIA_DEMO_FOCUS=<n>[,-<m>]`.
 - Your own order inside a project (requested 2026-12-07, ADR 0010 amendment): sessions and terminals of a lane move with Move up / Move down in their ⋯ menu or by dragging; saved per profile by lane (`talaria_core::row_order`), new rows first.
 - Rename from the sidebar (requested 2026-12-07): Rename is first in every session, terminal and Claude Code row's ⋯ menu, an inline field in the row; a session goes through `session.mutate` as from its header, a terminal's name is Talaria's own (`RexView::names`, saved as `terminal_names`), shown in the sidebar, the pane header, notifications, the menu bar and on the phone.
 - Pictures go with the message and Markdown everywhere (requested 2026-12-06): staged images are named in

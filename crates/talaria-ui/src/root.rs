@@ -112,6 +112,9 @@ pub struct Root {
     col_w: Option<gpui::Pixels>,
     /// The management screens' scroll area, and their reading column's width from it (as `col_w`).
     manage_scroll: gpui::ScrollHandle,
+    /// The scheduled task and custom endpoint sheets' scrolling, so Tab can bring a field into view.
+    cron_scroll: gpui::ScrollHandle,
+    ep_scroll: gpui::ScrollHandle,
     manage_col_w: Option<gpui::Pixels>,
     /// Talaria's own terminals that have been shown, by block id; each stays attached while the app runs.
     terminal_views: std::collections::HashMap<String, Entity<crate::terminal_view::TerminalView>>,
@@ -402,6 +405,21 @@ pub fn open_main_window(
     }
 }
 
+/// Presses Tab (`true`) or Shift-Tab (`false`) for each of `keys`, a frame apart: gpui sends an
+/// action to what had the keyboard when it was asked, so each press waits for the one before it to
+/// have moved the keyboard (demo only).
+fn press_tabs(mut keys: Vec<bool>, window: &mut Window, cx: &mut App) {
+    if keys.is_empty() {
+        return;
+    }
+    if keys.remove(0) {
+        window.dispatch_action(Box::new(crate::actions::Tab), cx);
+    } else {
+        window.dispatch_action(Box::new(crate::actions::TabPrev), cx);
+    }
+    window.on_next_frame(move |window, cx| press_tabs(keys, window, cx));
+}
+
 /// What a sidebar row's name field renames.
 #[derive(Debug, Clone)]
 enum RowName {
@@ -412,6 +430,86 @@ enum RowName {
 }
 
 impl Root {
+    /// The forms with more than one field, each in its fields' order with the scrolling it sits in.
+    /// A box belongs to at most one, and only the form the focused box is in matters, so a closed
+    /// form listed here is harmless.
+    fn forms(&self) -> Vec<(Vec<Entity<Composer>>, gpui::ScrollHandle)> {
+        let mut forms = vec![
+            (
+                vec![
+                    self.cron_name.clone(),
+                    self.cron_schedule.clone(),
+                    self.cron_prompt.clone(),
+                    self.cron_folder.clone(),
+                ],
+                self.cron_scroll.clone(),
+            ),
+            (
+                vec![
+                    self.ep_name.clone(),
+                    self.ep_url.clone(),
+                    self.ep_key.clone(),
+                    self.ep_model.clone(),
+                ],
+                self.ep_scroll.clone(),
+            ),
+            (
+                vec![
+                    self.machine_name.clone(),
+                    self.machine_alias.clone(),
+                    self.machine_hermes.clone(),
+                    self.machine_home.clone(),
+                ],
+                self.manage_scroll.clone(),
+            ),
+        ];
+        if let Some((_, fields)) = &self.mcp_adding {
+            forms.push((
+                fields.iter().map(|(_, f)| f.clone()).collect(),
+                self.manage_scroll.clone(),
+            ));
+        }
+        forms
+    }
+
+    /// Tab (`back == false`) or Shift-Tab in a form's field: the keyboard goes to the next or the
+    /// previous field (`talaria_core::forms::step`), and at either end stays put. Outside a form,
+    /// or with a completion menu or an input method's composition open, the field handles the key.
+    fn step_form(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        for (form, scroll) in self.forms() {
+            let Some(at) = form.iter().position(|f| f.read(cx).is_focused(window)) else {
+                continue;
+            };
+            let field = form[at].read(cx);
+            if field.menu_open() || field.composing() {
+                return;
+            }
+            if let Some(to) = talaria_core::forms::step(form.len(), at, back) {
+                let field = form[to].read(cx);
+                field.focus(window);
+                // Bring the field, with its label above it, into view.
+                let (f, view) = (field.drawn_bounds(), scroll.bounds());
+                if view.size.height > px(0.) && f.size.height > px(0.) {
+                    let offset = scroll.offset().y;
+                    let top = f.top() - view.top() - offset;
+                    let y = talaria_core::forms::reveal(
+                        (
+                            f32::from(top - px(28.)),
+                            f32::from(top + f.size.height + px(8.)),
+                        ),
+                        f32::from(view.size.height),
+                        f32::from(offset),
+                        f32::from(scroll.max_offset().height),
+                    );
+                    scroll.set_offset(gpui::point(scroll.offset().x, px(y)));
+                }
+                cx.notify();
+            }
+            cx.stop_propagation();
+            return;
+        }
+    }
+
     pub fn new(model: Entity<Model>, cx: &mut Context<Self>) -> Self {
         let composer =
             cx.new(|cx| Composer::new(cx, "Message Hermes. Enter sends; Shift+Enter adds a line."));
@@ -823,6 +921,8 @@ impl Root {
             about: demo.as_deref() == Some("about"),
             col_w: None,
             manage_scroll: gpui::ScrollHandle::new(),
+            cron_scroll: gpui::ScrollHandle::new(),
+            ep_scroll: gpui::ScrollHandle::new(),
             manage_col_w: None,
             composer,
             rename_box,
@@ -1439,7 +1539,10 @@ impl Root {
                             cx.new(|cx| Composer::new(cx, &hint).secret()),
                         )
                     })
-                    .collect();
+                    .collect::<McpFields>();
+                if let Some((_, first)) = fields.first() {
+                    self.demo_form_focus(first.clone(), window);
+                }
                 self.mcp_adding = Some((e.name.clone(), fields));
             }
             return;
@@ -1456,6 +1559,7 @@ impl Root {
             };
             self.demo_sheet_done = true;
             self.open_endpoint_sheet(first.as_ref().filter(|_| edit), window, cx);
+            self.demo_form_focus(self.ep_name.clone(), window);
             return;
         }
         let job = match &self.model.read(cx).state.manage.cron {
@@ -1473,6 +1577,39 @@ impl Root {
             "new" => self.apply_cron_preset_demo(cx),
             _ => {}
         }
+        // `TALARIA_DEMO_LONG_PROMPT=1`: a prompt taller than its box, the caret at its end.
+        if std::env::var_os("TALARIA_DEMO_LONG_PROMPT").is_some() {
+            let long: String = (1..=24)
+                .map(|i| {
+                    format!(
+                        "{i}. Step {i} of the morning summary: check it and note what changed.\n"
+                    )
+                })
+                .collect();
+            self.cron_prompt
+                .update(cx, |c, cx| c.set_text(long.trim_end(), cx));
+        }
+        self.demo_form_focus(self.cron_name.clone(), window);
+    }
+
+    /// `TALARIA_DEMO_FOCUS=<n>[,-<m>]`: the form's first field takes the keyboard, then Tab is
+    /// pressed `n` times (and Shift-Tab `m` times) through the real key path (`Root::step_form`),
+    /// for screenshots of where it lands.
+    fn demo_form_focus(&self, first: Entity<Composer>, window: &mut Window) {
+        let Ok(spec) = std::env::var("TALARIA_DEMO_FOCUS") else {
+            return;
+        };
+        let keys: Vec<bool> = spec
+            .split(',')
+            .filter_map(|n| n.trim().parse::<i32>().ok())
+            .flat_map(|n| std::iter::repeat_n(n > 0, n.unsigned_abs() as usize))
+            .collect();
+        // Two frames: the sheet is drawn once before its fields can take the keyboard and keys.
+        window.on_next_frame(move |window, cx| {
+            first.read(cx).focus(window);
+            window.refresh();
+            window.on_next_frame(move |window, cx| press_tabs(keys, window, cx));
+        });
     }
 
     /// Shows a message for a few seconds; a newer one replaces it.
@@ -3758,6 +3895,15 @@ impl gpui::Render for Root {
             .size_full()
             .on_key_down(
                 cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| this.on_shortcut(ev, cx)),
+            )
+            // Tab and Shift-Tab move between a form's fields, before the field itself sees them.
+            .capture_action(cx.listener(|this, _: &crate::actions::Tab, window, cx| {
+                this.step_form(false, window, cx)
+            }))
+            .capture_action(
+                cx.listener(|this, _: &crate::actions::TabPrev, window, cx| {
+                    this.step_form(true, window, cx)
+                }),
             )
             .on_action(cx.listener(|this, _: &crate::actions::NewSession, _, cx| {
                 let m = this.model.read(cx);

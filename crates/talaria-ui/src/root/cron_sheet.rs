@@ -435,6 +435,7 @@ impl Root {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.cron_scroll)
                     .px_5()
                     .py_4()
                     .child(body),

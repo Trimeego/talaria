@@ -73,6 +73,7 @@ actions!(
         Redo,
         Submit,
         Tab,
+        TabPrev,
         Newline,
         Interrupt,
     ]
@@ -120,6 +121,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-shift-z", Redo, c),
         KeyBinding::new("enter", Submit, c),
         KeyBinding::new("tab", Tab, c),
+        KeyBinding::new("shift-tab", TabPrev, c),
         KeyBinding::new("shift-enter", Newline, c),
         KeyBinding::new("escape", Interrupt, c),
         // transcript text (select_text)

@@ -8,8 +8,8 @@ use gpui::{
     div, fill, point, prelude::*, px, relative, size, App, AvailableSpace, Bounds, ClipboardItem,
     Context, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter,
     FocusHandle, Focusable, GlobalElementId, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, ShapedLine, SharedString, Style, TextRun, UTF16Selection,
-    UnderlineStyle, Window, WrappedLine,
+    MouseUpEvent, Pixels, Point, ScrollHandle, ShapedLine, SharedString, Style, TextRun,
+    UTF16Selection, UnderlineStyle, Window, WrappedLine,
 };
 use talaria_core::editor::Editor;
 
@@ -29,6 +29,11 @@ pub struct Composer {
     secret: bool,
     /// Return adds a line instead of submitting (a scheduled task's prompt).
     multiline: bool,
+    /// The box's own scrolling, once the text is taller than it.
+    scroll: ScrollHandle,
+    /// The caret moved or the text changed: the next layout scrolls the caret into sight. Left
+    /// alone otherwise, so the trackpad can scroll away from the caret.
+    reveal: bool,
 }
 
 pub enum ComposerEvent {
@@ -107,6 +112,8 @@ impl Composer {
             menu: false,
             secret: false,
             multiline: false,
+            scroll: ScrollHandle::new(),
+            reveal: false,
         }
     }
 
@@ -139,6 +146,21 @@ impl Composer {
         self.menu
     }
 
+    /// Whether this box has the keyboard.
+    pub fn is_focused(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+    }
+
+    /// Where the box was drawn last frame, in window coordinates.
+    pub fn drawn_bounds(&self) -> Bounds<Pixels> {
+        self.scroll.bounds()
+    }
+
+    /// An input method is composing text in this box (its keys are the input method's).
+    pub fn composing(&self) -> bool {
+        self.ed.marked().is_some()
+    }
+
     pub fn focus(&self, window: &mut Window) {
         window.focus(&self.focus);
         crate::web_view::take_keyboard(window);
@@ -151,6 +173,7 @@ impl Composer {
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.ed.reset(text);
         self.goal_x = None;
+        self.reveal = true;
         cx.notify();
     }
 
@@ -174,6 +197,7 @@ impl Composer {
 
     fn touched(&mut self, cx: &mut Context<Self>) {
         self.goal_x = None;
+        self.reveal = true;
         cx.emit(ComposerEvent::Changed(self.ed.text().to_owned()));
         cx.notify();
     }
@@ -192,6 +216,7 @@ impl Composer {
             layout.index_for_point(layout.origin + point(goal, target_y), self.ed.text().len())
         };
         self.ed.move_to(to, extend);
+        self.reveal = true;
         cx.notify();
     }
 
@@ -282,11 +307,15 @@ impl Composer {
         }
         self.vertical(1, false, cx);
     }
+    /// Tab accepts an open menu. In a form, the form moves to the next field before this runs
+    /// (`Root::step_form`); otherwise Tab does nothing (it never types a tab).
     fn tab(&mut self, _: &a::Tab, _: &mut Window, cx: &mut Context<Self>) {
-        if self.menu {
+        if self.menu && self.ed.marked().is_none() {
             cx.emit(ComposerEvent::MenuAccept);
         }
     }
+    /// Shift-Tab: only a form uses it (to go back a field); here it is kept from typing anything.
+    fn tab_prev(&mut self, _: &a::TabPrev, _: &mut Window, _: &mut Context<Self>) {}
     fn select_up(&mut self, _: &a::SelectUp, _: &mut Window, cx: &mut Context<Self>) {
         self.vertical(-1, true, cx);
     }
@@ -484,6 +513,7 @@ impl gpui::Render for Composer {
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
             .on_action(cx.listener(Self::tab))
+            .on_action(cx.listener(Self::tab_prev))
             .on_action(cx.listener(Self::submit))
             .on_action(cx.listener(Self::interrupt))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
@@ -493,6 +523,7 @@ impl gpui::Render for Composer {
             .w_full()
             .max_h_40()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .px_3()
             .py_2()
             .rounded_md()
@@ -516,6 +547,9 @@ struct Prepaint {
     selection: Vec<Bounds<Pixels>>,
     caret: Option<Bounds<Pixels>>,
     placeholder: bool,
+    /// How far this frame drew the text from where its parent laid it out: the scroll that brought
+    /// the caret into sight, which the parent only applies from the next frame.
+    shift: Pixels,
 }
 
 fn runs_for(
@@ -625,11 +659,12 @@ impl Element for TextArea {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
+        laid_out: Bounds<Pixels>,
         _: &mut (),
         window: &mut Window,
         cx: &mut App,
     ) -> Prepaint {
+        let mut bounds = laid_out;
         let c = self.composer.read(cx);
         let placeholder = c.ed.is_empty();
         let text: SharedString = if placeholder {
@@ -664,12 +699,38 @@ impl Element for TextArea {
             starts.push(at);
             at += l.len() + 1;
         }
-        let layout = Layout {
+        let mut layout = Layout {
             lines,
             starts,
             origin: bounds.origin,
             line_height,
         };
+
+        // Keep the caret in sight once the text is taller than the box, only after the caret moved
+        // or the text changed, so the trackpad can still scroll elsewhere. The parent laid this
+        // frame out at the old offset, so this frame draws shifted by the difference itself.
+        let mut shift = px(0.);
+        if c.reveal {
+            let view = c.scroll.bounds();
+            let offset = c.scroll.offset().y;
+            if !placeholder && view.size.height > px(0.) {
+                let head = layout.point_for_index(c.ed.head()).y;
+                // The padding above the text, kept below it too.
+                let pad = (bounds.origin.y - offset - view.origin.y).max(px(0.));
+                let to = talaria_core::forms::reveal(
+                    (f32::from(head), f32::from(head + line_height)),
+                    f32::from(view.size.height - pad * 2.),
+                    f32::from(offset),
+                    f32::from(c.scroll.max_offset().height),
+                );
+                shift = px(to) - offset;
+                if shift != px(0.) {
+                    c.scroll.set_offset(point(c.scroll.offset().x, px(to)));
+                    bounds.origin.y += shift;
+                    layout.origin.y += shift;
+                }
+            }
+        }
 
         let sel = c.ed.selection();
         let mut selection = Vec::new();
@@ -724,12 +785,16 @@ impl Element for TextArea {
             }
         }
         let lines_out: Vec<WrappedLine> = layout.lines.clone();
-        self.composer.update(cx, |c, _| c.layout = Some(layout));
+        self.composer.update(cx, |c, _| {
+            c.layout = Some(layout);
+            c.reveal = false;
+        });
         Prepaint {
             lines: lines_out,
             selection,
             caret,
             placeholder,
+            shift,
         }
     }
 
@@ -737,12 +802,14 @@ impl Element for TextArea {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&gpui::InspectorElementId>,
-        bounds: Bounds<Pixels>,
+        laid_out: Bounds<Pixels>,
         _: &mut (),
         pre: &mut Prepaint,
         window: &mut Window,
         cx: &mut App,
     ) {
+        let mut bounds = laid_out;
+        bounds.origin.y += pre.shift;
         let focus = self.composer.read(cx).focus.clone();
         window.handle_input(
             &focus,

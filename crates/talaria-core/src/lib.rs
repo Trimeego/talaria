@@ -14,6 +14,7 @@ pub mod custom_endpoints;
 pub use talaria_gateway::attach::is_plain_profile_name;
 pub mod changelog;
 pub mod editor;
+pub mod forms;
 pub mod guide;
 pub mod hermes_install;
 pub mod highlight;
