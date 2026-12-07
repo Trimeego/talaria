@@ -224,6 +224,10 @@ pub struct Root {
     project_appearance: Option<String>,
     project_renaming: Option<talaria_core::projects::ProjectSummary>,
     project_name_box: Entity<Composer>,
+    /// The sidebar row being renamed from its ⋯ menu: its menu key (a session listed twice shows
+    /// one field) and what it names.
+    row_renaming: Option<(String, RowName)>,
+    row_name_box: Entity<Composer>,
     lane_form: Option<LaneForm>,
     /// The provider whose API key field is open on the Providers screen.
     provider_key_for: Option<String>,
@@ -393,12 +397,39 @@ pub fn open_main_window(
     }
 }
 
+/// What a sidebar row's name field renames.
+#[derive(Debug, Clone)]
+enum RowName {
+    /// A Hermes session, with the title it had (unchanged is not sent).
+    Session { id: String, title: String },
+    /// A terminal, with the name its program gives it (typing that back clears the user's name).
+    Terminal { block: String, own: String },
+}
+
 impl Root {
     pub fn new(model: Entity<Model>, cx: &mut Context<Self>) -> Self {
         let composer =
             cx.new(|cx| Composer::new(cx, "Message Hermes. Enter sends; Shift+Enter adds a line."));
         let rename_box = cx.new(|cx| Composer::new(cx, "Session name"));
         let project_name_box = cx.new(|cx| Composer::new(cx, "Project name"));
+        let row_name_box = cx.new(|cx| Composer::new(cx, "Name"));
+        // `TALARIA_DEMO_RENAME=<session or terminal block id>` opens that row's name field, for
+        // screenshots.
+        let demo_rename = std::env::var("TALARIA_DEMO_RENAME").ok().map(|id| {
+            row_name_box.update(cx, |c, cx| c.set_text("Build server", cx));
+            let target = if id.contains(':') {
+                RowName::Terminal {
+                    block: id.clone(),
+                    own: String::new(),
+                }
+            } else {
+                RowName::Session {
+                    id: id.clone(),
+                    title: String::new(),
+                }
+            };
+            (format!("demo:{id}"), target)
+        });
         let lane_branch_box = cx.new(|cx| Composer::new(cx, "Branch, e.g. feature/retry"));
         let provider_key_box = cx.new(|cx| Composer::new(cx, "Paste the API key").secret());
         let provider_filter_box = cx.new(|cx| Composer::new(cx, "Name, e.g. openai"));
@@ -614,6 +645,39 @@ impl Root {
                 _ => {}
             },
         ));
+        subs.push(
+            cx.subscribe(&row_name_box, |this, name_box, ev: &ComposerEvent, cx| {
+                let typed = match ev {
+                    ComposerEvent::Submit(text) => Some(text.clone()),
+                    ComposerEvent::Interrupt => None,
+                    _ => return,
+                };
+                if let (Some((_, target)), Some(typed)) = (this.row_renaming.take(), typed) {
+                    match target {
+                        RowName::Session { id, title } => {
+                            let typed = typed.split_whitespace().collect::<Vec<_>>().join(" ");
+                            if !typed.is_empty() && typed != title {
+                                this.model.read(cx).dispatch(Action::Rename {
+                                    session_id: id,
+                                    title: typed,
+                                });
+                            }
+                        }
+                        // Nothing typed, or the program's own name: the terminal keeps following
+                        // what the program calls itself.
+                        RowName::Terminal { block, own } => {
+                            let name =
+                                talaria_core::terminals::clean_name(&typed).filter(|n| *n != own);
+                            this.model
+                                .update(cx, |m, cx| m.rename_terminal(&block, name, cx));
+                        }
+                    }
+                }
+                this.row_renaming = None;
+                name_box.update(cx, |c, cx| c.clear(cx));
+                cx.notify();
+            }),
+        );
         subs.push(cx.subscribe(
             &project_name_box,
             |this, name_box, ev: &ComposerEvent, cx| {
@@ -758,6 +822,8 @@ impl Root {
             composer,
             rename_box,
             project_name_box,
+            row_renaming: demo_rename,
+            row_name_box,
             // `TALARIA_DEMO_MENU=project` opens the first demo project's editor, for screenshots;
             // `TALARIA_DEMO_MENU=folder` the demo folder group's.
             project_menu: match std::env::var("TALARIA_DEMO_MENU").as_deref() {
@@ -1077,6 +1143,46 @@ impl Root {
                 .children(rows)
                 .into_any_element(),
         )
+    }
+
+    /// Opens the name field on a sidebar row (from its ⋯ menu), holding `current`.
+    fn start_row_rename(
+        &mut self,
+        menu_key: String,
+        target: RowName,
+        current: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.session_menu_open = None;
+        self.confirm_delete = None;
+        self.confirm_end = None;
+        self.buddy_pick = None;
+        self.row_renaming = Some((menu_key, target));
+        self.row_name_box.update(cx, |c, cx| {
+            c.set_text(current, cx);
+            c.focus(window);
+        });
+        cx.notify();
+    }
+
+    /// The name field of the row being renamed, when `menu_key` is that row. A click in it stays
+    /// in it (the row would open its session or terminal).
+    fn row_name_field(&self, menu_key: &str) -> Option<gpui::AnyElement> {
+        let renaming = self.row_renaming.as_ref()?;
+        let demo = renaming
+            .0
+            .strip_prefix("demo:")
+            .is_some_and(|id| menu_key.ends_with(&format!("-{id}")));
+        (renaming.0 == menu_key || demo).then(|| {
+            div()
+                .id("row-name-field")
+                .w_full()
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, _, cx| cx.stop_propagation())
+                .child(self.row_name_box.clone())
+                .into_any_element()
+        })
     }
 
     fn start_rename(

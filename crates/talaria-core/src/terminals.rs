@@ -76,6 +76,9 @@ pub struct RexView {
     pub pane_error: Option<String>,
     /// The Rex session each project's new terminals open in, by [`session_key`].
     pub sessions: std::collections::BTreeMap<String, String>,
+    /// The names the user gave terminals, by block id (saved by Talaria; Rex and the host never
+    /// see them). One wins over the program's own name everywhere the terminal is named.
+    pub names: std::collections::BTreeMap<String, String>,
     /// Per terminal, the report time of a `done` the user has seen.
     seen: HashMap<String, String>,
     primed: bool,
@@ -126,6 +129,22 @@ impl RexView {
 
     pub fn get(&self, block: &str) -> Option<&Terminal> {
         self.terminals.list.iter().find(|t| t.block_id == block)
+    }
+
+    /// Gives a terminal the user's name, or with None its own back; true when that changed.
+    pub fn set_name(&mut self, block: &str, name: Option<String>) -> bool {
+        match name {
+            Some(n) => self.names.insert(block.to_owned(), n.clone()) != Some(n),
+            None => self.names.remove(block).is_some(),
+        }
+    }
+
+    /// The name to show for `t`: the user's, else [`display_name`].
+    pub fn name_of(&self, t: &Terminal) -> String {
+        self.names
+            .get(&t.block_id)
+            .cloned()
+            .unwrap_or_else(|| display_name(t))
     }
 
     /// Opening a terminal from Talaria counts as seeing what it finished.
@@ -230,7 +249,24 @@ pub fn session_key(profile: &str, p: &ProjectSummary) -> Option<String> {
     Some(format!("{profile}\n{folder}"))
 }
 
-/// The name to show for a terminal: Claude Code by its name, otherwise what Rex calls it.
+/// The longest name a user may give a terminal, in characters.
+pub const NAME_MAX: usize = 64;
+
+/// A name the user typed for a terminal, made plain: runs of spaces become one, control characters
+/// go, and it is cut to [`NAME_MAX`]. None when nothing is left (the terminal goes back to its own
+/// name).
+pub fn clean_name(typed: &str) -> Option<String> {
+    let words: Vec<&str> = typed
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let joined: String = words.join(" ").chars().take(NAME_MAX).collect();
+    let name = joined.trim_end().to_owned();
+    (!name.is_empty()).then_some(name)
+}
+
+/// The name a terminal calls itself: Claude Code by its name, otherwise what Rex calls it. Use
+/// [`RexView::name_of`] to show one, so the user's name wins.
 pub fn display_name(t: &Terminal) -> String {
     match t.display_name().as_str() {
         "claude-code" | "claude" => "Claude Code".to_owned(),
@@ -244,6 +280,30 @@ pub fn display_name(t: &Terminal) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_users_name_is_plain_and_wins_over_the_programs() {
+        assert_eq!(
+            clean_name("  build \t  logs\n"),
+            Some("build logs".to_owned())
+        );
+        assert_eq!(clean_name("a\u{7}b"), Some("a b".to_owned()));
+        assert_eq!(clean_name(" \t "), None);
+        assert_eq!(
+            clean_name(&"é".repeat(90)).unwrap().chars().count(),
+            NAME_MAX
+        );
+        let mut v = RexView::default();
+        let t = Terminal::new("talaria:a-1", "s");
+        assert_eq!(v.name_of(&t), "Terminal");
+        assert!(v.set_name("talaria:a-1", Some("Server".into())));
+        assert!(!v.set_name("talaria:a-1", Some("Server".into())));
+        assert_eq!(v.name_of(&t), "Server");
+        assert_eq!(display_name(&t), "Terminal");
+        assert!(v.set_name("talaria:a-1", None));
+        assert!(!v.set_name("talaria:a-1", None));
+        assert_eq!(v.name_of(&t), "Terminal");
+    }
 
     #[test]
     fn rex_and_embedded_lists_replace_only_their_own_and_the_setting_picks_a_backend() {

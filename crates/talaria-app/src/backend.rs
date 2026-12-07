@@ -51,6 +51,8 @@ pub enum UiUpdate {
     EditorNote(String),
     /// The saved pane layouts of Talaria's terminals, at launch.
     Panes(std::collections::BTreeMap<String, talaria_core::panes::PaneTree>),
+    /// The names the user gave terminals, at launch.
+    TerminalNames(std::collections::BTreeMap<String, String>),
     /// The SSH remotes, and the hosts `~/.ssh/config` names (suggestions for adding one).
     Machines(Vec<SshHost>, Vec<String>),
     /// Show this profile (restored from the last run).
@@ -126,6 +128,7 @@ enum PersistMsg {
     ToolPins(std::collections::BTreeMap<String, String>),
     Editor(Option<std::path::PathBuf>),
     Panes(std::collections::BTreeMap<String, talaria_core::panes::PaneTree>),
+    TerminalNames(std::collections::BTreeMap<String, String>),
 }
 
 static PERSIST: std::sync::OnceLock<UnboundedSender<PersistMsg>> = std::sync::OnceLock::new();
@@ -519,6 +522,8 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
     load_tools(&ui, &tool_pins);
     let mut terminal_panes = saved.terminal_panes.clone();
     let _ = ui.send(UiUpdate::Panes(terminal_panes.clone()));
+    let mut terminal_names = saved.terminal_names.clone();
+    let _ = ui.send(UiUpdate::TerminalNames(terminal_names.clone()));
     start_rex(ui.clone(), saved.rex_sessions.clone());
     start_embedded(ui.clone());
     crate::buddy::start(&ui);
@@ -546,6 +551,7 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                     PersistMsg::ToolPins(p) => tool_pins = p,
                     PersistMsg::Editor(p) => editor = p,
                     PersistMsg::Panes(p) => terminal_panes = p,
+                    PersistMsg::TerminalNames(n) => terminal_names = n,
                 }
             }
             let mut merged = Persisted {
@@ -554,6 +560,7 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 rex_sessions: rex_sessions.clone(),
                 model_icons: model_icons.clone(),
                 terminal_panes: terminal_panes.clone(),
+                terminal_names: terminal_names.clone(),
                 tool_pins: tool_pins.clone(),
                 editor: editor.clone(),
                 ..Persisted::default()
@@ -873,6 +880,12 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
             Action::SetPanes(p) => {
                 if let Some(tx) = PERSIST.get() {
                     let _ = tx.send(PersistMsg::Panes(p));
+                }
+                continue;
+            }
+            Action::SetTerminalNames(n) => {
+                if let Some(tx) = PERSIST.get() {
+                    let _ = tx.send(PersistMsg::TerminalNames(n));
                 }
                 continue;
             }
@@ -2874,6 +2887,7 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         | Action::CloseTerminal(_)
         | Action::SplitTerminal { .. }
         | Action::SetPanes(_)
+        | Action::SetTerminalNames(_)
         | Action::FocusTerminal(_) => {}
         Action::RefreshList => refresh_list(sup, &ui).await,
         Action::SaveState => persist(&ui),

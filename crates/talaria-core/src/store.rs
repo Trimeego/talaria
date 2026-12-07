@@ -141,6 +141,9 @@ pub struct Persisted {
     /// How each of Talaria's own terminals lays out its panes, by block id (ADR 0012).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub terminal_panes: BTreeMap<String, crate::panes::PaneTree>,
+    /// The names the user gave terminals, by block id (`RexView::names`).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub terminal_names: BTreeMap<String, String>,
     /// The program each project tool is called by, by tool id (ADR 0015): the user's choice.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tool_pins: BTreeMap<String, String>,

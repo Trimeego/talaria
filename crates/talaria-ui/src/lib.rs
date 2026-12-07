@@ -459,6 +459,8 @@ pub enum Action {
     },
     /// Save the pane layouts of Talaria's terminals.
     SetPanes(std::collections::BTreeMap<String, talaria_core::panes::PaneTree>),
+    /// Save the names the user gave terminals (`RexView::names`).
+    SetTerminalNames(std::collections::BTreeMap<String, String>),
     Interrupt {
         session_id: String,
         execution_generation: i64,
@@ -744,8 +746,21 @@ impl Model {
     pub fn end_terminal(&mut self, block: &str, cx: &mut Context<Self>) {
         self.dispatch(Action::CloseTerminal(block.to_owned()));
         self.terminal_gone(block);
+        if self.rex.set_name(block, None) {
+            self.dispatch(Action::SetTerminalNames(self.rex.names.clone()));
+        }
         cx.emit(Changed);
         cx.notify();
+    }
+
+    /// Names a terminal (any kind: Talaria's, Rex's or another Mac's); None gives it back its own
+    /// name. Saved by Talaria only.
+    pub fn rename_terminal(&mut self, block: &str, name: Option<String>, cx: &mut Context<Self>) {
+        if self.rex.set_name(block, name) {
+            self.dispatch(Action::SetTerminalNames(self.rex.names.clone()));
+            cx.emit(Changed);
+            cx.notify();
+        }
     }
 
     /// A terminal ended (ended here, or its program exited): if it was on screen, its place closes.

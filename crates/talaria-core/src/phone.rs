@@ -526,7 +526,7 @@ pub fn home<'a>(
             let a = terminals.activity(t);
             let mut m = json!({
                 "id": t.block_id, "panes": t.panes, "p": profile,
-                "title": crate::terminals::display_name(t),
+                "title": terminals.name_of(t),
                 "label": labels.get(&t.block_id),
                 "state": match a {
                     TerminalActivity::NeedsYou(_) => "needs",

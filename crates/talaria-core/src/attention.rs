@@ -171,7 +171,7 @@ pub fn terminals(
                         .filter(|n| !n.is_empty())
                         .map(str::to_owned)
                 });
-            let name = crate::terminals::display_name(t);
+            let name = rex.name_of(t);
             TerminalItem {
                 block_id: t.block_id.clone(),
                 label: match place {

@@ -844,6 +844,7 @@ impl AppState {
             rex_sessions: Default::default(),
             model_icons: Default::default(),
             terminal_panes: Default::default(),
+            terminal_names: Default::default(),
             tool_pins: Default::default(),
             editor: None,
             profiles: [(

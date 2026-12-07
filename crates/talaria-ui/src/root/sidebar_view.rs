@@ -487,14 +487,16 @@ impl Root {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(
-                        div()
+                    .child(match self.row_name_field(&menu_key) {
+                        Some(field) => field,
+                        None => div()
                             .truncate()
                             .text_sm()
                             .text_color(THEME.text)
                             .when(loud, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .child(title),
-                    )
+                            .child(title)
+                            .into_any_element(),
+                    })
                     .when(!subtitle.is_empty(), |d| {
                         d.child(
                             div()
@@ -2719,8 +2721,9 @@ impl Root {
                 _ => String::new(),
             };
         }
-        let name = talaria_core::terminals::display_name(t);
-        let glyph = if name == "Claude Code" {
+        let name = self.model.read(cx).rex.name_of(t);
+        // The icon follows the program, whatever the user named it.
+        let glyph = if talaria_core::terminals::display_name(t) == "Claude Code" {
             "bot"
         } else {
             "terminal"
@@ -2730,15 +2733,15 @@ impl Root {
         let embedded = talaria_rex::is_embedded(&t.block_id);
         let shown = self.model.read(cx).shown_terminal() == Some(t.block_id.as_str());
         let panes = t.panes.len();
-        // Talaria's own terminals have a ⋯ menu (End); Rex's belong to Rex, and have one only to
-        // give them an ESP Buddy character.
-        let has_menu = embedded || self.model.read(cx).buddy.registered();
+        // Every terminal has a ⋯ menu (Rename; a character with an ESP Buddy); Talaria's own can
+        // also be ended there.
+        let has_menu = true;
         let menu_key = format!("t-{indent}-{}", t.block_id);
         let demo_open = self.session_menu_open.is_none()
             && std::env::var("TALARIA_DEMO_MENU").as_deref() == Ok("terminal");
         let menu_open =
             has_menu && (demo_open || self.session_menu_open.as_deref() == Some(menu_key.as_str()));
-        let menu = menu_open.then(|| self.terminal_menu(&t.block_id, panes, indent, cx));
+        let menu = menu_open.then(|| self.terminal_menu(t, &menu_key, indent, cx));
         let more = has_menu.then(|| {
             let key = menu_key.clone();
             icon_button(format!("term-more-{menu_key}"), "ellipsis", menu_open)
@@ -2813,15 +2816,17 @@ impl Root {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .child(
-                                div()
+                            .child(match self.row_name_field(&menu_key) {
+                                Some(field) => field,
+                                None => div()
                                     .min_w_0()
                                     .truncate()
                                     .text_sm()
                                     .text_color(THEME.text)
                                     .when(loud, |d| d.font_weight(FontWeight::SEMIBOLD))
-                                    .child(name),
-                            )
+                                    .child(name)
+                                    .into_any_element(),
+                            })
                             // Split into panes: a small muted mark and the count, on the name's line.
                             .when(panes > 1, |d| {
                                 d.child(
@@ -2878,16 +2883,36 @@ impl Root {
         }
     }
 
-    /// A Talaria terminal's ⋯ menu: End (every pane), which asks for a second click that expires.
-    /// Ending it closes its place in the window.
+    /// A terminal's ⋯ menu: Rename, its ESP Buddy character, and for Talaria's own End (every
+    /// pane), which asks for a second click that expires. Ending it closes its place in the window.
     fn terminal_menu(
         &self,
-        block: &str,
-        panes: usize,
+        t: &talaria_rex::Terminal,
+        menu_key: &str,
         indent: f32,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         use super::row_menu::{panel, Item, Section};
+        let (block, panes) = (t.block_id.as_str(), t.panes.len());
+        let own = talaria_core::terminals::display_name(t);
+        let current = self.model.read(cx).rex.name_of(t);
+        let (rkey, rblock) = (menu_key.to_owned(), block.to_owned());
+        let rename = Item::new(
+            format!("tm-ren-{indent}-{block}"),
+            "Rename",
+            cx.listener(move |this, _, window, cx| {
+                this.start_row_rename(
+                    rkey.clone(),
+                    super::RowName::Terminal {
+                        block: rblock.clone(),
+                        own: own.clone(),
+                    },
+                    &current,
+                    window,
+                    cx,
+                );
+            }),
+        );
         let confirming = self.confirm_end.as_deref() == Some(block);
         let label = match (confirming, panes) {
             (true, n) if n > 1 => format!("Click again to end all {n} panes"),
@@ -2926,7 +2951,8 @@ impl Root {
         )
         .danger();
         let agent = talaria_core::buddy::terminal_key(block);
-        let mut sections: Vec<Section> = self.character_section(&agent, cx).into_iter().collect();
+        let mut sections = vec![Section::new(None, vec![rename])];
+        sections.extend(self.character_section(&agent, cx));
         if talaria_rex::is_embedded(block) {
             sections.push(Section::new(None, vec![end]));
         }

@@ -260,7 +260,7 @@ impl Root {
         let known = m.any_terminal(block).cloned();
         let name = known
             .as_ref()
-            .map(talaria_core::terminals::display_name)
+            .map(|t| m.rex.name_of(t))
             .unwrap_or_else(|| "Terminal".into());
         let folder = m
             .rex

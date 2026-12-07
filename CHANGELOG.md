@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+### New
+
+- **Rename terminals, Claude Code and sessions from the sidebar.** Rename is now the first item in a row's ⋯ menu. A terminal or Claude Code keeps the name you give it (clear the name to go back to what the program calls itself), and a session is renamed as from its header. <!-- terminal -->
+
 ## 0.1.18 · 2026-12-07
 
 Pictures go with your messages, Markdown everywhere, and every agent knows Talaria.

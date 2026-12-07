@@ -146,3 +146,12 @@ shows neither in the Dock nor the app switcher, nor answers for the bundle id (t
   the running app starting hosts directly (on its own socket) for that session. An unnotarized build carrying
   the download quarantine cannot start a host at all (macOS holds it); releases are notarized.
 
+## Amendment 2026-12-07: names the user gives terminals
+
+A terminal (Talaria's own, Rex's or another Mac's) is renamed from its sidebar row's ⋯ menu. The name is
+Talaria's alone: saved by block id in the state file (`terminal_names`, `talaria_core::terminals::RexView::names`)
+and never sent to the host or to Rex, so it needs no change to the wire protocol and works the same for every
+kind of terminal. It wins over the program's own name wherever the terminal is named (sidebar, pane header,
+notifications, menu bar, phone); the icon still follows the program. Clearing it, or typing the program's own
+name, goes back to following the program. Ending a terminal from Talaria forgets its name; a Rex terminal that
+goes away leaves a few bytes behind, which is harmless.

@@ -94,7 +94,7 @@
     {
       "id": "session-list",
       "title": "Finding, renaming and tidying sessions",
-      "body": "⌘K finds any session or screen by name; ⌘F searches sessions, by title and by what was said in them. Sessions can be renamed, pinned and archived; Archived in the sidebar lists archived ones, with Restore. Sessions with no messages leave the lists. ⌘⇧P switches between Hermes profiles, each with its own sessions, settings and projects. If Hermes does not do something you asked (a rename, a new session), Talaria shows a short note and catches up with what Hermes holds."
+      "body": "⌘K finds any session or screen by name; ⌘F searches sessions, by title and by what was said in them. Sessions can be renamed (Rename, first in a session's ⋯ menu in the sidebar, or in its header), pinned and archived; Archived in the sidebar lists archived ones, with Restore. Sessions with no messages leave the lists. ⌘⇧P switches between Hermes profiles, each with its own sessions, settings and projects. If Hermes does not do something you asked (a rename, a new session), Talaria shows a short note and catches up with what Hermes holds."
     },
     {
       "id": "projects-more",
@@ -109,7 +109,7 @@
     {
       "id": "terminal-panes",
       "title": "Terminal panes and shortcuts",
-      "body": "In a terminal: ⌘D splits right, ⌘⇧D splits down, ⌘⇧Return zooms the pane, ⌘⌥ and an arrow moves to the pane that way, ⌘] and ⌘[ go to the next or previous pane, and ⌘⌃ and an arrow resizes. Drop files on a pane to paste their paths (hold Option to quote them). ⌘-click opens links and files. A terminal is ended from its sidebar row's ⋯ menu (click twice to confirm). Settings → General picks whether new terminals open in Talaria or in Rex. The layout button docks a terminal beside or under the conversation."
+      "body": "In a terminal: ⌘D splits right, ⌘⇧D splits down, ⌘⇧Return zooms the pane, ⌘⌥ and an arrow moves to the pane that way, ⌘] and ⌘[ go to the next or previous pane, and ⌘⌃ and an arrow resizes. Drop files on a pane to paste their paths (hold Option to quote them). ⌘-click opens links and files. A terminal or Claude Code row's ⋯ menu renames it (Talaria keeps the name; clear it to go back to the program's own) and ends one of Talaria's own terminals (click twice to confirm). Settings → General picks whether new terminals open in Talaria or in Rex. The layout button docks a terminal beside or under the conversation."
     },
     {
       "id": "shortcuts",

@@ -280,6 +280,10 @@ fn main() {
                                 m.view = v;
                                 cx.notify();
                             }
+                            backend::UiUpdate::TerminalNames(n) => {
+                                m.rex.names = n;
+                                cx.notify();
+                            }
                             backend::UiUpdate::Panes(p) => {
                                 m.panes = p;
                                 m.sync_panes();

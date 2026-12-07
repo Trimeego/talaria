@@ -73,6 +73,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Rename from the sidebar (requested 2026-12-07): Rename is first in every session, terminal and Claude Code row's ⋯ menu, an inline field in the row; a session goes through `session.mutate` as from its header, a terminal's name is Talaria's own (`RexView::names`, saved as `terminal_names`), shown in the sidebar, the pane header, notifications, the menu bar and on the phone.
 - Pictures go with the message and Markdown everywhere (requested 2026-12-06): staged images are named in
   `prompt.submit`'s `attachments` (the canonical gateway's `image.attach_bytes` only stages bytes, so every
   picture from the Mac and the phone had been dropped), a send waits for images still being staged, removing a

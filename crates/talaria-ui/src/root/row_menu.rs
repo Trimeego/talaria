@@ -132,7 +132,7 @@ pub(super) fn panel(indent: f32, sections: Vec<Section>) -> gpui::Div {
 }
 
 impl Root {
-    /// A session's menu: the card it is on (Dismiss, or Keep on card), then Pin, Archive and
+    /// A session's menu: Rename, the card it is on (Dismiss, or Keep on card), then Pin, Archive and
     /// Delete for a listed session. Delete asks twice; the second click expires.
     pub(super) fn session_menu(
         &self,
@@ -153,6 +153,27 @@ impl Root {
         };
         let close = |this: &mut Root| this.session_menu_open = None;
         let mut sections = Vec::new();
+        // Rename comes first, in the row itself.
+        let (rkey, rid, rtitle) = (key.clone(), id.clone(), title.to_owned());
+        sections.push(Section::new(
+            None,
+            vec![Item::new(
+                format!("sm-ren-{key}"),
+                "Rename",
+                cx.listener(move |this, _, window, cx| {
+                    this.start_row_rename(
+                        rkey.clone(),
+                        super::RowName::Session {
+                            id: rid.clone(),
+                            title: rtitle.clone(),
+                        },
+                        &rtitle,
+                        window,
+                        cx,
+                    );
+                }),
+            )],
+        ));
         if let Some(card) = card {
             let dismissed = card == CardMark::Dismissed;
             let (sid, name) = (id.clone(), name.clone());
