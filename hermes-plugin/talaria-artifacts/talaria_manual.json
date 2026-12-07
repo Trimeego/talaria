@@ -9,7 +9,7 @@
     {
       "id": "sessions",
       "title": "Talk to an agent",
-      "body": "Press ⌘N for a new session, type what you want and press Return. The model's name under the session's title changes the model and how hard it thinks. Type / for commands."
+      "body": "Press ⌘N for a new session, type what you want and press Return. The model's name under the session's title changes the model and how hard it thinks. Type / for commands. Drag pictures onto the session (or press Attach image) to send them with your message."
     },
     {
       "id": "attention",
