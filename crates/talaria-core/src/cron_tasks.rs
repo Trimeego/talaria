@@ -146,6 +146,58 @@ impl std::fmt::Debug for Task {
     }
 }
 
+/// Seconds since the epoch of an ISO 8601 time with an offset (`2026-12-07T13:05:22.5-05:00`, `…Z`),
+/// as Hermes writes run times. A time without an offset is not placed: `None`.
+pub fn iso_epoch(iso: &str) -> Option<f64> {
+    let b = iso.as_bytes();
+    let num = |r: std::ops::Range<usize>| -> Option<i64> {
+        iso.get(r.clone())
+            .filter(|s| s.bytes().all(|c| c.is_ascii_digit()))?
+            .parse()
+            .ok()
+    };
+    if b.len() < 19 || b[4] != b'-' || b[7] != b'-' || !matches!(b[10], b'T' | b' ') {
+        return None;
+    }
+    let (y, mo, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (h, mi, s) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    let mut i = 19;
+    let mut frac = 0.0;
+    if b.get(i) == Some(&b'.') {
+        let start = i + 1;
+        i = start;
+        while b.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        frac = format!("0.{}", iso.get(start..i)?).parse().ok()?;
+    }
+    let offset = match b.get(i) {
+        Some(b'Z') | Some(b'z') => 0,
+        Some(sign @ (b'+' | b'-')) => {
+            let (oh, om) = (num(i + 1..i + 3)?, num(i + 4..i + 6)?);
+            let o = oh * 3600 + om * 60;
+            if *sign == b'-' {
+                -o
+            } else {
+                o
+            }
+        }
+        _ => return None,
+    };
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || s > 60 {
+        return None;
+    }
+    // Days from 1970-01-01 (Howard Hinnant's days_from_civil).
+    let y2 = if mo <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some((days * 86_400 + h * 3600 + mi * 60 + s - offset) as f64 + frac)
+}
+
 fn text(v: &Value, key: &str) -> Option<String> {
     v.get(key)
         .and_then(Value::as_str)
@@ -346,6 +398,28 @@ pub fn job_path(id: &str, suffix: &str) -> Result<String, EditError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn run_times_with_an_offset_become_epoch_seconds() {
+        assert_eq!(iso_epoch("1970-01-01T00:00:00Z"), Some(0.0));
+        assert_eq!(
+            iso_epoch("2026-12-07T18:00:00+00:00"),
+            Some(1_796_666_400.0)
+        );
+        assert_eq!(
+            iso_epoch("2026-12-07T13:00:00-05:00"),
+            Some(1_796_666_400.0)
+        );
+        assert_eq!(
+            iso_epoch("2026-12-07T13:00:00.5-05:00"),
+            Some(1_796_666_400.5)
+        );
+        assert_eq!(iso_epoch("2024-02-29T00:00:00Z"), Some(1_709_164_800.0));
+        // Without an offset the time cannot be placed; nonsense is refused.
+        assert_eq!(iso_epoch("2026-12-07T13:00:00"), None);
+        assert_eq!(iso_epoch("2026-13-07T13:00:00Z"), None);
+        assert_eq!(iso_epoch("soon"), None);
+    }
 
     #[test]
     fn presets_are_complete_and_distinct() {

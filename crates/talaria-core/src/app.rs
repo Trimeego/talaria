@@ -2110,6 +2110,7 @@ mod tests {
             pinned: false,
             deleted: false,
             revision: 1,
+            last_changes: Default::default(),
         };
         let now = 100.0 * 86_400.0;
         a.artifacts.apply(

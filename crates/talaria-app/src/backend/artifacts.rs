@@ -288,9 +288,19 @@ pub(super) async fn fetch(sup: &Supervisor, ui: &Ui, id: &str, version: Option<i
     };
     let id = id.to_owned();
     let got = got.map_err(|e| e.to_string());
-    let _ = ui.send(UiUpdate::new(move |s| {
-        s.artifacts.fetched(&id, version, got, offline)
+    let _ = ui.send(UiUpdate::new({
+        let id = id.clone();
+        move |s| s.artifacts.fetched(&id, version, got, offline)
     }));
+    // Which scheduled tasks keep it current, for its header (a failure says nothing).
+    if let Ok(tasks) = super::rest_call(ui, sup, "GET", "/api/cron/jobs", None)
+        .await
+        .and_then(|v| talaria_core::cron_tasks::tasks_from(&v))
+    {
+        let _ = ui.send(UiUpdate::new(move |s| {
+            s.artifacts.set_schedules(&id, &tasks)
+        }));
+    }
 }
 
 /// An artifact's newest version for a phone, its page already wrapped for the web view that shows it.

@@ -88,6 +88,12 @@ CREATE TABLE IF NOT EXISTS runs (
     created REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS runs_id ON runs (id, created);
+CREATE TABLE IF NOT EXISTS last_changes (
+    id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    at REAL NOT NULL,
+    PRIMARY KEY (id, actor)
+);
 CREATE INDEX IF NOT EXISTS artifacts_revision ON artifacts (revision);
 """
 
@@ -337,6 +343,12 @@ class Store:
         if "actions" not in cols:
             conn.execute("ALTER TABLE artifacts ADD COLUMN actions TEXT NOT NULL DEFAULT ''")
             conn.commit()
+        if conn.execute("SELECT 1 FROM meta WHERE key='last_changes_seeded'").fetchone() is None:
+            # Stores from before 0.4.4: start from the change log they kept.
+            with conn:
+                conn.execute("INSERT OR IGNORE INTO last_changes(id, actor, at) "
+                             "SELECT id, actor, MAX(created) FROM data_changes GROUP BY id, actor")
+                conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('last_changes_seeded', '1')")
         return conn
 
     @staticmethod
@@ -348,6 +360,15 @@ class Store:
                       json.dumps(ops, ensure_ascii=False) if ops is not None else None, now, page_version))
         conn.execute("DELETE FROM data_changes WHERE id=? AND data_version<=?",
                      (artifact_id, data_version - KEEP_CHANGES))
+        # Kept apart from the log, which a busy schedule would soon push the person's last change out of.
+        conn.execute("INSERT INTO last_changes(id, actor, at) VALUES(?,?,?) "
+                     "ON CONFLICT(id, actor) DO UPDATE SET at=excluded.at",
+                     (artifact_id, actor if actor in ACTORS else "agent", now))
+
+    @staticmethod
+    def _last_changes(conn, artifact_id: str) -> dict:
+        """When each kind of author (user, agent, task, cli) last changed the data."""
+        return {a: t for a, t in conn.execute("SELECT actor, at FROM last_changes WHERE id=?", (artifact_id,))}
 
     @staticmethod
     def _actions(conn, artifact_id: str) -> list:
@@ -375,7 +396,9 @@ class Store:
         r = conn.execute(f"SELECT {', '.join(_COLUMNS)} FROM artifacts WHERE id=?", (artifact_id,)).fetchone()
         if r is None or r[_COLUMNS.index("deleted")]:
             raise StoreError("no such artifact")
-        return self._row(r)
+        d = self._row(r)
+        d["last_changes"] = self._last_changes(conn, artifact_id)
+        return d
 
     @staticmethod
     def _prune(conn, table: str, artifact_id: str, keep_from: int) -> None:
@@ -573,6 +596,7 @@ class Store:
                 conn.execute("DELETE FROM data WHERE id=?", (artifact_id,))
                 conn.execute("DELETE FROM data_changes WHERE id=?", (artifact_id,))
                 conn.execute("DELETE FROM runs WHERE id=?", (artifact_id,))
+                conn.execute("DELETE FROM last_changes WHERE id=?", (artifact_id,))
         finally:
             conn.close()
 
@@ -636,6 +660,9 @@ class Store:
             if since == 0:
                 q += " AND deleted=0"
             rows = [self._row(r) for r in conn.execute(q + " ORDER BY updated DESC", (since,))]
+            for d in rows:
+                if not d["deleted"]:
+                    d["last_changes"] = self._last_changes(conn, d["id"])
             return {"revision": rev, "artifacts": rows}
         finally:
             conn.close()

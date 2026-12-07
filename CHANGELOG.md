@@ -17,6 +17,7 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ### Better
 
+- **Know when AI really changes an artifact.** An artifact's header now says whether a scheduled task keeps it current and when its last run finished, and when you last changed it yourself. The "updated" time in lists no longer counts your own ticks and edits, so a page you use does not look as if AI keeps running. <!-- clock -->
 - **See at a glance which session you are in.** The session, terminal or artifact on screen is marked in the sidebar with a blue tint and a bar on its left edge, and pointing at other rows no longer looks the same. With a terminal beside a session, only the one you are typing into gets the bar. <!-- target -->
 
 ## 0.1.21 · 2026-12-07

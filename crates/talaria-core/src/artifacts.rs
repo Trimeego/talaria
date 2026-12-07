@@ -3,7 +3,9 @@
 //! pinned ones across restarts (saved per profile) and the artifact open in the main pane.
 //! Titles, content and data are the user's: never log them.
 
-pub use talaria_gateway::artifacts::{Artifact, Body, Changes, Fetched, Kind};
+pub use talaria_gateway::artifacts::{Artifact, Body, Changes, Fetched, Kind, LastChanges};
+
+use crate::cron_tasks::Task;
 
 /// Whether this profile's Hermes has the plugin.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -31,6 +33,8 @@ pub struct Open {
     pub error: Option<String>,
     /// What happened while the shown page version was live (its Activity screen), once read.
     pub activity: Option<crate::artifact_bridge::Activity>,
+    /// The scheduled tasks that keep it current, once read (`None`: not known, say nothing).
+    pub schedules: Option<Vec<Task>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -213,6 +217,11 @@ impl Artifacts {
             .as_ref()
             .filter(|o| o.id == id)
             .and_then(|o| o.fetched.clone());
+        let schedules = self
+            .open
+            .as_ref()
+            .filter(|o| o.id == id)
+            .and_then(|o| o.schedules.clone());
         self.open = Some(Open {
             id: id.to_owned(),
             version,
@@ -221,7 +230,15 @@ impl Artifacts {
             loading: true,
             error: None,
             activity: None,
+            schedules,
         });
+    }
+
+    /// The scheduled tasks read for the open artifact.
+    pub fn set_schedules(&mut self, id: &str, tasks: &[Task]) {
+        if let Some(open) = self.open.as_mut().filter(|o| o.id == id) {
+            open.schedules = Some(schedules_for(tasks, id));
+        }
     }
 
     /// A fetch finished; ignored unless it is for the artifact (and version) still open.
@@ -299,14 +316,97 @@ pub fn data_key(f: &Fetched) -> String {
     format!("{}:{}", f.artifact.id, f.data_version)
 }
 
-/// Who made or last refreshed it, in words.
-pub fn source_label(a: &Artifact) -> String {
+/// Who made it, in words, when that means something to the person (a page made with the
+/// `hermes artifacts` command says nothing: how it got there is not their concern).
+pub fn source_label(a: &Artifact) -> Option<String> {
     match a.source.as_str() {
-        "cli" => "From the command line".into(),
-        s if s.starts_with("task:") => format!("From the scheduled task {}", &s[5..]),
-        _ if !a.session_id.is_empty() => "Made in a session".into(),
-        _ => "Made by Hermes".into(),
+        "cli" => None,
+        s if s.starts_with("task:") => Some(format!("From the scheduled task {}", &s[5..])),
+        _ if !a.session_id.is_empty() => Some("Made in a session".into()),
+        _ => Some("Made by Hermes".into()),
     }
+}
+
+/// When the page or its data last changed by anyone but the person (a session, a scheduled task,
+/// a script): the person's own clicks on the page are not "updates". A plugin older than 0.4.4
+/// does not say who changed what: then any change counts.
+pub fn updated_by_others(a: &Artifact) -> f64 {
+    let l = &a.last_changes;
+    if l == &LastChanges::default() {
+        return a.changed();
+    }
+    [l.agent, l.task, l.cli]
+        .into_iter()
+        .flatten()
+        .fold(a.updated, f64::max)
+}
+
+/// How long before `now` a time was: "just now", "12m ago", "3h ago", "2d ago".
+pub fn ago(at: f64, now: f64) -> String {
+    let s = (now - at).max(0.0) as u64;
+    match s {
+        0..60 => "just now".into(),
+        60..3600 => format!("{}m ago", s / 60),
+        3600..86400 => format!("{}h ago", s / 3600),
+        _ => format!("{}d ago", s / 86400),
+    }
+}
+
+/// The scheduled tasks that keep an artifact current: their prompt names its id (as Keep Updated…
+/// writes it, and as any prompt naming it would).
+pub fn schedules_for(tasks: &[Task], id: &str) -> Vec<Task> {
+    if id.is_empty() {
+        return Vec::new();
+    }
+    tasks
+        .iter()
+        .filter(|t| t.prompt.contains(id))
+        .cloned()
+        .collect()
+}
+
+/// What the artifact's header says about who changes it and when, so a page the person clicks
+/// on does not look like AI running all the time: whether a schedule refreshes it and when its
+/// last run finished, when the person last changed it, and, with no schedule, when AI last did.
+/// `schedules` is `None` while not known (then the schedule is not mentioned).
+pub fn header_facts(a: &Artifact, schedules: Option<&[Task]>, now: f64) -> Vec<String> {
+    let mut out = Vec::new();
+    let scheduled = schedules.is_some_and(|s| !s.is_empty());
+    match schedules {
+        Some([]) => out.push("not on a schedule".to_owned()),
+        Some(list) => {
+            // The one that runs (an enabled task), else the first.
+            let t = list.iter().find(|t| t.enabled).unwrap_or(&list[0]);
+            let what = if t.enabled {
+                format!("on a schedule ({})", t.schedule)
+            } else {
+                "schedule paused".to_owned()
+            };
+            let last = if t.running {
+                "running now".to_owned()
+            } else {
+                match t.last_run_at.as_deref() {
+                    Some(iso) => match crate::cron_tasks::iso_epoch(iso) {
+                        Some(at) => format!("last run finished {}", ago(at, now)),
+                        None => format!("last run finished {}", crate::manage::short_time(iso)),
+                    },
+                    None => "not run yet".to_owned(),
+                }
+            };
+            out.push(format!("{what} · {last}"));
+        }
+        None => {}
+    }
+    if let Some(at) = a.last_changes.user {
+        out.push(format!("you changed it {}", ago(at, now)));
+    }
+    if !scheduled {
+        let at = updated_by_others(a);
+        if at > 0.0 {
+            out.push(format!("AI updated it {}", ago(at, now)));
+        }
+    }
+    out
 }
 
 /// The prompt of a scheduled task that keeps a dashboard current (ADR 0016, "Scheduled refresh").
@@ -381,6 +481,87 @@ pub fn owner<'a>(a: &Artifact, projects: &[&'a crate::projects::ProjectSummary])
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn task(prompt: &str, enabled: bool, last: Option<&str>) -> Task {
+        Task {
+            id: "j1".into(),
+            prompt: prompt.into(),
+            schedule: "every 2h".into(),
+            enabled,
+            last_run_at: last.map(str::to_owned),
+            ..Task::default()
+        }
+    }
+
+    #[test]
+    fn the_header_tells_the_schedule_from_the_persons_own_changes() {
+        let now = 1_796_666_400.0; // 2026-12-07 18:00 UTC
+        let mut art = a("a_1", 1, 3, now - 86_400.0 * 3.0);
+        art.last_changes = LastChanges {
+            user: Some(now - 120.0),
+            agent: Some(now - 86_400.0 * 3.0),
+            task: Some(now - 900.0),
+            cli: None,
+        };
+        let tasks = vec![
+            task(
+                "Refresh the Talaria artifact \"Ops\" (id a_1).",
+                true,
+                Some("2026-12-07T12:45:00-05:00"),
+            ),
+            task("Something else", true, None),
+        ];
+        let mine = schedules_for(&tasks, "a_1");
+        assert_eq!(mine.len(), 1);
+        assert_eq!(
+            header_facts(&art, Some(&mine), now),
+            vec![
+                "on a schedule (every 2h) · last run finished 15m ago".to_owned(),
+                "you changed it 2m ago".to_owned(),
+            ]
+        );
+        // No schedule: say so, and when AI (not the person) last changed it.
+        assert_eq!(
+            header_facts(&art, Some(&[]), now),
+            vec![
+                "not on a schedule".to_owned(),
+                "you changed it 2m ago".to_owned(),
+                "AI updated it 15m ago".to_owned(),
+            ]
+        );
+        // Not known yet: nothing about a schedule. Paused and running say so.
+        assert_eq!(header_facts(&art, None, now)[0], "you changed it 2m ago");
+        let paused = [task("(id a_1)", false, None)];
+        assert_eq!(
+            header_facts(&art, Some(&paused), now)[0],
+            "schedule paused · not run yet"
+        );
+        let mut running = task("(id a_1)", true, None);
+        running.running = true;
+        assert_eq!(
+            header_facts(&art, Some(&[running]), now)[0],
+            "on a schedule (every 2h) · running now"
+        );
+    }
+
+    #[test]
+    fn the_persons_clicks_are_not_updates_and_the_command_line_is_not_mentioned() {
+        let mut art = a("a_1", 1, 3, 100.0);
+        art.updated = 50.0;
+        art.data_updated = Some(900.0);
+        // An older plugin does not say who: any change counts.
+        assert_eq!(updated_by_others(&art), 900.0);
+        art.last_changes.user = Some(900.0);
+        art.last_changes.task = Some(400.0);
+        assert_eq!(updated_by_others(&art), 400.0);
+        art.source = "cli".into();
+        assert_eq!(source_label(&art), None);
+        art.source = "task:Morning".into();
+        assert_eq!(
+            source_label(&art).as_deref(),
+            Some("From the scheduled task Morning")
+        );
+    }
 
     #[test]
     fn an_older_or_silent_plugin_is_outdated() {

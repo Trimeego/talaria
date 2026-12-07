@@ -45,6 +45,33 @@ class StoreTest(unittest.TestCase):
             self.store.update(a["id"], base_version=2, edits=[{"old_text": "a", "new_text": "z"}])
         self.assertEqual(self.store.get(a["id"])["content"], b"a a c")
 
+    def test_last_changes_name_each_author_and_outlast_a_busy_schedule(self):
+        a = self.store.create(title="t", kind="html", content="<p/>", data={"n": 0})
+        self.store.patch_data(a["id"], [{"op": "set", "path": ["n"], "value": 1}], actor="user")
+        mine = self.store.get(a["id"])["artifact"]["last_changes"]["user"]
+        for i in range(store_mod.KEEP_CHANGES + 5):
+            self.store.patch_data(a["id"], [{"op": "set", "path": ["n"], "value": i}], actor="task")
+        last = self.store.get(a["id"])["artifact"]["last_changes"]
+        self.assertEqual(last["user"], mine)
+        self.assertGreaterEqual(last["task"], mine)
+        self.assertIn("agent", last)  # the create
+        listed = self.store.changes(0)["artifacts"][0]["last_changes"]
+        self.assertEqual(listed, last)
+        self.store.delete(a["id"])
+        conn = self.store._db()
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM last_changes").fetchone()[0], 0)
+        conn.close()
+
+    def test_a_store_from_before_last_changes_starts_from_its_log(self):
+        a = self.store.create(title="t", kind="html", content="<p/>", data={"n": 0})
+        self.store.patch_data(a["id"], [{"op": "set", "path": ["n"], "value": 1}], actor="user")
+        conn = self.store._db()
+        with conn:
+            conn.execute("DROP TABLE last_changes")
+            conn.execute("DELETE FROM meta WHERE key='last_changes_seeded'")
+        conn.close()
+        self.assertIn("user", self.store.get(a["id"])["artifact"]["last_changes"])
+
     def test_deleting_leaves_a_tombstone_for_readers_who_saw_it(self):
         a = self.store.create(title="t", kind="html", content="<p>x</p>")
         seen = self.store.revision()

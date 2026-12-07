@@ -1487,6 +1487,19 @@ const DEMO_TODO_DATA: &str = r#"{"actions":[{"id":"a1","text":"Send the week 49 
 
 const DEMO_TODO_ACTIONS: &str = r#"[{"name":"draft-followup","title":"Draft a reply","prompt":"Draft a short reply for the follow-up named in the values and save it in that item's draft field.","params":{"item":{"type":"string","max_length":20,"required":true}}}]"#;
 
+/// Year, month and day of a day count from 1970-01-01 (Howard Hinnant's civil_from_days).
+fn civil(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (yoe + era * 400 + i64::from(m <= 2), m, d)
+}
+
 /// `TALARIA_DEMO_ARTIFACT=board|notes|todo|hostile:<port>`: made-up artifacts, two pinned (one on Kraft's
 /// card), and the named one open in the main pane.
 pub fn demo_artifacts(ui: &UnboundedSender<UiUpdate>) {
@@ -1514,6 +1527,13 @@ pub fn demo_artifacts(ui: &UnboundedSender<UiUpdate>) {
                 pinned,
                 deleted: false,
                 revision: 1,
+                // Made by a session, refreshed by its task, and ticked by the person since.
+                last_changes: talaria_core::artifacts::LastChanges {
+                    user: Some(now - 120.0),
+                    agent: Some(now - 86400.0 * 3.0),
+                    task: (source.starts_with("task:")).then_some(now - ago),
+                    cli: None,
+                },
             }
         };
     let list = vec![
@@ -1610,6 +1630,29 @@ pub fn demo_artifacts(ui: &UnboundedSender<UiUpdate>) {
         if open {
             s.artifacts.open(id, None);
             s.artifacts.fetched(id, None, Ok(fetched), None);
+            // The board's scheduled task (Keep Updated…), last run half an hour ago.
+            // A UTC ISO time, as Hermes writes one (with its offset).
+            let last = |secs: f64| {
+                let s = secs.max(0.0) as u64;
+                let (days, rem) = (s / 86_400, s % 86_400);
+                let (y, m, d) = civil(days as i64);
+                format!(
+                    "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}+00:00",
+                    rem / 3600,
+                    rem % 3600 / 60,
+                    rem % 60
+                )
+            };
+            let task = talaria_core::cron_tasks::Task {
+                id: "j_board".into(),
+                name: "Morning ops".into(),
+                prompt: "Refresh the Talaria artifact \"Morning ops board\" (id a_board).".into(),
+                schedule: "every 2h".into(),
+                enabled: true,
+                last_run_at: Some(last(now - 1800.0)),
+                ..Default::default()
+            };
+            s.artifacts.set_schedules(id, &[task]);
         }
         // `TALARIA_DEMO_ALLOWED=1`: the to-do's actions are already allowed.
         if std::env::var_os("TALARIA_DEMO_ALLOWED").is_some() {

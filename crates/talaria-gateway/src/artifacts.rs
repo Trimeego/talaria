@@ -53,6 +53,22 @@ pub struct Artifact {
     pub pinned: bool,
     pub deleted: bool,
     pub revision: i64,
+    /// When each kind of author last changed the data (plugin 0.4.4; older plugins leave it out).
+    pub last_changes: LastChanges,
+}
+
+/// Seconds since the epoch of the last data change by each kind of author.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct LastChanges {
+    /// The person, from the page.
+    pub user: Option<f64>,
+    /// A model in a session.
+    pub agent: Option<f64>,
+    /// A scheduled task's run.
+    pub task: Option<f64>,
+    /// The `hermes artifacts` command (a script or another agent such as Claude Code).
+    pub cli: Option<f64>,
 }
 
 impl Artifact {

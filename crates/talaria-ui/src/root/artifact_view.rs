@@ -197,10 +197,14 @@ impl Root {
         if shown_version != newest {
             sub.push(format!("an older version (newest v{newest})"));
         }
-        if a.changed() > 0.0 {
-            sub.push(format!("updated {}", super::sidebar_view::ago(a.changed())));
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
+        sub.extend(artifacts::header_facts(&a, open.schedules.as_deref(), now));
+        // Who made it, unless a schedule is named already (it says as much, and the line is full).
+        if !open.schedules.as_ref().is_some_and(|t| !t.is_empty()) {
+            sub.extend(artifacts::source_label(&a));
         }
-        sub.push(artifacts::source_label(&a));
 
         let step = |label: &'static str, to: Option<i64>| {
             let model = model.clone();
@@ -691,10 +695,12 @@ impl Root {
                 }))
         });
         let mut sub = Vec::new();
-        if a.changed() > 0.0 {
-            sub.push(super::sidebar_view::ago(a.changed()));
+        // Changes by anyone but the person: their own clicks on the page are not updates.
+        let updated = artifacts::updated_by_others(a);
+        if updated > 0.0 {
+            sub.push(format!("updated {}", super::sidebar_view::ago(updated)));
         }
-        sub.push(artifacts::source_label(a));
+        sub.extend(artifacts::source_label(a));
         if let ArtPlace::List = place {
             let m = model.read(cx);
             let projects = m.state.all_projects();
@@ -876,10 +882,14 @@ impl Root {
                     let (open, pin) = (model.clone(), model.clone());
                     let (id, pid, pinned) = (a.id.clone(), a.id.clone(), a.pinned);
                     let mut sub = vec![format!("v{}", a.version)];
-                    if a.changed() > 0.0 {
-                        sub.push(format!("updated {}", super::sidebar_view::ago(a.changed())));
+                    let updated = artifacts::updated_by_others(a);
+                    if updated > 0.0 {
+                        sub.push(format!("updated {}", super::sidebar_view::ago(updated)));
                     }
-                    sub.push(artifacts::source_label(a));
+                    if let Some(at) = a.last_changes.user {
+                        sub.push(format!("you changed it {}", super::sidebar_view::ago(at)));
+                    }
+                    sub.extend(artifacts::source_label(a));
                     div()
                         .id(SharedString::from(format!("al-{}", a.id)))
                         .cursor_pointer()

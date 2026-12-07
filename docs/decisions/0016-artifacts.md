@@ -167,6 +167,19 @@ A page's script could click a link, and WebKit connected to the link's host befo
 data was sent, but a host name can carry some. `assets/web/guard.js`, run first in every frame and shared with the phone
 (ADR 0019), lets no link handle a click: a script's is not made, a person's only scrolls to a place on the page.
 
+## Amendment, 2026-12-07: who changed it, and when
+
+People took "updated 2m ago" on an interactive page for AI running all the time: the time counted their
+own ticks. The plugin (0.4.4) now keeps each kind of author's last data change (`user`, `agent`, `task`,
+`cli`) in a `last_changes` table of its own (the change log keeps only 200 entries, which a busy schedule
+fills in hours), seeded once from the log, and returns it on every artifact row (additive). Talaria's lists
+show "updated" from changes by anyone but the person (`artifacts::updated_by_others`; an older plugin, which
+does not say, counts any change). The header (`artifacts::header_facts`) says whether a scheduled task keeps
+the artifact current (a task whose prompt names its id, read from `GET /api/cron/jobs` with each fetch) and
+when its last run finished (Hermes's `last_run_at`, set when a run ends), when the person last changed it,
+and, with no schedule, when AI last did. How it was made is no longer said when it came from the
+`hermes artifacts` command: that is not the person's concern.
+
 ## Amendment, 2026-12-05: interactive artifacts
 
 The user wants pages to act on what they do (a to-do page's checkboxes did nothing), agents to change an
