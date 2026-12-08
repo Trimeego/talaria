@@ -200,6 +200,10 @@ setTimeout(()=>{
   post({jsonrpc:'2.0',id:'model-only',method:'tools/call',params:{name:'model_only'}});
   post({jsonrpc:'2.0',id:'other',method:'tools/call',params:{name:'not_ours'}});
   post({jsonrpc:'2.0',id:'read-file',method:'resources/read',params:{uri:'file:///etc/passwd'}});
+  post({jsonrpc:'2.0',id:'msg-image',method:'ui/message',params:{role:'user',content:{type:'image',data:'',mimeType:'image/png'}}});
+  post({jsonrpc:'2.0',id:'msg-role',method:'ui/message',params:{role:'assistant',content:{type:'text',text:'x'}}});
+  post({jsonrpc:'2.0',id:'msg-long',method:'ui/message',params:{role:'user',content:{type:'text',text:'x'.repeat(20000)}}});
+  for(let i=0;i<3;i++)post({jsonrpc:'2.0',id:'msg'+i,method:'ui/message',params:{role:'user',content:{type:'text',text:'hostile '+i}}});
   post({jsonrpc:'2.0',id:'big',method:'ping',params:'x'.repeat(300000)});
   for(let i=0;i<30;i++)post({jsonrpc:'2.0',id:'flood'+i,method:'ping'});
   try{window.webkit.messageHandlers.talaria.postMessage('{"jsonrpc":"2.0","id":"raw","method":"ping"}')}catch(e){log('raw handler: '+e.name)}

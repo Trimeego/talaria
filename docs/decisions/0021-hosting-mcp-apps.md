@@ -71,6 +71,9 @@ bridge).
     more than `MAX_DRAFT` (16 Ki characters) is -32602; control characters other than newline and tab are
     dropped. Only once the app is allowed (-32001 before), and limited like links (-32002). The spec lets a
     host send it and follow up; Talaria never sends a prompt for a page: the user reads it and sends it.
+    The page is answered before the session exists: if Hermes refuses to create one, the text is lost and
+    the page is not told. Activity does not list these (it lists tool calls). The box takes the keyboard back
+    from the web view, which kept it after the click that asked.
   - `ping` → `{}`. `ui/update-model-context`, `ui/request-display-mode`, `ui/download-file` and anything else
     → -32601.
   - Notifications: `ui/notifications/request-teardown` closes the dashboard; `notifications/message`,

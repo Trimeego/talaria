@@ -629,6 +629,11 @@ impl Root {
             });
             if let Some((_, text)) = wanted {
                 this.composer.update(cx, |c, cx| c.set_text(&text, cx));
+                // The text is the user's to send: the box takes the keyboard (back from a dashboard's
+                // web view, which kept it after the click that asked). Demo windows never take focus.
+                if std::env::var_os("TALARIA_DEMO").is_none() {
+                    this.focus_next = Some(Focus::Composer);
+                }
             }
             // Something the user did did not happen (the backend says why).
             if let Some(note) = model.update(cx, |m, _| m.state.note.take()) {

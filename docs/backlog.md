@@ -76,6 +76,8 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Dashboards hand you to an agent (ADR 0021 phase 2, c045b8e): a page's `ui/message` opens a session in the project with its text in the message box, unsent.
+
 - Runners bring their own dashboard (requested 2026-12-07, ADR 0021): a project tool's `"mcp"` and `"app"` show its MCP App (MCP Apps 2026-01-26) from Open dashboard in the project menu, in the artifact web view behind a stand-in `window.parent`; consent per server version, destructive tools confirmed each time, rate limits, Activity; the menu actions stay as the fallback (`talaria_core::mcp_app`, `talaria-app/src/mcp_app.rs`, `root/app_view.rs`).
 - Tab and Shift-Tab between a form's fields, and text boxes that keep the caret in sight (requested 2026-12-07): scheduled task, custom endpoint, add a machine and MCP settings forms (`Root::step_form`, `talaria_core::forms`, no wrap; the form scrolls to the field); the scheduled task prompt and every other tall text box scroll as you type. `TALARIA_DEMO_LONG_PROMPT=1`, `TALARIA_DEMO_FOCUS=<n>[,-<m>]`.
 - Your own order inside a project (requested 2026-12-07, ADR 0010 amendment): sessions and terminals of a lane move with Move up / Move down in their ⋯ menu or by dragging; saved per profile by lane (`talaria_core::row_order`), new rows first.
