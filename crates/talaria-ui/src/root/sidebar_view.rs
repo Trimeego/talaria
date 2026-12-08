@@ -1290,24 +1290,6 @@ impl Root {
                         "Working in the background; its state shows under the project.",
                     ));
                 }
-                // The tool's own dashboard (ADR 0021) comes first; its actions stay as the fallback.
-                if tool.dashboard().is_some() {
-                    let shown = talaria_core::mcp_app::Shown {
-                        root: std::path::PathBuf::from(&root),
-                        tool: tool.name.clone(),
-                        project: p.name.clone(),
-                    };
-                    items.push(Item::new(
-                        format!("pt-{}-dashboard-{}", tool.id, p.id),
-                        "Open dashboard",
-                        cx.listener(move |this, _, _, cx| {
-                            close(this);
-                            let shown = shown.clone();
-                            this.model.update(cx, |m, cx| m.show_app(shown, cx));
-                            cx.notify();
-                        }),
-                    ));
-                }
                 let root_path = std::path::Path::new(&root);
                 let mut waiting = false;
                 for a in pt::ordered(&tool.actions) {
@@ -1434,25 +1416,61 @@ impl Root {
             Some(pt::Run::Running { .. })
         );
         let pid = p.id.clone();
-        let mut shown = vec![Item::new(
-            format!("pt-{}-open-{}", tool.id, p.id),
-            if busy {
-                format!("{} · working", tool.name)
-            } else if tools.up.get(std::path::Path::new(&root)) == Some(&true) {
-                format!("{} · running", tool.name)
+        let name = if busy {
+            format!("{} · working", tool.name)
+        } else if tools.up.get(std::path::Path::new(&root)) == Some(&true) {
+            format!("{} · running", tool.name)
+        } else {
+            tool.name.clone()
+        };
+        let fold = cx.listener(move |this: &mut Root, _: &gpui::ClickEvent, _, cx| {
+            this.project_tool = if this.project_tool.as_deref() == Some(pid.as_str()) {
+                None
             } else {
-                tool.name.clone()
-            },
-            cx.listener(move |this, _, _, cx| {
-                this.project_tool = if this.project_tool.as_deref() == Some(pid.as_str()) {
-                    None
-                } else {
-                    Some(pid.clone())
-                };
-                cx.notify();
-            }),
-        )
-        .disclosure(open)];
+                Some(pid.clone())
+            };
+            cx.notify();
+        });
+        // A tool with its own dashboard (ADR 0021): the row opens it, the one place to run the tool;
+        // the separate commands stay folded behind "More commands" as the fallback.
+        if tool.dashboard().is_some() && tools.pinned(&tool.id).is_some() {
+            let app = talaria_core::mcp_app::Shown {
+                root: std::path::PathBuf::from(&root),
+                tool: tool.name.clone(),
+                project: p.name.clone(),
+            };
+            let label = match name.split_once(" · ") {
+                Some((n, state)) => format!("{n} dashboard · {state}"),
+                None => format!("{name} dashboard"),
+            };
+            let mut shown = vec![Item::new(
+                format!("pt-{}-dashboard-{}", tool.id, p.id),
+                label,
+                cx.listener(move |this, _, _, cx| {
+                    close(this);
+                    let app = app.clone();
+                    this.model.update(cx, |m, cx| m.show_app(app, cx));
+                    cx.notify();
+                }),
+            )];
+            if !items.is_empty() {
+                shown.push(
+                    Item::new(
+                        format!("pt-{}-more-{}", tool.id, p.id),
+                        "More commands",
+                        fold,
+                    )
+                    .disclosure(open)
+                    .sub(),
+                );
+                if open {
+                    shown.extend(items.into_iter().map(Item::sub));
+                }
+            }
+            return Some(Section::new(None, shown));
+        }
+        let mut shown =
+            vec![Item::new(format!("pt-{}-open-{}", tool.id, p.id), name, fold).disclosure(open)];
         if open {
             shown.extend(items.into_iter().map(Item::sub));
         }

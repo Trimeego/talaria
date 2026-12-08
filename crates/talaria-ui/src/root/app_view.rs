@@ -337,6 +337,33 @@ impl Root {
                 .map_or(0, |a| a.iter().map(|c| c.count as usize).sum());
             (status, allowed, calls)
         };
+        // Commands a page cannot do, a terminal inside the tool (`"role": "attach"`, such as a shell
+        // or a process screen), are header buttons, so the dashboard is the one place to run the
+        // tool. Each runs in a titled terminal at the root, as from the menu.
+        let terminals: Vec<(String, String, String)> = {
+            use talaria_core::project_tools as pt;
+            let m = model.read(cx);
+            let tools = &m.tools;
+            tools
+                .tool_at(&shown.root)
+                .and_then(|t| tools.pinned(&t.id).map(|p| (t, p)))
+                .map(|(tool, program)| {
+                    pt::ordered(&tool.actions)
+                        .into_iter()
+                        .filter(|a| a.role == pt::Role::Attach && !a.background)
+                        .filter(|a| tools.offers(tool, a, &shown.root))
+                        .filter_map(|a| {
+                            let command = pt::command_line(program, &a.argv)?;
+                            Some((
+                                a.label.clone(),
+                                pt::terminal_label(&a.label, &shown.project),
+                                command,
+                            ))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
         let dark = !crate::theme::is_light();
         // A change of light or dark reaches a page that is ready (held until it is).
         if let Some(Status::Ready(r)) = &status {
@@ -422,6 +449,39 @@ impl Root {
                         })),
                 )
             })
+            .children(
+                terminals
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (text, label, command))| {
+                        let cwd = shown.root.to_string_lossy().into_owned();
+                        div()
+                            .id(("app-terminal", i))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .px_2()
+                            .py_0p5()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(THEME.border)
+                            .text_xs()
+                            .text_color(THEME.text)
+                            .hover(|d| d.bg(THEME.panel))
+                            .child(icon("terminal", 12., THEME.muted))
+                            .child(text)
+                            .tooltip(tip("Opens in a terminal"))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.model.read(cx).dispatch(Action::RunInTerminal {
+                                    cwd: cwd.clone(),
+                                    label: label.clone(),
+                                    command: command.clone(),
+                                });
+                                cx.notify();
+                            }))
+                    }),
+            )
             .child(
                 header_button("app-activity", "history", self.app_activity)
                     .tooltip(tip("Activity"))

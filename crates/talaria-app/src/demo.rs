@@ -1194,7 +1194,8 @@ fn demo_mcp_app(ui: &UnboundedSender<UiUpdate>) {
             "app": "ui://kiln/dashboard",
             "actions": [
                 { "id": "up", "label": "Start", "role": "start", "argv": ["-c", "print('up')"] },
-                { "id": "down", "label": "Stop", "role": "stop", "argv": ["-c", "print('down')"] }
+                { "id": "down", "label": "Stop", "role": "stop", "argv": ["-c", "print('down')"] },
+                { "id": "shell", "label": "Open a shell inside", "role": "attach", "argv": ["-c", "print('shell')"] }
             ] } ] })
         .to_string(),
     );
