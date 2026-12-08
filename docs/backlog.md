@@ -6,8 +6,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 ## Requested
 
 - **Project tools for a profile on another machine.** Today tools appear only where the project lives (the marker is checked on this Mac's disk), so Talaria on a second Mac talking to the first one's Hermes shows none. Idea: ask the other machine's Talaria over the peer connection (ADR 0020) for the project's tools and run them there, showing the run or attaching to its terminal; needs an ADR 0015 amendment first.
-- **Dashboards, next steps** (ADR 0021 phases 2 and 3): `ui/message` starts a session in the project with the
-  selected text in its composer; open a file at a line in the chosen editor; a summary state and sidebar dot with
+- **Dashboards, next steps** (ADR 0021 phases 2 and 3): open a file at a line in the chosen editor; a summary state and sidebar dot with
   notifications naming the project only; dashboards for SSH remotes and the phone; any MCP server's app (Settings → MCP).
 - **Other agents in Talaria terminals know Talaria** (requested 2026-12-06): Codex and the like learn it only by running `talaria help`; consider a note they read.
 - **Talaria on another Mac, next steps** (ADR 0020): split panes and their layout for a remote's terminals, Rex

@@ -90,7 +90,7 @@ PAGE = r"""<!doctype html>
 <h1>kiln dashboard</h1>
 <div class="row">State: <span class="pill" id="state">unknown</span> <span id="theme"></span></div>
 <div class="stats" id="stats"></div>
-<div class="row"><button id="start">Start</button><button id="stop">Stop</button><span id="note"></span></div>
+<div class="row"><button id="start">Start</button><button id="stop">Stop</button><button id="ask">Ask an agent</button><span id="note"></span></div>
 <div class="row">Polls answered: <span id="polls">0</span> · last update <span id="now">never</span></div>
 <pre id="log"></pre>
 <script>
@@ -143,7 +143,15 @@ PAGE = r"""<!doctype html>
   };
   $('start').addEventListener('click', act('start'));
   $('stop').addEventListener('click', act('stop'));
-  window.kiln = { start: act('start'), stop: act('stop'), call };
+  const ask = async () => {
+    try {
+      await call('ui/message', { role: 'user', content: { type: 'text',
+        text: 'kiln is ' + $('state').textContent + '. Look at its last log lines and tell me what to fix.' } });
+      log('message: drafted');
+    } catch (e) { $('note').textContent = 'ask refused: ' + (e.message || e.code); log('ask refused (' + e.code + ')'); }
+  };
+  $('ask').addEventListener('click', ask);
+  window.kiln = { start: act('start'), stop: act('stop'), ask, call };
   (async () => {
     const r = await call('ui/initialize', {
       protocolVersion: '2026-01-26',

@@ -280,6 +280,15 @@ impl Root {
             Outcome::OpenLink { id, url } => {
                 dispatch(self, id, "ui/open-link", json!({ "url": url }), cx)
             }
+            Outcome::Message { id, text } => {
+                // Answered at once: the text waits, unsent, in a new session in the tool's folder
+                // (inside the project), which takes the screen.
+                self.app_send(&key, &ma::reply(&id, Ok(json!({}))));
+                self.model.read(cx).dispatch(Action::NewSessionWithDraft {
+                    text,
+                    cwd: Some(root.clone()),
+                });
+            }
             Outcome::Teardown => self.model.update(cx, |m, cx| m.close_app(cx)),
             Outcome::Ignore => {}
         }

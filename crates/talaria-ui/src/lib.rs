@@ -161,9 +161,11 @@ pub enum Action {
         /// Where the outcome goes (`talaria send` waits for it): a ticket the app looks up.
         ticket: u64,
     },
-    /// Start a new session with `text` in its message box, unsent.
+    /// Start a new session with `text` in its message box, unsent; in `cwd` when given (a
+    /// dashboard's project folder).
     NewSessionWithDraft {
         text: String,
+        cwd: Option<String>,
     },
     /// Start a new session and send `text` in it (the quick-entry panel).
     QuickEntry {

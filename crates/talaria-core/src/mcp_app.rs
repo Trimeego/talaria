@@ -33,6 +33,8 @@ pub const IN_FLIGHT: usize = 4;
 /// Links a page may open: at most this many a minute, and never two within `LINK_GAP_SECS`.
 pub const LINKS_PER_MINUTE: usize = 3;
 pub const LINK_GAP_SECS: f64 = 2.0;
+/// The longest text a `ui/message` may put in a new session's message box (characters).
+pub const MAX_DRAFT: usize = 16 * 1024;
 /// How long a call may wait on the server.
 pub const CALL_TIMEOUT_SECS: u64 = 30;
 /// How long a server stays up after its page closed.
@@ -42,7 +44,7 @@ pub const ACTIVITY_KEPT: usize = 200;
 
 /// JSON-RPC error codes the page may see.
 pub mod code {
-    /// A method Talaria does not offer (`ui/message`, `ui/download-file`, …).
+    /// A method Talaria does not offer (`ui/update-model-context`, `ui/download-file`, …).
     pub const METHOD_NOT_FOUND: i64 = -32601;
     /// Bad parameters, or something the page may not ask for (a model-only tool, another server's
     /// resource, a link that is not http(s)).
@@ -438,6 +440,12 @@ pub enum Outcome {
         id: Value,
         url: String,
     },
+    /// `ui/message`: start a session in the project with `text` in its message box, unsent (the
+    /// user reads it and sends it, or not).
+    Message {
+        id: Value,
+        text: String,
+    },
     /// The page asked to be closed.
     Teardown,
     Ignore,
@@ -471,6 +479,8 @@ pub struct PageBridge {
     pub declined: bool,
     /// When the page last opened links (seconds).
     links: VecDeque<f64>,
+    /// When the page last asked for a session (seconds); limited like links.
+    messages: VecDeque<f64>,
     /// Messages for the page held until it is ready.
     held: Vec<Value>,
     /// The theme and style variables the page was last told.
@@ -612,21 +622,30 @@ impl PageBridge {
                     return fail(&id, code::INVALID_PARAMS, "only http and https links open");
                 }
                 // An open holds no server slot; it has its own, tighter limit.
-                while self.links.front().is_some_and(|t| f.now - t >= 60.0) {
-                    self.links.pop_front();
-                }
-                let recent = self.links.back().is_some_and(|t| f.now - t < LINK_GAP_SECS);
-                if recent || self.links.len() >= LINKS_PER_MINUTE {
+                if !take_open(&mut self.links, f.now) {
                     return fail(&id, code::BUSY, "too many links; try again in a moment");
                 }
-                self.links.push_back(f.now);
                 Outcome::OpenLink {
                     id,
                     url: url.to_owned(),
                 }
             }
-            // TODO(ADR 0021 phase 2): `ui/message` starts a session in the project with the text in its
-            // composer (shown, never sent by itself).
+            "ui/message" => {
+                // Each one opens a session, so only an allowed app, and limited like links. The text
+                // is only put in the message box: the user decides whether it is sent.
+                if !f.allowed {
+                    return fail(&id, code::DECLINED, "the user has not allowed this app yet");
+                }
+                let empty = Map::new();
+                let text = match message_text(params.as_object().unwrap_or(&empty)) {
+                    Ok(t) => t,
+                    Err(why) => return fail(&id, code::INVALID_PARAMS, why),
+                };
+                if !take_open(&mut self.messages, f.now) {
+                    return fail(&id, code::BUSY, "too many messages; try again in a moment");
+                }
+                Outcome::Message { id, text }
+            }
             _ => fail(&id, code::METHOD_NOT_FOUND, "Talaria does not offer this"),
         }
     }
@@ -720,6 +739,58 @@ pub fn off_screen(text: &str) -> Option<Value> {
         id,
         Err(RpcError::new(code::BUSY, "the dashboard is not on screen")),
     ))
+}
+
+/// One more opening (a link, a session) under `LINKS_PER_MINUTE` and `LINK_GAP_SECS`.
+fn take_open(recent: &mut VecDeque<f64>, now: f64) -> bool {
+    while recent.front().is_some_and(|t| now - t >= 60.0) {
+        recent.pop_front();
+    }
+    if recent.back().is_some_and(|t| now - t < LINK_GAP_SECS) || recent.len() >= LINKS_PER_MINUTE {
+        return false;
+    }
+    recent.push_back(now);
+    true
+}
+
+/// The text of a `ui/message`: `role` "user" (or none) and text content, one block as the spec
+/// shows or a list of blocks as some pages send; other kinds of block are refused. Control
+/// characters other than newlines and tabs are dropped.
+pub fn message_text(params: &Map<String, Value>) -> Result<String, &'static str> {
+    if params
+        .get("role")
+        .is_some_and(|r| r.as_str() != Some("user"))
+    {
+        return Err("only user messages");
+    }
+    let blocks: Vec<&Value> = match params.get("content") {
+        Some(Value::Array(a)) => a.iter().collect(),
+        Some(b @ Value::Object(_)) => vec![b],
+        _ => return Err("content must be text"),
+    };
+    let mut parts = Vec::new();
+    for b in blocks {
+        match (
+            b.get("type").and_then(Value::as_str),
+            b.get("text").and_then(Value::as_str),
+        ) {
+            (Some("text"), Some(t)) => parts.push(t),
+            _ => return Err("only text content"),
+        }
+    }
+    let text: String = parts
+        .join("\n\n")
+        .chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect();
+    let text = text.trim().to_owned();
+    if text.is_empty() {
+        return Err("the message is empty");
+    }
+    if text.chars().count() > MAX_DRAFT {
+        return Err("the message is too long");
+    }
+    Ok(text)
 }
 
 /// An http(s) link with a host, no spaces or control characters, not too long.
@@ -1078,7 +1149,6 @@ mod tests {
             Some(code::DECLINED)
         );
         for m in [
-            "ui/message",
             "ui/update-model-context",
             "ui/request-display-mode",
             "ui/download-file",
@@ -1096,6 +1166,58 @@ mod tests {
             o,
             Outcome::Reply(json!({"jsonrpc":"2.0","id":"a-1","result":{}}))
         );
+    }
+
+    #[test]
+    fn a_message_becomes_a_draft_once_allowed_and_not_too_often() {
+        let t = tools();
+        let mut b = ready_bridge();
+        let say = |b: &mut PageBridge, params: Value, allowed: bool, now: f64| {
+            b.decide(&msg(7, "ui/message", params), &facts(&t, allowed, now))
+        };
+        let one = json!({ "role": "user", "content": { "type": "text", "text": "Why did the build fail?" } });
+        // Every message opens a session: only an allowed app.
+        assert_eq!(
+            error_code(&say(&mut b, one.clone(), false, 0.)),
+            Some(code::DECLINED)
+        );
+        assert_eq!(
+            say(&mut b, one.clone(), true, 0.),
+            Outcome::Message {
+                id: json!(7),
+                text: "Why did the build fail?".into()
+            }
+        );
+        // Limited like links.
+        assert_eq!(
+            error_code(&say(&mut b, one.clone(), true, 1.)),
+            Some(code::BUSY)
+        );
+        // A list of text blocks (as some pages send) joins; control characters go.
+        let list = json!({ "content": [
+            { "type": "text", "text": "Logs:\u{1b}[31m" }, { "type": "text", "text": "  line\tone\n" } ] });
+        assert_eq!(
+            say(&mut b, list, true, 10.),
+            Outcome::Message {
+                id: json!(7),
+                text: "Logs:[31m\n\n  line\tone".into()
+            }
+        );
+        for bad in [
+            json!({ "role": "assistant", "content": { "type": "text", "text": "x" } }),
+            json!({ "content": { "type": "image", "data": "", "mimeType": "image/png" } }),
+            json!({ "content": [{ "type": "text", "text": "x" }, { "type": "resource" }] }),
+            json!({ "content": { "type": "text", "text": "  \n " } }),
+            json!({ "content": { "type": "text", "text": "x".repeat(MAX_DRAFT + 1) } }),
+            json!({ "content": "plain" }),
+            json!({}),
+        ] {
+            assert_eq!(
+                error_code(&say(&mut b, bad.clone(), true, 100.)),
+                Some(code::INVALID_PARAMS),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

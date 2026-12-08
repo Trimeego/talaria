@@ -1490,6 +1490,21 @@ pub fn answer_artifact(
                 s.artifacts.approvals.remove(&id);
             }));
         }
+        // A dashboard's `ui/message`: the demo makes no session, so the text goes into a demo session
+        // in that folder (else the first), selected.
+        Action::NewSessionWithDraft { text, cwd } => {
+            send(Box::new(move |s| {
+                let inside = |r: &&talaria_core::app::SessionRow| {
+                    cwd.as_deref()
+                        .is_some_and(|c| r.cwd.as_deref().is_some_and(|rc| rc.starts_with(c)))
+                };
+                let row = s.sessions.iter().find(inside).or(s.sessions.first());
+                if let Some(id) = row.map(|r| r.session_id.clone()) {
+                    s.select(&id);
+                    s.prefill = Some((id, text));
+                }
+            }));
+        }
         Action::AllowApp { key, allowed } => {
             send(Box::new(move |s| {
                 if allowed {

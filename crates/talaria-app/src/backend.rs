@@ -3398,8 +3398,8 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
                     "error": "Talaria could not open that session, so nothing was sent; the text is                               kept as the session's draft." }));
             }
         }
-        Action::NewSessionWithDraft { text } => {
-            if let Some(id) = create_session(sup, &ui, None, true).await {
+        Action::NewSessionWithDraft { text, cwd } => {
+            if let Some(id) = create_session(sup, &ui, cwd, true).await {
                 let _ = ui.send(UiUpdate::new(move |s| s.prefill = Some((id, text))));
             }
         }

@@ -1996,7 +1996,7 @@ impl Root {
             None => self
                 .model
                 .read(cx)
-                .dispatch(Action::NewSessionWithDraft { text }),
+                .dispatch(Action::NewSessionWithDraft { text, cwd: None }),
         }
     }
 }

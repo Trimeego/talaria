@@ -1,6 +1,6 @@
 # 0021: Hosting MCP Apps from project tools
 
-2026-12-07. Accepted (phases 0 and 1 built; see "As built").
+2026-12-07. Accepted (phases 0 and 1 built, phase 2 under way: `ui/message`; see "As built").
 
 ## Context
 
@@ -65,9 +65,14 @@ bridge).
   - `resources/read {uri}` → only the app's own `ui://` resource or one a listed tool names.
   - `ui/open-link {url}` → http(s) with a host only, through `/usr/bin/open --`, and only once the app is
     allowed: the page picks the URL, so a link can carry what the page read.
-  - `ping` → `{}`. `ui/message`, `ui/update-model-context`, `ui/request-display-mode`, `ui/download-file` and
-    anything else → -32601 (`ui/message` will open a session in the project with the text in its composer:
-    phase 2).
+  - `ui/message {role: "user", content}` → a new session in the tool's root (inside the project) with the
+    text in its message box, unsent, and `{}` to the page at once. Content is one text block, as the spec
+    shows, or a list of text blocks (joined with a blank line); any other block, another role, empty text or
+    more than `MAX_DRAFT` (16 Ki characters) is -32602; control characters other than newline and tab are
+    dropped. Only once the app is allowed (-32001 before), and limited like links (-32002). The spec lets a
+    host send it and follow up; Talaria never sends a prompt for a page: the user reads it and sends it.
+  - `ping` → `{}`. `ui/update-model-context`, `ui/request-display-mode`, `ui/download-file` and anything else
+    → -32601.
   - Notifications: `ui/notifications/request-teardown` closes the dashboard; `notifications/message`,
     `ui/notifications/size-changed` and others are ignored.
   - Host → page: `ui/notifications/host-context-changed {theme}` when light or dark changes; before the view
@@ -104,7 +109,9 @@ bridge).
   to look like a date, and its UI extension capability is not required (the resource's MIME type is).
 - Live data is polled by the page (the spec has no host push for tool data outside a tool call); Talaria pushes
   only the theme. The once-a-second poll floor became the per-second and in-flight limits above.
-- Host requests other than open-link (open in editor, ask an agent, summary state and sidebar dot) are phase 2.
+- Host requests other than open-link and `ui/message` (open in editor, summary state and sidebar dot) are phase 2.
+  The stub's "Ask an agent" button (`kiln.ask()`) sends a `ui/message`; in a demo the text goes into a demo
+  session in that folder.
 - `TALARIA_DEMO=mcp-app` runs the stub server (`scripts/stub_mcp_app.py`, "kiln", python3 standard library),
   written to a temporary folder from the binary; `TALARIA_DEMO_APP_ALLOWED=1` has it allowed,
   `TALARIA_DEMO_APP_YES=1` answers every question yes and `=0` no (synthetic clicks do not reach the window),
@@ -125,6 +132,6 @@ bridge).
 
 0. Spike: minimal client, stub server and stub app drawn in the web view; a button calls a tool. Done.
 1. Host: config fields, process lifecycle, consent, destructive confirm, limits, fallback, Activity. Done.
-2. Host requests: `ui/message` to a new session's composer, open in editor, summary state and sidebar dot,
+2. Host requests: `ui/message` to a new session's composer (done), open in editor, summary state and sidebar dot,
    notifications.
 3. Later: remotes and the phone; any MCP server's app, not just project tools (Settings → MCP).
