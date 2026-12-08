@@ -76,6 +76,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Dashboards open files in the project (ADR 0021 amendment 2026-12-08, fe633d3): a `file://` `ui/open-link` opens a file inside the tool's root as a terminal ⌘-click does; never at a line.
 - Dashboards hand you to an agent (ADR 0021 phase 2, c045b8e): a page's `ui/message` opens a session in the project with its text in the message box, unsent.
 
 - Runners bring their own dashboard (requested 2026-12-07, ADR 0021): a project tool's `"mcp"` and `"app"` show its MCP App (MCP Apps 2026-01-26) from Open dashboard in the project menu, in the artifact web view behind a stand-in `window.parent`; consent per server version, destructive tools confirmed each time, rate limits, Activity; the menu actions stay as the fallback (`talaria_core::mcp_app`, `talaria-app/src/mcp_app.rs`, `root/app_view.rs`).
