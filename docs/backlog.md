@@ -5,6 +5,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Requested
 
+- **Project tools for a profile on another machine.** Today tools appear only where the project lives (the marker is checked on this Mac's disk), so Talaria on a second Mac talking to the first one's Hermes shows none. Idea: ask the other machine's Talaria over the peer connection (ADR 0020) for the project's tools and run them there, showing the run or attaching to its terminal; needs an ADR 0015 amendment first.
 - **Runners bring their own dashboard** (requested 2026-12-07, ADR 0021, proposed): project tools may name an MCP
   server whose MCP App Talaria shows in the artifact web view (start, live logs, restart, stats), updated by the
   runner's own releases; the menu actions stay as the fallback.
