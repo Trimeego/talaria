@@ -1481,6 +1481,7 @@ impl Root {
                 root: std::path::PathBuf::from(&root),
                 tool: tool.name.clone(),
                 project: p.name.clone(),
+                project_id: p.id.clone(),
             };
             let label = match name.split_once(" · ") {
                 Some((n, state)) => format!("{n} dashboard · {state}"),
@@ -1492,7 +1493,19 @@ impl Root {
                 cx.listener(move |this, _, _, cx| {
                     close(this);
                     let app = app.clone();
-                    this.model.update(cx, |m, cx| m.show_app(app, cx));
+                    // One in a window of its own comes to the front there.
+                    let windowed = this
+                        .model
+                        .read(cx)
+                        .dashboards
+                        .get(&app.root)
+                        .is_some_and(|o| o.windowed);
+                    if windowed {
+                        let model = this.model.clone();
+                        cx.defer(move |cx| super::app_view::open_dashboard_window(cx, model, app));
+                    } else {
+                        this.model.update(cx, |m, cx| m.show_app(app, cx));
+                    }
                     cx.notify();
                 }),
             )];
@@ -2118,6 +2131,7 @@ impl Root {
             if self.model.read(cx).state.folded_projects.contains(&p.id) {
                 continue;
             }
+            out.extend(self.dashboard_lines(&p.id, "card", 14., cx));
             out.extend(self.job_cards(p, cx));
             // Every artifact made in the project, pinned or not, until dismissed (ADR 0016 amendment).
             let on_card: Vec<_> = {
@@ -2359,6 +2373,7 @@ impl Root {
             {
                 out.push(self.lane_form_view(detail.as_ref(), cx));
             }
+            out.extend(self.dashboard_lines(&p.id, "in", 0., cx));
             out.extend(self.job_cards(p, cx));
             // All of the project's artifacts; dismissed ones say so and can go back on the card.
             let mine: Vec<(talaria_core::artifacts::Artifact, bool)> = {

@@ -115,8 +115,6 @@ impl Root {
             || self.project_appearance.is_some()
             || self.artifact_ask.is_some()
             || self.artifact_activity
-            || self.app_ask.is_some()
-            || self.app_activity
         // Not `picker_for`: a model picker is drawn in its own session, never over an artifact, and one left
         // open there kept every artifact blank.
     }

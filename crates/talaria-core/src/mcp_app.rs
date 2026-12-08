@@ -932,6 +932,15 @@ impl AppsView {
         }
     }
 
+    /// The answers for one pane's pages (`pane_tag`); the others wait for their own panes.
+    pub fn take_answers(&mut self, tag: &str) -> Vec<Answer> {
+        let (mine, rest) = std::mem::take(&mut self.answers)
+            .into_iter()
+            .partition(|a| a.key.ends_with(tag));
+        self.answers = rest;
+        mine
+    }
+
     pub fn record(&mut self, root: &std::path::Path, tool: &str, at: f64, failed: bool) {
         let list = self.activity.entry(root.to_path_buf()).or_default();
         if let Some(last) = list
@@ -1004,18 +1013,87 @@ pub fn summary_tool_ok(tools: &[AppTool], name: &str) -> bool {
 /// The servers the user allowed, saved per profile (`name@version`).
 pub type Approvals = BTreeSet<String>;
 
-/// The dashboard on screen.
+/// A dashboard: its tool's root, the tool's name ("Dev environment"), and the project's name and id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shown {
     pub root: PathBuf,
-    /// The tool's name ("Dev environment") and the project's.
     pub tool: String,
     pub project: String,
+    pub project_id: String,
+}
+
+/// A dashboard the user opened this run (ADR 0021 amendment 2026-12-08): a row under its project
+/// until closed, in the main window's pane or in a window of its own. One place per root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opened {
+    pub shown: Shown,
+    pub windowed: bool,
+}
+
+/// The dashboards opened this run, oldest first. Not saved: a new launch starts with none.
+#[derive(Debug, Clone, Default)]
+pub struct Dashboards {
+    pub list: Vec<Opened>,
+}
+
+impl Dashboards {
+    pub fn get(&self, root: &std::path::Path) -> Option<&Opened> {
+        self.list.iter().find(|o| o.shown.root == root)
+    }
+
+    /// Lists a dashboard opened in the main window (one already listed keeps its place). True when
+    /// it was not listed: its server may be counting down to an idle stop from an earlier close, so
+    /// the caller tells it the page is back.
+    pub fn open(&mut self, shown: Shown) -> bool {
+        if self.get(&shown.root).is_some() {
+            return false;
+        }
+        self.list.push(Opened {
+            shown,
+            windowed: false,
+        });
+        true
+    }
+
+    /// Moves a listed dashboard into its own window or back; false when it is not listed.
+    pub fn set_windowed(&mut self, root: &std::path::Path, windowed: bool) -> bool {
+        match self.list.iter_mut().find(|o| o.shown.root == root) {
+            Some(o) => {
+                o.windowed = windowed;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn close(&mut self, root: &std::path::Path) -> Option<Opened> {
+        let i = self.list.iter().position(|o| o.shown.root == root)?;
+        Some(self.list.remove(i))
+    }
+
+    /// The project's dashboards, as its rows show them.
+    pub fn of_project<'a>(&'a self, project_id: &'a str) -> impl Iterator<Item = &'a Opened> + 'a {
+        self.list
+            .iter()
+            .filter(move |o| o.shown.project_id == project_id)
+    }
+}
+
+/// The key a page loaded in one pane goes by: the server's page (`Ready::key`) and the pane, so a
+/// late answer meant for a page that moved to another pane (or window) never reaches the new one.
+pub fn page_key(ready_key: &str, pane: u64) -> String {
+    format!("{ready_key}{}", pane_tag(pane))
+}
+
+/// What every key of one pane ends with.
+pub fn pane_tag(pane: u64) -> String {
+    format!(".p{pane}")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn tools() -> Vec<AppTool> {
         parse_tools(&json!({ "tools": [
@@ -1505,5 +1583,54 @@ mod tests {
         assert!(r["hostCapabilities"]["serverTools"].is_object());
         let s = deliver_script(&json!({ "s": "</script>\u{2028}" }));
         assert!(s.starts_with("window.__talariaMcp&&") && !s.contains('\u{2028}'));
+    }
+
+    fn shown(root: &str, project: &str) -> Shown {
+        Shown {
+            root: root.into(),
+            tool: "Kiln".into(),
+            project: project.into(),
+            project_id: format!("p_{project}"),
+        }
+    }
+
+    #[test]
+    fn dashboards_keep_one_place_per_root() {
+        let mut d = Dashboards::default();
+        assert!(d.open(shown("/w/a", "a")));
+        assert!(d.open(shown("/w/b", "b")));
+        assert!(d.set_windowed(Path::new("/w/a"), true));
+        // Opening it again keeps it where it is.
+        assert!(!d.open(shown("/w/a", "a")));
+        assert!(d.get(Path::new("/w/a")).is_some_and(|o| o.windowed));
+        assert_eq!(d.list.len(), 2);
+        assert_eq!(d.of_project("p_b").count(), 1);
+        assert!(d.close(Path::new("/w/a")).is_some_and(|o| o.windowed));
+        assert!(d.get(Path::new("/w/a")).is_none());
+        assert!(!d.set_windowed(Path::new("/w/a"), false));
+        // Closed and opened again: listed anew, so its server is told the page is back.
+        assert!(d.open(shown("/w/a", "a")));
+    }
+
+    #[test]
+    fn answers_go_to_their_own_pane() {
+        let answer = |key: String| Answer {
+            key,
+            id: json!(1),
+            result: Ok(json!({})),
+            slot: true,
+        };
+        let mut v = AppsView {
+            answers: vec![
+                answer(page_key("/w/a#1", 1)),
+                answer(page_key("/w/a#1", 11)),
+                answer(page_key("/w/a#2", 1)),
+            ],
+            ..Default::default()
+        };
+        let mine = v.take_answers(&pane_tag(1));
+        assert_eq!(mine.len(), 2);
+        assert_eq!(v.answers.len(), 1);
+        assert!(v.answers[0].key.ends_with(".p11"));
     }
 }

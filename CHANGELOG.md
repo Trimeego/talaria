@@ -15,6 +15,11 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+### New
+
+- **Dashboards stay in the sidebar.** A dashboard you open becomes a row under its project, so one click takes you back to it from any session, and it is still there with its page as you left it. Close it with the × on its row or in its header. <!-- gauge -->
+- **Dashboards in their own window.** The window button in a dashboard's header (or on its row) moves it into a window of its own beside the main one, so you can watch it while you work in a session. The same button brings it back, and closing that window closes the dashboard. <!-- external-link -->
+
 ## 0.1.26 · 2026-12-08
 
 Dashboards hand you to an agent, open your files and show your project's state in the sidebar.

@@ -151,6 +151,34 @@ the user is looking at it. The user chose Talaria asking the tool itself.
 - The stub's `status` tool reports `KILN_STATE` (default ok while running, attention while stopped); the demo
   opts it in, so `KILN_STATE=failed TALARIA_DEMO=mcp-app TALARIA_DEMO_APP_ALLOWED=1` shows the ring.
 
+## Amendment 2026-12-08: dashboards in the sidebar and in their own window
+
+The user wanted an opened dashboard to stay one click away while working in sessions, and, if they choose,
+in a second window so they need not switch at all.
+
+- **A row per open dashboard** (`mcp_app::Dashboards`, `Model.dashboards`): opening a dashboard lists it under
+  its project (`Shown.project_id`), on the overview card and inside the project, until the user closes it
+  (× on the row or in the header, or the page's teardown). Clicking the row shows it again; it is marked like
+  any row on screen and carries the tool's state ring. Not saved: a new launch starts with none.
+- **Servers keep running while listed:** going behind a session no longer tells the server it is idle, so
+  coming back is instant; only closing the dashboard starts the `IDLE_SECS` stop. The cost (one server per
+  listed dashboard) is the user's to end by closing the row.
+- **One pane per dashboard** (`root/app_view.rs` `DashboardPane`, its own web view, bridge, question and
+  Activity): the main window keeps one per dashboard listed for it (`Root::sync_dashboards`), each keeping its
+  page loaded while hidden (its requests are refused off screen, as before). Each pane's page keys carry the
+  pane's number (`ma::page_key`), so a late answer meant for a page that moved never reaches the new page, and
+  each pane takes only its own answers (`AppsView::take_answers`).
+- **Its own window** (`open_dashboard_window`, `DashboardWindow`): the header's window button (or the row's)
+  moves a dashboard into a window of its own and the same button brings it back; one place per root.
+  Closing the window closes the dashboard; closing the main window quits (the rule is now "no main window
+  left", not "no window left"). A page's `ui/message` drafts in the main window and brings it forward; its
+  terminal buttons open terminals in the main window. Every web view layer is the same in the window (the
+  hostile page was rerun there: no TCP or UDP hits, the same refusals).
+- One window per dashboard rather than one shared second window: simpler, and each can sit where the user
+  wants.
+- Demo: `TALARIA_DEMO_APP_WINDOW=<s>` pops the demo's dashboard out after that many seconds (`TALARIA_DEMO_APP_BACK=<s>` brings it back later); `TALARIA_DEMO_APP_BEHIND=<session id>`
+  selects a session over it (the demo now handles `Select`).
+
 ## As built (differences from the proposal)
 
 - Pinned to the stable 2026-01-26 spec rather than the draft; a server's own protocol version is only checked

@@ -94,16 +94,10 @@ pub struct Root {
     artifact_ask: Option<artifact_bridge_view::AskRun>,
     /// The open artifact's Activity screen is shown.
     artifact_activity: bool,
-    /// The web view for a project tool's dashboard (ADR 0021), with the MCP App bridge.
-    app_web: std::rc::Rc<std::cell::RefCell<crate::web_view::WebPane>>,
-    /// The loaded dashboard page's conversation with Talaria, by its content key.
-    app_bridge: Option<(String, talaria_core::mcp_app::PageBridge)>,
-    /// A dashboard call waiting for the user (allow the app, or confirm a destructive tool).
-    app_ask: Option<app_view::AppAsk>,
-    /// The dashboard's Activity list is open.
-    app_activity: bool,
-    /// The dashboard is open but behind a session (its server was told it is idle).
-    app_hidden: bool,
+    /// The dashboards in the main window's pane (ADR 0021 amendment 2026-12-08), one per root listed
+    /// in `Model.dashboards` and not in a window of its own; each keeps its page loaded while
+    /// another pane is shown, so going back to it is instant.
+    dash_panes: Vec<(Entity<app_view::DashboardPane>, gpui::Subscription)>,
     /// The page version whose activity was asked for (once per version).
     activity_asked: Option<String>,
     artifact_scroll: gpui::ScrollHandle,
@@ -928,23 +922,6 @@ impl Root {
             }
         })
         .detach();
-        // Messages from a project tool's dashboard (ADR 0021), likewise.
-        let app_web = std::rc::Rc::new(std::cell::RefCell::new(
-            crate::web_view::WebPane::for_mcp_app(),
-        ));
-        let (app_tx, mut app_rx) = tokio::sync::mpsc::unbounded_channel();
-        app_web.borrow_mut().set_inbox(app_tx);
-        cx.spawn(async move |this, cx| {
-            while let Some((key, message)) = app_rx.recv().await {
-                if this
-                    .update(cx, |root, cx| root.app_page_message(key, message, cx))
-                    .is_err()
-                {
-                    return;
-                }
-            }
-        })
-        .detach();
         let demo = std::env::var("TALARIA_DEMO").ok();
         Self {
             model,
@@ -1003,11 +980,7 @@ impl Root {
             web,
             artifact_ask: None,
             artifact_activity: false,
-            app_web,
-            app_bridge: None,
-            app_ask: None,
-            app_activity: false,
-            app_hidden: false,
+            dash_panes: Vec::new(),
             activity_asked: None,
             web_page: None,
             web_pdf: None,
@@ -3128,7 +3101,20 @@ impl Root {
             }
         }
         if let Some(shown) = self.model.read(cx).shown_app().cloned() {
-            return self.app_pane(shown, cx);
+            if let Some((pane, _)) = self
+                .dash_panes
+                .iter()
+                .find(|(p, _)| p.read(cx).shown.root == shown.root)
+            {
+                return div()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(pane.clone())
+                    .into_any_element();
+            }
         }
         if let Some(id) = self.model.read(cx).shown_artifact().map(str::to_owned) {
             return self.artifact_pane(&id, cx);
@@ -3824,43 +3810,8 @@ impl gpui::Render for Root {
         } else if !self.web_wanted(cx) {
             self.web.borrow_mut().hide();
         }
-        // The dashboard's web view likewise (ADR 0021).
-        if self.model.read(cx).app.is_none() {
-            self.app_web.borrow_mut().close();
-            self.app_bridge = None;
-            self.app_ask = None;
-            self.app_activity = false;
-            self.app_hidden = false;
-        } else {
-            // Behind a session it counts as closed (its server idles out); back on screen it is
-            // kept, or started again if it idled out meanwhile.
-            let m = self.model.read(cx);
-            let on = m.shown_app().is_some();
-            let root = m.app.as_ref().map(|a| a.root.clone()).unwrap_or_default();
-            let action = if !on && !self.app_hidden {
-                self.app_hidden = true;
-                Some(Action::CloseApp(root.to_string_lossy().into_owned()))
-            } else if on && self.app_hidden {
-                self.app_hidden = false;
-                let r = root.to_string_lossy().into_owned();
-                Some(if m.apps.apps.contains_key(&root) {
-                    Action::KeepApp(r)
-                } else {
-                    Action::OpenApp {
-                        root: r,
-                        restart: false,
-                    }
-                })
-            } else {
-                None
-            };
-            if let Some(a) = action {
-                self.model.read(cx).dispatch(a);
-            }
-            if !self.app_web_wanted(cx) {
-                self.app_web.borrow_mut().hide();
-            }
-        }
+        // The dashboards' web views likewise (ADR 0021).
+        self.sync_dashboards(cx);
         self.tick_running_tools(cx);
         // A terminal just put on screen takes the keyboard (never in a demo window, which must not
         // take the user's keys).

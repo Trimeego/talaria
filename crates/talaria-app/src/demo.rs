@@ -1257,6 +1257,7 @@ fn demo_mcp_app(ui: &UnboundedSender<UiUpdate>) {
         root,
         tool: real_name.unwrap_or_else(|| "Kiln".into()),
         project: "Kraft".into(),
+        project_id: "p_kraft".into(),
     }));
 }
 
@@ -1489,6 +1490,14 @@ pub fn answer_artifact(
         Action::RevokeArtifactActions(id) => {
             send(Box::new(move |s| {
                 s.artifacts.approvals.remove(&id);
+            }));
+        }
+        // `TALARIA_DEMO_APP_BEHIND=<id>` selects a session over the demo's dashboard.
+        Action::Select(id) => {
+            send(Box::new(move |s| {
+                if s.sessions.iter().any(|r| r.session_id == id) {
+                    s.select(&id);
+                }
             }));
         }
         // A dashboard's `ui/message`: the demo makes no session, so the text goes into a demo session

@@ -156,9 +156,14 @@ pub fn init(cx: &mut App) {
     ]);
 
     cx.on_action(|_: &Quit, cx| cx.quit());
-    // Closing the only window ends the app: there is nothing to reopen into yet.
+    // Closing the main window ends the app (a dashboard's own window with it): there is nothing to
+    // reopen into yet.
     cx.on_window_closed(|cx| {
-        if cx.windows().is_empty() {
+        if !cx
+            .windows()
+            .iter()
+            .any(|h| h.downcast::<crate::Root>().is_some())
+        {
             cx.quit();
         }
     })

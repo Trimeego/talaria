@@ -576,6 +576,9 @@ pub struct Model {
     pub app: Option<talaria_core::mcp_app::Shown>,
     /// Project tools' dashboards: their servers' state, answers for pages, activity.
     pub apps: talaria_core::mcp_app::AppsView,
+    /// The dashboards opened this run, each a row under its project until closed; their servers
+    /// keep running meanwhile (ADR 0021 amendment 2026-12-08).
+    pub dashboards: talaria_core::mcp_app::Dashboards,
     /// The session open before a terminal took the main pane: it comes back when the terminal ends.
     return_to: Option<String>,
     /// A docked layout's terminal ended, so its empty place is closed until the layout changes or
@@ -641,6 +644,7 @@ impl Model {
             artifact: None,
             app: None,
             apps: Default::default(),
+            dashboards: Default::default(),
             return_to: None,
             dock_closed: false,
             panes: Default::default(),
@@ -768,7 +772,8 @@ impl Model {
         self.dock_closed = false;
         if !self.view.panes.docks() {
             self.artifact = None;
-            self.close_app_quietly();
+            // Still listed under its project, and running: only off the main pane.
+            self.app = None;
             if let Some(s) = self.state.selected.clone() {
                 self.return_to = Some(s);
             }
@@ -838,7 +843,8 @@ impl Model {
                 self.return_to = Some(s);
             }
         }
-        self.close_app_quietly();
+        // Still listed under its project, and running: only off the main pane.
+        self.app = None;
         self.artifact = Some(id.to_owned());
         self.state.selected = None;
         self.state.manage.panel = None;
@@ -869,67 +875,108 @@ impl Model {
         self.artifact.as_deref().filter(|_| shown)
     }
 
-    /// Shows a project tool's dashboard in the main pane (the docked terminal stays) and starts its
-    /// server if it is not running (ADR 0021).
+    /// Shows a project tool's dashboard in the main pane (the docked terminal stays), lists it under
+    /// its project and starts its server if it is not running (ADR 0021). One in a window of its own
+    /// stays there (the sidebar brings that window forward).
     pub fn show_app(&mut self, shown: talaria_core::mcp_app::Shown, cx: &mut Context<Self>) {
+        if self.dashboards.get(&shown.root).is_some_and(|o| o.windowed) {
+            return;
+        }
         if let Some(s) = self.state.selected.clone() {
             self.return_to = Some(s);
         }
-        if self.app.as_ref().is_some_and(|a| a.root != shown.root) {
-            self.close_app_quietly();
-        }
+        let fresh = self.dashboards.open(shown.clone());
         self.artifact = None;
         self.state.artifacts.open = None;
         self.state.selected = None;
         self.state.manage.panel = None;
         self.discard_abandoned();
         let root = shown.root.to_string_lossy().into_owned();
-        // Already open and not failed: it stays as it is (opening it again from the menu retries).
-        let running = self.app.as_ref().is_some_and(|a| a.root == shown.root)
-            && matches!(
-                self.apps.apps.get(&shown.root),
-                Some(
-                    talaria_core::mcp_app::Status::Ready(_)
-                        | talaria_core::mcp_app::Status::Starting
-                )
-            );
+        // Running and not failed: it stays as it is (opening it again from the menu retries).
+        let running = matches!(
+            self.apps.apps.get(&shown.root),
+            Some(talaria_core::mcp_app::Status::Ready(_) | talaria_core::mcp_app::Status::Starting)
+        );
         self.app = Some(shown);
         if !running {
             self.dispatch(Action::OpenApp {
                 root,
                 restart: false,
             });
+        } else if fresh {
+            // Closed a moment ago and opened again: its idle stop is called off.
+            self.dispatch(Action::KeepApp(root));
         }
         cx.emit(Changed);
         cx.notify();
     }
 
-    /// Starts the shown dashboard's server again (after it failed).
-    pub fn retry_app(&mut self, cx: &mut Context<Self>) {
-        if let Some(a) = &self.app {
-            self.dispatch(Action::OpenApp {
-                root: a.root.to_string_lossy().into_owned(),
-                restart: true,
-            });
-            cx.notify();
-        }
+    /// Starts a dashboard's server again (after it failed).
+    pub fn retry_app(&mut self, root: &std::path::Path, cx: &mut Context<Self>) {
+        self.dispatch(Action::OpenApp {
+            root: root.to_string_lossy().into_owned(),
+            restart: true,
+        });
+        cx.notify();
     }
 
-    /// Closes the dashboard, bringing back the session open before it.
+    /// Closes the dashboard in the main pane, bringing back the session open before it.
     pub fn close_app(&mut self, cx: &mut Context<Self>) {
-        self.close_app_quietly();
-        if let Some(id) = self.return_to.take() {
-            self.dispatch(Action::Select(id));
+        if let Some(a) = self.app.clone() {
+            self.close_dashboard(&a.root, cx);
+        }
+    }
+
+    /// Closes a dashboard wherever it is: its row goes and its server idles out. The session open
+    /// before it comes back if it was on screen.
+    pub fn close_dashboard(&mut self, root: &std::path::Path, cx: &mut Context<Self>) {
+        let was_shown = self.shown_app().is_some_and(|a| a.root == root);
+        if self.dashboards.close(root).is_some() {
+            self.dispatch(Action::CloseApp(root.to_string_lossy().into_owned()));
+        }
+        if self.app.as_ref().is_some_and(|a| a.root == root) {
+            self.app = None;
+            if was_shown {
+                if let Some(id) = self.return_to.take() {
+                    self.dispatch(Action::Select(id));
+                }
+            }
         }
         cx.emit(Changed);
         cx.notify();
     }
 
-    /// Takes the dashboard off screen (another pane takes its place); its server idles out.
-    fn close_app_quietly(&mut self) {
-        if let Some(a) = self.app.take() {
-            self.dispatch(Action::CloseApp(a.root.to_string_lossy().into_owned()));
+    /// Moves a listed dashboard into a window of its own (the caller opens it); the main pane goes
+    /// back to the session open before it. Its server keeps running.
+    pub fn pop_out_app(
+        &mut self,
+        root: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) -> Option<talaria_core::mcp_app::Shown> {
+        let was_shown = self.shown_app().is_some_and(|a| a.root == root);
+        if !self.dashboards.set_windowed(root, true) {
+            return None;
         }
+        if self.app.as_ref().is_some_and(|a| a.root == root) {
+            self.app = None;
+            if was_shown {
+                if let Some(id) = self.return_to.take() {
+                    self.dispatch(Action::Select(id));
+                }
+            }
+        }
+        cx.emit(Changed);
+        cx.notify();
+        self.dashboards.get(root).map(|o| o.shown.clone())
+    }
+
+    /// Brings a dashboard from its window back to the main pane (the caller closes the window).
+    pub fn back_to_main_app(&mut self, root: &std::path::Path, cx: &mut Context<Self>) {
+        let Some(shown) = self.dashboards.get(root).map(|o| o.shown.clone()) else {
+            return;
+        };
+        self.dashboards.set_windowed(root, false);
+        self.show_app(shown, cx);
     }
 
     /// The dashboard on screen: none while a session or management screen is.
