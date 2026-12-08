@@ -64,14 +64,21 @@ impl Root {
                 self.sel_all(cx);
             }
         }
-        // TALARIA_DEMO_SELECT=1 selects from the second piece to the fourth, for screenshots
-        // (synthetic drags do not reach the window).
-        if self.text_sel.is_none()
-            && self.sel_shown.len() >= 4
-            && std::env::var_os("TALARIA_DEMO").is_some()
-            && std::env::var_os("TALARIA_DEMO_SELECT").is_some()
-        {
-            let (a, b) = (&self.sel_shown[1], &self.sel_shown[3]);
+        // TALARIA_DEMO_SELECT=1 selects from the second piece to the fourth, `=<a>,<b>` from piece a
+        // to piece b, for screenshots (synthetic drags do not reach the window).
+        let demo = std::env::var("TALARIA_DEMO_SELECT")
+            .ok()
+            .filter(|_| std::env::var_os("TALARIA_DEMO").is_some())
+            .map(|v| {
+                v.split_once(',')
+                    .and_then(|(a, b)| Some((a.trim().parse().ok()?, b.trim().parse().ok()?)))
+                    .unwrap_or((1usize, 3usize))
+            });
+        if let (None, Some((a, b))) = (&self.text_sel, demo) {
+            if a.max(b) >= self.sel_shown.len() {
+                return;
+            }
+            let (a, b) = (&self.sel_shown[a], &self.sel_shown[b]);
             self.text_sel = Some(TextSel {
                 anchor: (a.key.clone(), text_select::floor(&a.text, 6)),
                 head: (b.key.clone(), text_select::floor(&b.text, 12)),
@@ -121,6 +128,11 @@ impl Root {
                 });
             }
         }
+        // Two pieces with one key share their selection and their place in the order.
+        debug_assert!(
+            !self.sel_pieces.borrow().iter().any(|p| p.key == key),
+            "two transcript pieces share the key {key}"
+        );
         let styled = StyledText::new(text.clone()).with_highlights(runs);
         let visible: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
         self.sel_pieces.borrow_mut().push(Piece {

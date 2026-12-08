@@ -20,6 +20,14 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 - **Dashboards stay in the sidebar.** A dashboard you open becomes a row under its project, so one click takes you back to it from any session, and it is still there with its page as you left it. Close it with the × on its row or in its header. <!-- gauge -->
 - **Dashboards in their own window.** The window button in a dashboard's header (or on its row) moves it into a window of its own beside the main one, so you can watch it while you work in a session. The same button brings it back, and closing that window closes the dashboard. <!-- external-link -->
 
+### Better
+
+- **Copying a reply is easier to find.** Hover a reply and its Copy reply button shows at its top right; it says Copied once the reply is on your clipboard, ready to paste. Code blocks' Copy confirms the same way. <!-- copy -->
+
+### Fixed
+
+- **Selecting text in a list.** Selecting words in one item of a list no longer selects the same columns in every other item, so what you copy is exactly what you selected. <!-- file-text -->
+
 ## 0.1.26 · 2026-12-08
 
 Dashboards hand you to an agent, open your files and show your project's state in the sidebar.

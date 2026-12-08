@@ -2008,7 +2008,14 @@ impl Root {
                                             .text_color(THEME.muted)
                                             .child(marker.clone()),
                                     )
-                                    .child(self.blocks(item, &id, &format!("{marker} ")))
+                                    // Each item its own prefix: with the list's, every item's
+                                    // text had one key, so a selection in one painted (and
+                                    // copied) the same columns of all of them.
+                                    .child(self.blocks(
+                                        item,
+                                        &format!("{id}-i{i}"),
+                                        &format!("{marker} "),
+                                    ))
                             }),
                         )
                     }
@@ -2414,10 +2421,15 @@ impl Root {
                 // A reply still streaming has nothing final to copy yet.
                 .when(!*open, |d| {
                     d.child(
-                        copy_button(format!("copymsg-{}", key.0), "Copy", text.clone(), "msg")
-                            .absolute()
-                            .top_0()
-                            .right_0(),
+                        copy_button(
+                            format!("copymsg-{}", key.0),
+                            "Copy reply",
+                            text.clone(),
+                            "msg",
+                        )
+                        .absolute()
+                        .top_0()
+                        .right_0(),
                     )
                 })
                 .into_any_element(),
@@ -4125,28 +4137,66 @@ impl gpui::Render for Root {
     }
 }
 
-/// A small "Copy" control that appears when its group is hovered and confirms in place.
+thread_local! {
+    /// The copy control clicked last and when: it reads "Copied" for `COPIED_SECS`.
+    static COPIED: std::cell::RefCell<Option<(String, std::time::Instant)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+const COPIED_SECS: u64 = 2;
+
+/// A small Copy control (icon and label) that appears when its group is hovered, and confirms in
+/// place ("Copied", shown without hovering) for a moment after a click.
 fn copy_button(
     id: String,
     label: &str,
     text: String,
     group: &'static str,
 ) -> gpui::Stateful<gpui::Div> {
+    let copied = COPIED.with(|c| {
+        c.borrow().as_ref().is_some_and(|(k, at)| {
+            *k == id && at.elapsed() < std::time::Duration::from_secs(COPIED_SECS)
+        })
+    });
+    let key = id.clone();
     div()
         .id(SharedString::from(id))
-        .invisible()
-        .group_hover(group, |s| s.visible())
+        .when(!copied, |d| {
+            d.invisible().group_hover(group, |s| s.visible())
+        })
         .cursor_pointer()
-        .px_2()
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_1p5()
+        .py_0p5()
         .rounded_md()
         .text_xs()
         .bg(THEME.panel)
-        .text_color(THEME.muted)
+        .text_color(if copied { THEME.ok } else { THEME.muted })
         .hover(|d| d.text_color(THEME.text))
-        .child(label.to_owned())
-        .on_click(move |_, _, cx| {
+        .child(crate::icons::icon(
+            if copied { "check" } else { "copy" },
+            11.,
+            if copied { THEME.ok } else { THEME.muted },
+        ))
+        .child(if copied {
+            "Copied".to_owned()
+        } else {
+            label.to_owned()
+        })
+        .on_click(move |_, window, cx| {
             cx.stop_propagation();
             cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()));
+            COPIED.with(|c| *c.borrow_mut() = Some((key.clone(), std::time::Instant::now())));
+            window.refresh();
+            cx.spawn(async move |cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(COPIED_SECS))
+                    .await;
+                let _ = cx.update(|cx| cx.refresh_windows());
+            })
+            .detach();
         })
 }
 
