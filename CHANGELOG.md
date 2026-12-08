@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+## 0.1.27 · 2026-12-08
+
+Dashboards stay one click away in the sidebar or in their own window, and copying from sessions works as it should.
+
 ### New
 
 - **Dashboards stay in the sidebar.** A dashboard you open becomes a row under its project, so one click takes you back to it from any session, and it is still there with its page as you left it. Close it with the × on its row or in its header. <!-- gauge -->
