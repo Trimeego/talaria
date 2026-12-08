@@ -6,8 +6,8 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 ## Requested
 
 - **Project tools for a profile on another machine.** Today tools appear only where the project lives (the marker is checked on this Mac's disk), so Talaria on a second Mac talking to the first one's Hermes shows none. Idea: ask the other machine's Talaria over the peer connection (ADR 0020) for the project's tools and run them there, showing the run or attaching to its terminal; needs an ADR 0015 amendment first.
-- **Dashboards, next steps** (ADR 0021 phases 2 and 3): a summary state and sidebar dot with
-  notifications naming the project only; dashboards for SSH remotes and the phone; any MCP server's app (Settings → MCP).
+- **Dashboards, next steps** (ADR 0021 phase 3): the tool state on the Dock badge and in the menu bar;
+  dashboards for SSH remotes and the phone; any MCP server's app (Settings → MCP).
 - **Other agents in Talaria terminals know Talaria** (requested 2026-12-06): Codex and the like learn it only by running `talaria help`; consider a note they read.
 - **Talaria on another Mac, next steps** (ADR 0020): split panes and their layout for a remote's terminals, Rex
   terminals there, remote terminals in Needs you and on the Dock badge, a demo mode for screenshots.
@@ -45,7 +45,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
   sign-in kind (API key, key pair, AWS profile) shown without values.
 - **Move a session into a project** (requested 2026-12-03): blocked on Hermes. The shared gateway refuses
   `session.workspace.move` and `session.cwd.set` in v0.23.5; offer it once a gateway serves one of them.
-- **Project tools, next steps** (ADR 0015): a quiet state dot, "Running from another folder" and "Stop the
+- **Project tools, next steps** (ADR 0015): "Running from another folder" and "Stop the
   other and start here" once the runner has a machine-readable status (`status --json`); build into a scratch
   folder and rename into place; import a descriptor shipped in the runner's repo; "Follow both logs" as a split;
   a way to change the pinned program (today: edit Talaria's state).
@@ -75,6 +75,8 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
   could show the active pane's folder.
 
 ## Done
+
+- Project tool state ring and banners (ADR 0021 amendment 2026-12-08): a tool's `"summary"` read-only tool, asked every minute once its dashboard is allowed; a ring on the project row, a banner naming the project when it turns bad (also ADR 0015's quiet state dot).
 
 - Dashboards open files in the project (ADR 0021 amendment 2026-12-08, fe633d3): a `file://` `ui/open-link` opens a file inside the tool's root as a terminal ⌘-click does; never at a line.
 - Dashboards hand you to an agent (ADR 0021 phase 2, c045b8e): a page's `ui/message` opens a session in the project with its text in the message box, unsent.

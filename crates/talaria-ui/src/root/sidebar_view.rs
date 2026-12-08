@@ -7,6 +7,7 @@ use gpui::{
     Styled, Window,
 };
 use talaria_core::guide::Spot;
+use talaria_core::mcp_app::Summary;
 use talaria_core::{
     app::{Section, SessionRow},
     manage::Panel,
@@ -784,6 +785,7 @@ impl Root {
         let menu_id = p.id.clone();
         let folded = self.model.read(cx).state.folded_projects.contains(&p.id);
         let attention = folded.then(|| self.folded_attention(p, cx)).flatten();
+        let tool_state = self.tool_state(p, cx);
         let (fold_model, fold_id) = (self.model.clone(), p.id.clone());
         div()
             .id(SharedString::from(format!("proj-{}", p.id)))
@@ -828,6 +830,26 @@ impl Root {
                     },
                 )))
             })
+            .when_some(tool_state, |d, (tool, state)| {
+                // The tool's own state (ADR 0021 amendment): a ring, so it never reads as a
+                // session's or terminal's dot.
+                let color = match state {
+                    Summary::Ok => THEME.muted,
+                    Summary::Working => THEME.working,
+                    Summary::Attention => THEME.accent,
+                    Summary::Failed => THEME.error,
+                };
+                d.child(
+                    div()
+                        .id(SharedString::from(format!("proj-tool-state-{}", p.id)))
+                        .flex_none()
+                        .size(px(8.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(color)
+                        .tooltip(tip(&format!("{tool}: {}", state.words()))),
+                )
+            })
             .when_some(attention, |d, color| {
                 d.child(div().flex_none().size(px(6.)).rounded_full().bg(color))
             })
@@ -856,6 +878,18 @@ impl Root {
                     .dispatch(Action::EnterProject(Some(id.clone())))
             })
             .into_any_element()
+    }
+
+    /// The project's tool and the state it reports (this Mac's profiles only), for its ring.
+    fn tool_state(&self, p: &ProjectSummary, cx: &Context<Self>) -> Option<(String, Summary)> {
+        if !self.profile_is_local(cx) {
+            return None;
+        }
+        let m = self.model.read(cx);
+        let folders: Vec<String> = p.path.iter().chain(p.folders.iter()).cloned().collect();
+        let (tool, root) = m.tools.for_folders(&folders)?;
+        let state = *m.apps.summaries.get(root)?;
+        Some((tool.name.clone(), state))
     }
 
     /// What a folded project's card would call the user for, as the colour of its dot.
@@ -1416,7 +1450,16 @@ impl Root {
             Some(pt::Run::Running { .. })
         );
         let pid = p.id.clone();
-        let name = if busy {
+        let reported = self
+            .model
+            .read(cx)
+            .apps
+            .summaries
+            .get(std::path::Path::new(&root))
+            .copied();
+        let name = if let Some(s) = reported.filter(|s| *s != Summary::Ok) {
+            format!("{} · {}", tool.name, s.words())
+        } else if busy {
             format!("{} · working", tool.name)
         } else if tools.up.get(std::path::Path::new(&root)) == Some(&true) {
             format!("{} · running", tool.name)

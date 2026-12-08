@@ -97,6 +97,10 @@ pub struct Tool {
     /// The server's MCP App to show as the tool's dashboard (`ui://…`); needs `mcp`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,
+    /// A read-only tool of the server that Talaria calls by itself for the project's state dot
+    /// (ADR 0021 amendment, `mcp_app::Summary`); needs `mcp`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
 }
 
 impl Tool {
@@ -170,6 +174,15 @@ impl Config {
             if let Some(app) = &t.app {
                 if t.mcp.is_empty() || !app.starts_with("ui://") || app.len() <= 5 || !clean(app) {
                     return bad("an app that is not a ui:// resource of its MCP server");
+                }
+            }
+            if let Some(s) = &t.summary {
+                let name_ok = !s.is_empty()
+                    && s.len() <= 128
+                    && s.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"-_./".contains(&c));
+                if t.mcp.is_empty() || !name_ok {
+                    return bad("a summary that is not a tool name of its MCP server");
                 }
             }
             if let Some(b) = &t.program.build {
@@ -613,6 +626,11 @@ mod tests {
         assert!(with(r#""app": "ui://kiln/dashboard","#).is_err());
         assert!(with(r#""mcp": ["mcp"], "app": "https://example.com","#).is_err());
         assert!(with(r#""mcp": ["mc\np"],"#).is_err());
+        // A summary tool needs the server, and a plain tool name.
+        let c = with(r#""mcp": ["mcp"], "summary": "status","#).unwrap();
+        assert_eq!(c.tool("devenv").unwrap().summary.as_deref(), Some("status"));
+        assert!(with(r#""summary": "status","#).is_err());
+        assert!(with(r#""mcp": ["mcp"], "summary": "st atus","#).is_err());
     }
 
     #[test]

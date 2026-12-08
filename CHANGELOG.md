@@ -19,6 +19,7 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 - **Dashboards can hand you to an agent.** A tool's dashboard can start a session in its project with a question already written in the message box, such as what its last error means. Nothing is sent until you read it and press Return. <!-- bot -->
 - **Dashboards open your files.** A dashboard can open a file of its project in the editor you chose on Settings → Editor (a PDF in Preview), and only files inside the project. <!-- file-text -->
+- **See a project's tool state at a glance.** A tool that reports its state gets a small ring on its project in the sidebar: grey when fine, red when it failed, orange when it needs you. Talaria tells you when it turns bad while you are elsewhere, naming the project only. It asks only tools whose dashboard you allowed. <!-- gauge -->
 
 ## 0.1.25 · 2026-12-08
 

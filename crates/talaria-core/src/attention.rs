@@ -245,12 +245,73 @@ impl Seen {
     }
 }
 
+/// Remembers each tool's last state (ADR 0021 amendment), so a banner goes out only when a tool's
+/// summary turns bad (from fine or working, or from one bad state to the other), at most once per
+/// tool every `ALERT_GAP_SECS`. The first state seen for a tool sets the baseline: it is on the
+/// dot, so a tool already failing when Talaria starts does not banner each launch. A tool whose
+/// state went away (its server stopped) starts a new baseline.
+#[derive(Debug, Default)]
+pub struct ToolAlerts {
+    last: std::collections::HashMap<std::path::PathBuf, crate::mcp_app::Summary>,
+    alerted: std::collections::HashMap<std::path::PathBuf, f64>,
+}
+
+impl ToolAlerts {
+    /// The roots to banner about now (seconds since the epoch).
+    pub fn new_since(
+        &mut self,
+        now: &std::collections::BTreeMap<std::path::PathBuf, crate::mcp_app::Summary>,
+        at: f64,
+    ) -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        for (root, s) in now {
+            let before = self.last.insert(root.clone(), *s);
+            let turned = before.is_some_and(|b| b != *s) && s.bad();
+            let quiet = self
+                .alerted
+                .get(root)
+                .is_none_or(|t| at - t >= crate::mcp_app::ALERT_GAP_SECS);
+            if turned && quiet {
+                self.alerted.insert(root.clone(), at);
+                out.push(root.clone());
+            }
+        }
+        self.last.retain(|r, _| now.contains_key(r));
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
     use talaria_gateway::{rpc::EventFrame, supervisor::Msg};
 
     use super::*;
+
+    #[test]
+    fn tool_alerts_only_on_a_turn_for_the_worse_and_not_too_often() {
+        use crate::mcp_app::{Summary as S, ALERT_GAP_SECS as GAP};
+        use std::collections::BTreeMap;
+        let r = std::path::PathBuf::from("/w/kraft");
+        let at = |s: S| BTreeMap::from([(r.clone(), s)]);
+        let mut a = ToolAlerts::default();
+        // The first state is the baseline, even a bad one.
+        assert!(a.new_since(&at(S::Failed), 0.).is_empty());
+        assert!(a.new_since(&at(S::Ok), 10.).is_empty());
+        assert_eq!(a.new_since(&at(S::Failed), 20.), vec![r.clone()]);
+        // Unchanged: nothing more.
+        assert!(a.new_since(&at(S::Failed), 30.).is_empty());
+        // A flapping tool banners once per gap.
+        assert!(a.new_since(&at(S::Ok), 40.).is_empty());
+        assert!(a.new_since(&at(S::Attention), 50.).is_empty());
+        assert!(a.new_since(&at(S::Ok), 60.).is_empty());
+        assert_eq!(a.new_since(&at(S::Failed), 20. + GAP), vec![r.clone()]);
+        // Gone (server stopped) and back bad: a new baseline, no banner.
+        assert!(a.new_since(&BTreeMap::new(), 30. + GAP * 3.).is_empty());
+        assert!(a.new_since(&at(S::Failed), 40. + GAP * 3.).is_empty());
+        // Working is never a banner.
+        assert!(a.new_since(&at(S::Working), 50. + GAP * 4.).is_empty());
+    }
 
     fn ask(st: &mut AppState, session: &str, prompt: &str, command: &str) {
         let _ = st.apply(Msg::Event {

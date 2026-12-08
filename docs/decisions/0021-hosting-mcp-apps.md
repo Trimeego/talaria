@@ -1,6 +1,6 @@
 # 0021: Hosting MCP Apps from project tools
 
-2026-12-07. Accepted (phases 0 and 1 built, phase 2 under way: `ui/message`, file links; see "As built").
+2026-12-07. Accepted (phases 0 and 1 built, phase 2 built: `ui/message`, file links, the state dot; see the amendment and "As built").
 
 ## Context
 
@@ -113,6 +113,41 @@ bridge).
 - **Never log** tool arguments, results, log lines, server stderr or what the page sends.
 - **This Mac first.** SSH remotes and the phone come later and stay additive.
 
+## Amendment 2026-12-08: the project's state dot
+
+The spec has no way for an app to report a state, and a page runs only while its dashboard is on screen (its
+server stops `IDLE_SECS` after it goes behind a session), so a state the page reports would be fresh only while
+the user is looking at it. The user chose Talaria asking the tool itself.
+
+- **Opt-in:** a tool's `"summary": "<tool name>"` in project-tools.json (needs `mcp`; a plain MCP tool name).
+- **What it returns:** `structuredContent.state`, one of `ok`, `working`, `attention`, `failed`
+  (`mcp_app::Summary`); `isError`, anything else or no answer is no state. A closed set: the tool's words never
+  reach the sidebar, a banner, the menu bar, the status socket, the phone or the log.
+- **When:** every `SUMMARY_SECS` (60), first five seconds after launch, this Mac only, for every root where
+  the tool's marker was found and its program is pinned (`poll_summaries` in `talaria-app/src/mcp_app.rs`).
+  It shares the dashboard's server (one `initialize` per connection); a server Talaria asks is not idle-stopped
+  (`Entry.polled`), so **one server process runs per opted-in project while Talaria runs**: the cost the user
+  accepted. A root no longer asked drops its state and, if no page is open, its server.
+- **Only an allowed, read-only tool:** after `initialize`, the server's `name@version` must be in the profile
+  on screen's `app_approvals` (what the dashboard checks), else the server is stopped (unless its dashboard
+  is open) and not started again until the allowed list changes; the tool must be listed with
+  `readOnlyHint: true` (`summary_tool_ok`). Called with no arguments, 10 s timeout. These calls are not in
+  Activity (it lists the page's calls).
+- **Never stale:** a failed ask, a stopped server (`watch` clears it at once) or a root dropped leaves no
+  state. The view hears only changes (`TOLD`), so polling does not redraw the window.
+- **Drawn as** a ring on the project's sidebar row (a ring, so it never reads as a session's or terminal's
+  dot): muted for ok, the working, accent (needs you) and error colours for the others, with a tooltip
+  "<tool>: <state>"; the tool's menu row reads "<tool> · needs attention" (or working, failed). It is
+  ADR 0015's "quiet state dot": the `running` check (`ToolsView.up`) still says "· running" on the row when
+  no summary says more.
+- **Banners** (`attention::ToolAlerts`, tested): only while the window is not in front, only when a state turns
+  to attention or failed from another state (the first state seen is the baseline, so a tool failing at launch
+  does not banner each time; a state that went away starts a new baseline), at most once per tool every
+  `ALERT_GAP_SECS` (10 minutes). The banner names the project and the kind of state only. Not on the Dock
+  badge or in the menu bar (not done).
+- The stub's `status` tool reports `KILN_STATE` (default ok while running, attention while stopped); the demo
+  opts it in, so `KILN_STATE=failed TALARIA_DEMO=mcp-app TALARIA_DEMO_APP_ALLOWED=1` shows the ring.
+
 ## As built (differences from the proposal)
 
 - Pinned to the stable 2026-01-26 spec rather than the draft; a server's own protocol version is only checked
@@ -143,6 +178,6 @@ bridge).
 
 0. Spike: minimal client, stub server and stub app drawn in the web view; a button calls a tool. Done.
 1. Host: config fields, process lifecycle, consent, destructive confirm, limits, fallback, Activity. Done.
-2. Host requests: `ui/message` to a new session's composer (done), open in editor (done, file only), summary state and sidebar dot,
-   notifications.
+2. Host requests: `ui/message` to a new session's composer, open in editor (file only), the state dot and
+   banners. Done.
 3. Later: remotes and the phone; any MCP server's app, not just project tools (Settings → MCP).

@@ -194,15 +194,40 @@ impl Drop for Client {
 /// The handshake: initialize with the UI extension (once per connection: a reused server is not
 /// initialized again), list the tools, read the app's page.
 pub async fn handshake(client: &Client, uri: &str) -> Result<ma::Ready, String> {
-    let version = env!("CARGO_PKG_VERSION");
-    let plain = |e: RpcError| match e.code {
+    let (server, tools) = init_and_list(client).await?;
+    let read = client
+        .call(
+            "resources/read",
+            json!({ "uri": uri }),
+            Duration::from_secs(10),
+        )
+        .await
+        .map_err(plain)?;
+    let page = ma::parse_resource(&read, uri)?;
+    Ok(ma::Ready {
+        server,
+        tools,
+        app_uri: uri.to_owned(),
+        page: Arc::from(ma::prepare(&page.html)),
+        generation: GENERATION.fetch_add(1, Ordering::SeqCst),
+    })
+}
+
+/// A failed call as the dashboard says it.
+fn plain(e: RpcError) -> String {
+    match e.code {
         // "the server stopped" reads "The tool's server stopped."
         code::SERVER => format!(
             "The tool's server {}.",
             e.message.strip_prefix("the server ").unwrap_or(&e.message)
         ),
         _ => "The tool's server refused to start its dashboard.".to_owned(),
-    };
+    }
+}
+
+/// Initializes the server unless this connection already did, and lists its tools.
+async fn init_and_list(client: &Client) -> Result<(ma::ServerInfo, Vec<ma::AppTool>), String> {
+    let version = env!("CARGO_PKG_VERSION");
     let known = client.server.lock().ok().and_then(|s| s.clone());
     let server = match known {
         Some(s) => s,
@@ -241,22 +266,7 @@ pub async fn handshake(client: &Client, uri: &str) -> Result<ma::Ready, String> 
             break;
         }
     }
-    let read = client
-        .call(
-            "resources/read",
-            json!({ "uri": uri }),
-            Duration::from_secs(10),
-        )
-        .await
-        .map_err(plain)?;
-    let page = ma::parse_resource(&read, uri)?;
-    Ok(ma::Ready {
-        server,
-        tools,
-        app_uri: uri.to_owned(),
-        page: Arc::from(ma::prepare(&page.html)),
-        generation: GENERATION.fetch_add(1, Ordering::SeqCst),
-    })
+    Ok((server, tools))
 }
 
 /// A new number for every page loaded.
@@ -267,6 +277,8 @@ struct Entry {
     client: Option<Arc<Client>>,
     /// When its page last closed (None while one is open).
     closed: Option<Instant>,
+    /// Talaria asks it for the project's state (ADR 0021 amendment): no idle stop meanwhile.
+    polled: bool,
 }
 
 static APPS: LazyLock<Mutex<HashMap<PathBuf, Entry>>> = LazyLock::new(Default::default);
@@ -395,6 +407,12 @@ fn watch(
                 Status::Failed("The dashboard's server stopped.".into()),
             );
         }
+        // Whoever started it, a stopped server's state is no longer known.
+        TOLD.lock().unwrap().remove(&root);
+        let r = root.clone();
+        let _ = ui.send(UiUpdate::Apps(Box::new(move |a| {
+            a.summaries.remove(&r);
+        })));
     });
 }
 
@@ -409,7 +427,7 @@ fn closed(ui: UnboundedSender<UiUpdate>, root: PathBuf) {
         let stopped = {
             let mut apps = APPS.lock().unwrap();
             match apps.get(&root) {
-                Some(e) if e.closed == Some(at) => apps.remove(&root).is_some(),
+                Some(e) if e.closed == Some(at) && !e.polled => apps.remove(&root).is_some(),
                 _ => false,
             }
         };
@@ -507,6 +525,156 @@ async fn call(
     })));
 }
 
+/// The states the view was last told: it hears only changes (every update redraws the window).
+static TOLD: LazyLock<Mutex<std::collections::BTreeMap<PathBuf, ma::Summary>>> =
+    LazyLock::new(Default::default);
+
+/// Talaria asks each opted-in tool (`"summary"` in project-tools.json) for its project's state
+/// every `SUMMARY_SECS` (ADR 0021 amendment 2026-12-08), sharing the dashboard's server. Only a
+/// tool the server marks read-only, and only once the user allowed that server version: a server
+/// not allowed is stopped (unless its dashboard is open) and not started again until the allowed
+/// list changes. Anything that fails leaves no state, never a stale one.
+pub async fn poll_summaries(ui: UnboundedSender<UiUpdate>) {
+    use std::collections::{BTreeMap, BTreeSet};
+    use talaria_core::project_tools as pt;
+    // Root → the server's `name@version` last seen there, and the allowed list then: a server not
+    // allowed is not started again until that list changes.
+    let mut refused: HashMap<PathBuf, (String, BTreeSet<String>)> = HashMap::new();
+    // The first ask a few seconds in, once the projects' tools are found.
+    let mut tick = tokio::time::interval_at(
+        tokio::time::Instant::now() + Duration::from_secs(5),
+        Duration::from_secs(ma::SUMMARY_SECS),
+    );
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tick.tick().await;
+        let Some(view) = crate::backend::tools_view(&ui).await else {
+            return;
+        };
+        let (tx, rx) = oneshot::channel();
+        let _ = ui.send(UiUpdate::Approvals(tx));
+        let Ok(allowed) = rx.await else {
+            return;
+        };
+        let wanted: BTreeMap<PathBuf, pt::Tool> = view
+            .roots
+            .values()
+            .flatten()
+            .filter_map(|(id, root)| {
+                let t = view.config()?.tool(id)?;
+                (t.summary.is_some() && view.pinned(id).is_some())
+                    .then(|| (root.clone(), t.clone()))
+            })
+            .collect();
+        // Roots no longer asked: their state goes, and so does a server only the asking kept.
+        {
+            let mut apps = APPS.lock().unwrap();
+            let gone: Vec<PathBuf> = apps
+                .iter()
+                .filter(|(r, e)| e.polled && !wanted.contains_key(*r))
+                .map(|(r, _)| r.clone())
+                .collect();
+            for r in &gone {
+                let idle = apps.get(r).is_some_and(|e| e.closed.is_some());
+                if idle {
+                    apps.remove(r);
+                } else if let Some(e) = apps.get_mut(r) {
+                    e.polled = false;
+                }
+            }
+        }
+        let mut now = BTreeMap::new();
+        for (root, tool) in wanted {
+            if refused.get(&root).is_some_and(|(_, list)| *list == allowed) {
+                continue;
+            }
+            if let Some(s) = ask_summary(&ui, &root, &tool, &view, &allowed, &mut refused).await {
+                now.insert(root, s);
+            }
+        }
+        let changed = {
+            let mut told = TOLD.lock().unwrap();
+            let changed = *told != now;
+            told.clone_from(&now);
+            changed
+        };
+        if changed {
+            // A server that stopped meanwhile cleared its own state; this is the whole set.
+            let _ = ui.send(UiUpdate::Apps(Box::new(move |a| a.summaries = now)));
+        }
+    }
+}
+
+/// One tool's state now: its server (the dashboard's, or one started for this), checked against
+/// the allowed list, then its summary tool called.
+async fn ask_summary(
+    ui: &UnboundedSender<UiUpdate>,
+    root: &Path,
+    tool: &talaria_core::project_tools::Tool,
+    view: &talaria_core::project_tools::ToolsView,
+    allowed: &std::collections::BTreeSet<String>,
+    refused: &mut HashMap<PathBuf, (String, std::collections::BTreeSet<String>)>,
+) -> Option<ma::Summary> {
+    use talaria_core::project_tools as pt;
+    let name = tool.summary.as_deref()?;
+    let reuse = {
+        let mut apps = APPS.lock().unwrap();
+        let e = apps.entry(root.to_path_buf()).or_insert_with(|| Entry {
+            // Started for asking: no page is open.
+            closed: Some(Instant::now()),
+            ..Default::default()
+        });
+        e.polled = true;
+        e.client.clone().filter(|c| c.alive())
+    };
+    let client = match reuse {
+        Some(c) => c,
+        None => {
+            let program = view.pinned(&tool.id)?;
+            let line = pt::server_line(program, &tool.mcp, root, pt::find_direnv().as_deref())?;
+            let (client, died) = Client::spawn(&line, root).ok()?;
+            drop(line);
+            watch(ui.clone(), root.to_path_buf(), &client, died);
+            let mut apps = APPS.lock().unwrap();
+            let e = apps.entry(root.to_path_buf()).or_default();
+            match &e.client {
+                // A dashboard opening meanwhile started its own: use that one.
+                Some(c) if c.alive() => c.clone(),
+                _ => {
+                    e.client = Some(client.clone());
+                    client
+                }
+            }
+        }
+    };
+    let (server, tools) = init_and_list(&client).await.ok()?;
+    let key = server.approval_key();
+    if !allowed.contains(&key) {
+        refused.insert(root.to_path_buf(), (key, allowed.clone()));
+        let mut apps = APPS.lock().unwrap();
+        if let Some(e) = apps.get_mut(root) {
+            e.polled = false;
+            if e.closed.is_some() {
+                apps.remove(root);
+            }
+        }
+        return None;
+    }
+    refused.remove(root);
+    if !ma::summary_tool_ok(&tools, name) {
+        return None;
+    }
+    let result = client
+        .call(
+            "tools/call",
+            json!({ "name": name, "arguments": {} }),
+            Duration::from_secs(ma::SUMMARY_TIMEOUT_SECS),
+        )
+        .await
+        .ok()?;
+    ma::Summary::parse(&result)
+}
+
 /// Ends every dashboard's server (Talaria is quitting: tasks are not dropped).
 pub fn stop_all() {
     if let Ok(mut apps) = APPS.lock() {
@@ -572,6 +740,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(r["structuredContent"]["state"], "running");
+        // The summary tool Talaria asks by itself: read-only, and a state of the closed set.
+        assert!(ma::summary_tool_ok(&ready.tools, "status"));
+        let r = client
+            .call(
+                "tools/call",
+                json!({ "name": "status", "arguments": {} }),
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ma::Summary::parse(&r), Some(ma::Summary::Ok));
         let e = client
             .call(
                 "tools/call",

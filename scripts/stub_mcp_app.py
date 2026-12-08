@@ -9,6 +9,8 @@ Speaks MCP over stdio (one JSON-RPC message per line) with the UI extension
   KILN_HOSTILE_PORT=<port>                    serve a page that tries every way out to 127.0.0.1:<port>
   KILN_NOISE=1                                print a greeting first, as a chatty login shell might
   KILN_DIE_AFTER=<n>                          exit after answering n tool calls
+  KILN_STATE=ok|working|attention|failed      what the status tool reports (default: ok when
+                                              running, attention when stopped)
 
 Standard library only. It prints nothing to stderr that matters (Talaria discards it).
 """
@@ -61,6 +63,14 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
         "annotations": {"destructiveHint": True},
         "_meta": {"ui": {"visibility": ["app"]}},
+    },
+    {
+        "name": "status",
+        "title": "Status",
+        "description": "The project's state for Talaria's sidebar dot.",
+        "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {"readOnlyHint": True},
+        "_meta": {"ui": {"visibility": ["model"]}},
     },
     {
         "name": "model_only",
@@ -249,6 +259,9 @@ def call_tool(name, args):
     state["calls"] += 1
     if name == "overview":
         return overview()
+    if name == "status":
+        s = os.environ.get("KILN_STATE") or ("ok" if state["running"] else "attention")
+        return {"content": text("kiln: " + s), "structuredContent": {"state": s}}
     if name == "logs":
         n = min(int(args.get("lines", 5) or 5), 50)
         return {"content": text("\n".join("line %d" % i for i in range(n)))}

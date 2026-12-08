@@ -104,6 +104,8 @@ fn main() {
     if std::env::var_os("TALARIA_DEMO").is_none() {
         peers::start(ui_tx.clone());
     }
+    // Project tools' state dots (ADR 0021 amendment): this Mac's, whatever the profile.
+    rt.spawn(mcp_app::poll_summaries(ui_tx.clone()));
     if std::env::var_os("TALARIA_DEMO").is_some() {
         // Canned sessions, no gateway: for looking at the interface.
         let demo_ui = ui_tx.clone();
@@ -259,6 +261,7 @@ fn main() {
             let mut seen = talaria_core::attention::Seen::default();
             let mut terminals_seen = talaria_core::attention::TerminalsSeen::default();
             let mut replies_seen = talaria_core::attention::RepliesSeen::default();
+            let mut tool_alerts = talaria_core::attention::ToolAlerts::default();
             cx.spawn(async move |cx| {
                 while let Some(update) = ui_rx.recv().await {
                     let done = model
@@ -328,6 +331,9 @@ fn main() {
                                 cx.notify();
                             }
                             backend::UiUpdate::ShowApp(shown) => m.show_app(shown, cx),
+                            backend::UiUpdate::Approvals(tx) => {
+                                let _ = tx.send(m.state.app_approvals.clone());
+                            }
                             backend::UiUpdate::Peers(apply) => {
                                 apply(&mut m.peers);
                                 m.sync_panes();
@@ -384,6 +390,17 @@ fn main() {
                                 let fresh_terminals = terminals_seen.new_since(&terminals);
                                 let busy = talaria_core::attention::busy(m.all_states());
                                 let fresh_replies = replies_seen.new_since(&busy);
+                                let now_s = std::time::SystemTime::now()
+                                    .duration_since(std::time::UNIX_EPOCH)
+                                    .map_or(0.0, |d| d.as_secs_f64());
+                                let fresh_tools: Vec<_> = tool_alerts
+                                    .new_since(&m.apps.summaries, now_s)
+                                    .into_iter()
+                                    .filter_map(|root| {
+                                        let state = *m.apps.summaries.get(&root)?;
+                                        Some((tool_project(m, &root), state))
+                                    })
+                                    .collect();
                                 #[cfg(target_os = "macos")]
                                 {
                                     macos::update(&waiting, &busy, &terminals);
@@ -394,9 +411,17 @@ fn main() {
                                         }
                                         macos::notify_terminals(&fresh_terminals);
                                         macos::notify_unseen(&fresh_replies);
+                                        macos::notify_tools(&fresh_tools);
                                     }
                                 }
-                                let _ = (fresh, fresh_terminals, fresh_replies, terminals, cx);
+                                let _ = (
+                                    fresh,
+                                    fresh_terminals,
+                                    fresh_replies,
+                                    fresh_tools,
+                                    terminals,
+                                    cx,
+                                );
                             })
                         });
                     if done.is_err() {
@@ -406,6 +431,22 @@ fn main() {
             })
             .detach();
         });
+}
+
+/// The name of the project a tool root belongs to (the profile on screen, when it is on this
+/// Mac), for a banner; else a plain word.
+fn tool_project(m: &talaria_ui::Model, root: &std::path::Path) -> String {
+    let local = talaria_core::machines::split(&m.state.profile).1.is_none();
+    let projects = m.state.projects.as_deref().filter(|_| local).unwrap_or(&[]);
+    projects
+        .iter()
+        .find(|p| {
+            let folders: Vec<String> = p.path.iter().chain(p.folders.iter()).cloned().collect();
+            m.tools
+                .for_folders(&folders)
+                .is_some_and(|(_, r)| r == root)
+        })
+        .map_or_else(|| "A project".to_owned(), |p| p.name.clone())
 }
 
 /// This Mac's terminals for the badge, menu, notifications and status socket, named by the projects

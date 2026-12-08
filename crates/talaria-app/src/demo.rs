@@ -1192,6 +1192,7 @@ fn demo_mcp_app(ui: &UnboundedSender<UiUpdate>) {
             "program": { "name": "python3" },
             "mcp": [script.to_string_lossy()],
             "app": "ui://kiln/dashboard",
+            "summary": "status",
             "actions": [
                 { "id": "up", "label": "Start", "role": "start", "argv": ["-c", "print('up')"] },
                 { "id": "down", "label": "Stop", "role": "stop", "argv": ["-c", "print('down')"] },

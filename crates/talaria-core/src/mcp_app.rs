@@ -39,6 +39,12 @@ pub const MAX_DRAFT: usize = 16 * 1024;
 pub const CALL_TIMEOUT_SECS: u64 = 30;
 /// How long a server stays up after its page closed.
 pub const IDLE_SECS: u64 = 300;
+/// How often Talaria asks an opted-in tool for its project's state.
+pub const SUMMARY_SECS: u64 = 60;
+/// How long that call may take.
+pub const SUMMARY_TIMEOUT_SECS: u64 = 10;
+/// The fewest seconds between two banners about one tool.
+pub const ALERT_GAP_SECS: f64 = 600.0;
 /// How many calls the Activity list keeps per app.
 pub const ACTIVITY_KEPT: usize = 200;
 
@@ -908,6 +914,9 @@ pub struct Called {
 /// What the app knows of MCP Apps, shared by every profile on this Mac.
 #[derive(Debug, Clone, Default)]
 pub struct AppsView {
+    /// Each opted-in tool root's state, while Talaria can ask for it (gone when it cannot: a
+    /// stale "fine" is never shown).
+    pub summaries: BTreeMap<PathBuf, Summary>,
     pub apps: BTreeMap<PathBuf, Status>,
     /// Answers waiting to go to their pages.
     pub answers: Vec<Answer>,
@@ -943,6 +952,53 @@ impl AppsView {
             list.pop_front();
         }
     }
+}
+
+/// A project's state as its tool reports it (ADR 0021 amendment 2026-12-08), from the read-only
+/// tool named by the config's `"summary"`: `structuredContent.state` is one of `ok`, `working`,
+/// `attention`, `failed`. A closed set: the tool's words never reach the sidebar, a banner, the
+/// menu, the status socket or the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Summary {
+    Ok,
+    Working,
+    Attention,
+    Failed,
+}
+
+impl Summary {
+    /// A `tools/call` result's state; anything else (an error, another word) is no state.
+    pub fn parse(result: &Value) -> Option<Summary> {
+        if result.get("isError").and_then(Value::as_bool) == Some(true) {
+            return None;
+        }
+        match result.get("structuredContent")?.get("state")?.as_str()? {
+            "ok" => Some(Summary::Ok),
+            "working" => Some(Summary::Working),
+            "attention" => Some(Summary::Attention),
+            "failed" => Some(Summary::Failed),
+            _ => None,
+        }
+    }
+
+    /// Worth a banner.
+    pub fn bad(self) -> bool {
+        matches!(self, Summary::Attention | Summary::Failed)
+    }
+
+    pub fn words(self) -> &'static str {
+        match self {
+            Summary::Ok => "fine",
+            Summary::Working => "working",
+            Summary::Attention => "needs attention",
+            Summary::Failed => "failed",
+        }
+    }
+}
+
+/// Whether Talaria may call `name` by itself: the server lists it and marks it read-only.
+pub fn summary_tool_ok(tools: &[AppTool], name: &str) -> bool {
+    tools.iter().any(|t| t.name == name && t.read_only)
 }
 
 /// The servers the user allowed, saved per profile (`name@version`).
@@ -1212,6 +1268,21 @@ mod tests {
             o,
             Outcome::Reply(json!({"jsonrpc":"2.0","id":"a-1","result":{}}))
         );
+    }
+
+    #[test]
+    fn summaries_are_a_closed_set_from_a_read_only_tool() {
+        let ok = |state: &str| json!({ "content": [], "structuredContent": { "state": state } });
+        assert_eq!(Summary::parse(&ok("ok")), Some(Summary::Ok));
+        assert_eq!(Summary::parse(&ok("failed")), Some(Summary::Failed));
+        assert_eq!(Summary::parse(&ok("on fire")), None);
+        assert_eq!(Summary::parse(&json!({ "content": [] })), None);
+        let err = json!({ "isError": true, "structuredContent": { "state": "ok" } });
+        assert_eq!(Summary::parse(&err), None);
+        let t = tools();
+        assert!(summary_tool_ok(&t, "overview"));
+        assert!(!summary_tool_ok(&t, "start"), "not marked read-only");
+        assert!(!summary_tool_ok(&t, "missing"));
     }
 
     #[test]

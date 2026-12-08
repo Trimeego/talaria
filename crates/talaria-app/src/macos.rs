@@ -476,6 +476,34 @@ pub fn notify_unseen(fresh: &[Busy]) {
     }
 }
 
+/// Project tools whose state turned bad (ADR 0021 amendment): the project's name and the kind of
+/// state only, never what the tool said.
+pub fn notify_tools(fresh: &[(String, talaria_core::mcp_app::Summary)]) {
+    let on = STATE.with(|s| s.borrow().as_ref().is_some_and(|s| s.notify));
+    if fresh.is_empty() || !on {
+        return;
+    }
+    if std::env::var_os("TALARIA_DEMO").is_some() {
+        eprintln!("notifying about {} project tool(s)", fresh.len());
+    }
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    for (project, state) in fresh {
+        let title = match state {
+            talaria_core::mcp_app::Summary::Failed => "A project's tool failed",
+            _ => "A project's tool needs attention",
+        };
+        post(
+            format!("tool:{project}:{at}"),
+            title,
+            project,
+            "Open its dashboard in Talaria.",
+            None,
+        );
+    }
+}
+
 /// Posts one notification; a click opens `target` (profile, session), or just Talaria.
 fn post(id: String, title: &str, subtitle: &str, body: &str, target: Option<(&str, &str)>) {
     let center = UNUserNotificationCenter::currentNotificationCenter();
