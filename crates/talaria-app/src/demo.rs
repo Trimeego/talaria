@@ -1205,12 +1205,23 @@ fn demo_mcp_app(ui: &UnboundedSender<UiUpdate>) {
         .ok()
         .map(|v| v.split('|').map(str::to_owned).collect())
         .filter(|v: &Vec<String>| v.len() >= 4);
+    // The tool takes its program's name ("devenv" → "Devenv").
+    let real_name = real.as_ref().map(|v| {
+        let base = std::path::Path::new(&v[0])
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "tool".into());
+        let mut c = base.chars();
+        c.next()
+            .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+            .unwrap_or(base)
+    });
     let (config, program, root) = match &real {
         Some(v) => (
             Config::parse(
                 &serde_json::json!({ "tools": [ {
-                    "id": "kiln", "name": "Devbox", "marker": ".",
-                    "program": { "name": "devbox" },
+                    "id": "kiln", "name": real_name.clone().unwrap_or_default(), "marker": ".",
+                    "program": { "name": "tool" },
                     "mcp": v[3..],
                     "app": v[2],
                     "actions": [
@@ -1243,7 +1254,7 @@ fn demo_mcp_app(ui: &UnboundedSender<UiUpdate>) {
     }
     let _ = ui.send(UiUpdate::ShowApp(talaria_core::mcp_app::Shown {
         root,
-        tool: if real.is_some() { "Devbox" } else { "Kiln" }.into(),
+        tool: real_name.unwrap_or_else(|| "Kiln".into()),
         project: "Kraft".into(),
     }));
 }
