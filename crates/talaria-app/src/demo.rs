@@ -1199,21 +1199,51 @@ fn demo_mcp_app(ui: &UnboundedSender<UiUpdate>) {
             ] } ] })
         .to_string(),
     );
+    // `TALARIA_DEMO_APP_REAL=<program>|<root>|<ui:// address>|<mcp args…>` shows a real tool's
+    // dashboard instead (screenshots of a real page; nothing is pressed).
+    let real: Option<Vec<String>> = std::env::var("TALARIA_DEMO_APP_REAL")
+        .ok()
+        .map(|v| v.split('|').map(str::to_owned).collect())
+        .filter(|v: &Vec<String>| v.len() >= 4);
+    let (config, program, root) = match &real {
+        Some(v) => (
+            Config::parse(
+                &serde_json::json!({ "tools": [ {
+                    "id": "kiln", "name": "Devbox", "marker": ".",
+                    "program": { "name": "devbox" },
+                    "mcp": v[3..],
+                    "app": v[2],
+                    "actions": [
+                        { "id": "shell", "label": "Open a shell inside", "role": "attach", "argv": ["shell"] }
+                    ] } ] })
+                .to_string(),
+            ),
+            v[0].clone(),
+            std::path::PathBuf::from(&v[1]),
+        ),
+        None => (config, "/usr/bin/python3".to_owned(), root),
+    };
     let r = root.clone();
     let _ = ui.send(UiUpdate::Tools(Box::new(move |t| {
         t.config = Some(config);
-        t.pins.insert("kiln".into(), "/usr/bin/python3".into());
+        t.pins.insert("kiln".into(), program.into());
         t.roots
             .insert("/w/kraft".into(), Some(("kiln".into(), r.clone())));
     })));
-    if std::env::var_os("TALARIA_DEMO_APP_ALLOWED").is_some() {
-        let _ = ui.send(UiUpdate::from_box(Box::new(|s| {
-            s.app_approvals.insert("kiln@0.0.0-stub".into());
+    // `TALARIA_DEMO_APP_ALLOWED=1` allows the stub; any other value is the `name@version` to allow.
+    if let Ok(v) = std::env::var("TALARIA_DEMO_APP_ALLOWED") {
+        let key = if v == "1" {
+            "kiln@0.0.0-stub".to_owned()
+        } else {
+            v
+        };
+        let _ = ui.send(UiUpdate::from_box(Box::new(move |s| {
+            s.app_approvals.insert(key);
         })));
     }
     let _ = ui.send(UiUpdate::ShowApp(talaria_core::mcp_app::Shown {
         root,
-        tool: "Kiln".into(),
+        tool: if real.is_some() { "Devbox" } else { "Kiln" }.into(),
         project: "Kraft".into(),
     }));
 }

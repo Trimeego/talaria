@@ -196,7 +196,11 @@ impl Drop for Client {
 pub async fn handshake(client: &Client, uri: &str) -> Result<ma::Ready, String> {
     let version = env!("CARGO_PKG_VERSION");
     let plain = |e: RpcError| match e.code {
-        code::SERVER => format!("The tool's server {}.", e.message),
+        // "the server stopped" reads "The tool's server stopped."
+        code::SERVER => format!(
+            "The tool's server {}.",
+            e.message.strip_prefix("the server ").unwrap_or(&e.message)
+        ),
         _ => "The tool's server refused to start its dashboard.".to_owned(),
     };
     let known = client.server.lock().ok().and_then(|s| s.clone());

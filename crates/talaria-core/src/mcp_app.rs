@@ -364,6 +364,9 @@ pub struct HostFacts {
     pub time_zone: String,
     /// The tool that names this app's resource, as listed.
     pub tool: Option<Value>,
+    /// Talaria's colours and fonts as MCP Apps style variables (`--color-background-primary`…),
+    /// so a page can look like the window it is in.
+    pub styles: Map<String, Value>,
 }
 
 /// `ui/initialize`'s result.
@@ -379,6 +382,9 @@ pub fn initialize_result(h: &HostFacts) -> Value {
     });
     if let Some(t) = &h.tool {
         ctx["toolInfo"] = json!({ "tool": t });
+    }
+    if !h.styles.is_empty() {
+        ctx["styles"] = json!({ "variables": h.styles });
     }
     json!({
         "protocolVersion": APPS_PROTOCOL,
@@ -467,8 +473,8 @@ pub struct PageBridge {
     links: VecDeque<f64>,
     /// Messages for the page held until it is ready.
     held: Vec<Value>,
-    /// The theme the page was last told.
-    pub theme_dark: Option<bool>,
+    /// The theme and style variables the page was last told.
+    pub look: Option<(bool, Map<String, Value>)>,
 }
 
 /// What [`PageBridge::decide`] needs to know.
@@ -680,20 +686,24 @@ impl PageBridge {
         }
     }
 
-    /// `ui/notifications/host-context-changed` when the theme changed since the page was told.
-    pub fn theme(&mut self, dark: bool) -> Option<Value> {
-        if self.theme_dark == Some(dark) || !self.initialized {
+    /// `ui/notifications/host-context-changed` when the theme or its colours (light or dark, the
+    /// tint) changed since the page was told.
+    pub fn theme(&mut self, dark: bool, styles: &Map<String, Value>) -> Option<Value> {
+        let look = (dark, styles.clone());
+        if self.look.as_ref() == Some(&look) || !self.initialized {
             return None;
         }
-        let first = self.theme_dark.is_none();
-        self.theme_dark = Some(dark);
+        let first = self.look.is_none();
+        self.look = Some(look);
         if first {
             return None; // `ui/initialize` told it.
         }
-        self.to_page(
-            json!({ "jsonrpc": "2.0", "method": "ui/notifications/host-context-changed",
-            "params": { "theme": if dark { "dark" } else { "light" } } }),
-        )
+        let mut params = json!({ "theme": if dark { "dark" } else { "light" } });
+        if !styles.is_empty() {
+            params["styles"] = json!({ "variables": styles });
+        }
+        self.to_page(json!({ "jsonrpc": "2.0",
+            "method": "ui/notifications/host-context-changed", "params": params }))
     }
 }
 
@@ -1143,11 +1153,21 @@ mod tests {
     #[test]
     fn the_theme_is_pushed_only_when_it_changes() {
         let mut b = ready_bridge();
-        assert_eq!(b.theme(true), None, "initialize told it");
-        assert_eq!(b.theme(true), None);
-        let v = b.theme(false).unwrap();
+        let none = Map::new();
+        assert_eq!(b.theme(true, &none), None, "initialize told it");
+        assert_eq!(b.theme(true, &none), None);
+        let v = b.theme(false, &none).unwrap();
         assert_eq!(v["method"], "ui/notifications/host-context-changed");
         assert_eq!(v["params"]["theme"], "light");
+        // A new tint is a new look too, and carries its colours.
+        let mut tint = Map::new();
+        tint.insert("--color-background-primary".into(), json!("#101828"));
+        let v = b.theme(false, &tint).unwrap();
+        assert_eq!(
+            v["params"]["styles"]["variables"]["--color-background-primary"],
+            "#101828"
+        );
+        assert_eq!(b.theme(false, &tint), None);
     }
 
     #[test]
@@ -1208,7 +1228,14 @@ mod tests {
             locale: "en-US".into(),
             time_zone: "UTC".into(),
             tool: Some(json!({ "name": "overview" })),
+            styles: [("--color-text-primary".to_owned(), json!("#e6e8ee"))]
+                .into_iter()
+                .collect(),
         });
+        assert_eq!(
+            r["hostContext"]["styles"]["variables"]["--color-text-primary"],
+            "#e6e8ee"
+        );
         assert_eq!(r["protocolVersion"], APPS_PROTOCOL);
         assert_eq!(r["hostContext"]["theme"], "dark");
         assert_eq!(r["hostContext"]["toolInfo"]["tool"]["name"], "overview");

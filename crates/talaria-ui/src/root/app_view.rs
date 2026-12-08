@@ -66,6 +66,50 @@ fn button(
 }
 
 /// The user's language as BCP 47 ("en-US"), from the environment; English when unknown.
+/// Talaria's colours and fonts as MCP Apps style variables, from the theme on screen (tint and
+/// light or dark), so a dashboard can look like the window around it.
+fn host_styles() -> Map<String, Value> {
+    fn css(c: gpui::Rgba) -> String {
+        let b = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
+        if c.a >= 0.999 {
+            format!("#{:02x}{:02x}{:02x}", b(c.r), b(c.g), b(c.b))
+        } else {
+            format!("rgba({}, {}, {}, {:.3})", b(c.r), b(c.g), b(c.b), c.a)
+        }
+    }
+    let t = &*THEME;
+    [
+        ("--color-background-primary", css(t.bg)),
+        ("--color-background-secondary", css(t.panel)),
+        ("--color-background-tertiary", css(t.code_bg)),
+        ("--color-text-primary", css(t.text)),
+        ("--color-text-secondary", css(t.muted)),
+        ("--color-text-tertiary", css(t.muted)),
+        ("--color-text-danger", css(t.error)),
+        ("--color-text-success", css(t.ok)),
+        ("--color-text-info", css(t.link)),
+        ("--color-text-warning", css(t.working)),
+        ("--color-border-primary", css(t.border)),
+        ("--color-border-secondary", css(t.separator)),
+        ("--color-ring-primary", css(t.focus)),
+        (
+            "--font-sans",
+            "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Helvetica Neue\", sans-serif"
+                .into(),
+        ),
+        (
+            "--font-mono",
+            "ui-monospace, \"SF Mono\", Menlo, monospace".into(),
+        ),
+        ("--border-radius-sm", "6px".into()),
+        ("--border-radius-md", "8px".into()),
+        ("--border-radius-lg", "10px".into()),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_owned(), Value::String(v)))
+    .collect()
+}
+
 fn locale() -> String {
     std::env::var("LANG")
         .ok()
@@ -181,8 +225,9 @@ impl Root {
                     locale: locale(),
                     time_zone: time_zone(),
                     tool: ready.app_tool().map(|t| t.raw.clone()),
+                    styles: host_styles(),
                 });
-                self.app_bridge_for(&key).theme_dark = Some(dark);
+                self.app_bridge_for(&key).look = Some((dark, host_styles()));
                 self.app_send(&key, &ma::reply(&id, Ok(result)));
             }
             Outcome::Initialized => {
@@ -368,7 +413,7 @@ impl Root {
         // A change of light or dark reaches a page that is ready (held until it is).
         if let Some(Status::Ready(r)) = &status {
             let key = r.key(&shown.root);
-            if let Some(msg) = self.app_bridge_for(&key).theme(dark) {
+            if let Some(msg) = self.app_bridge_for(&key).theme(dark, &host_styles()) {
                 self.app_send(&key, &msg);
             }
         }
