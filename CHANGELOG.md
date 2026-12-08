@@ -18,6 +18,7 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 ### New
 
 - **Dashboards can hand you to an agent.** A tool's dashboard can start a session in its project with a question already written in the message box, such as what its last error means. Nothing is sent until you read it and press Return. <!-- bot -->
+- **Dashboards open your files.** A dashboard can open a file of its project in the editor you chose on Settings → Editor (a PDF in Preview), and only files inside the project. <!-- file-text -->
 
 ## 0.1.25 · 2026-12-08
 

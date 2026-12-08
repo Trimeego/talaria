@@ -90,7 +90,7 @@ PAGE = r"""<!doctype html>
 <h1>kiln dashboard</h1>
 <div class="row">State: <span class="pill" id="state">unknown</span> <span id="theme"></span></div>
 <div class="stats" id="stats"></div>
-<div class="row"><button id="start">Start</button><button id="stop">Stop</button><button id="ask">Ask an agent</button><span id="note"></span></div>
+<div class="row"><button id="start">Start</button><button id="stop">Stop</button><button id="ask">Ask an agent</button><button id="open">Open kiln.toml</button><span id="note"></span></div>
 <div class="row">Polls answered: <span id="polls">0</span> · last update <span id="now">never</span></div>
 <pre id="log"></pre>
 <script>
@@ -118,11 +118,12 @@ PAGE = r"""<!doctype html>
     if (m.method === 'ui/notifications/tool-input') log('tool input received');
     if (m.method === 'ui/resource-teardown') send({ jsonrpc: '2.0', id: m.id, result: {} });
   });
-  let polls = 0;
+  let polls = 0, root = '';
   const poll = async () => {
     try {
       const r = await call('tools/call', { name: 'overview', arguments: {} });
       const s = r.structuredContent || {};
+      root = s.root || root;
       polls++; $('polls').textContent = polls; $('state').textContent = s.state; $('now').textContent = s.now;
       $('stats').innerHTML = '';
       for (const st of s.stats || []) {
@@ -151,7 +152,15 @@ PAGE = r"""<!doctype html>
     } catch (e) { $('note').textContent = 'ask refused: ' + (e.message || e.code); log('ask refused (' + e.code + ')'); }
   };
   $('ask').addEventListener('click', ask);
-  window.kiln = { start: act('start'), stop: act('stop'), ask, call };
+  // A file in the project opens in the chosen editor; `kiln.open('/etc/hosts')` is refused.
+  const open = async path => {
+    try {
+      await call('ui/open-link', { url: 'file://' + encodeURI(path || root + '/kiln.toml') });
+      log('open: ok');
+    } catch (e) { $('note').textContent = 'open refused: ' + (e.message || e.code); log('open refused (' + e.code + ')'); }
+  };
+  $('open').addEventListener('click', () => open());
+  window.kiln = { start: act('start'), stop: act('stop'), ask, open, call };
   (async () => {
     const r = await call('ui/initialize', {
       protocolVersion: '2026-01-26',
@@ -225,6 +234,7 @@ def overview():
     up = int(time.time() - state["since"]) if state["running"] and state["since"] else 0
     s = {
         "now": time.strftime("%H:%M:%S"),
+        "root": os.getcwd(),
         "state": "running" if state["running"] else "stopped",
         "stats": [
             {"name": "uptime (s)", "value": up},

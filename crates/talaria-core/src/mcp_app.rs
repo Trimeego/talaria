@@ -440,6 +440,12 @@ pub enum Outcome {
         id: Value,
         url: String,
     },
+    /// A `file://` link: open the file (only one inside the tool's root, checked by the UI with
+    /// [`file_in_root`]) as a ⌘-click in a terminal would.
+    OpenFile {
+        id: Value,
+        path: PathBuf,
+    },
     /// `ui/message`: start a session in the project with `text` in its message box, unsent (the
     /// user reads it and sends it, or not).
     Message {
@@ -618,16 +624,24 @@ impl PageBridge {
                 if !f.allowed {
                     return fail(&id, code::DECLINED, "the user has not allowed this app yet");
                 }
-                if !link_ok(url) {
-                    return fail(&id, code::INVALID_PARAMS, "only http and https links open");
+                let file = file_link(url);
+                if !link_ok(url) && file.is_none() {
+                    return fail(
+                        &id,
+                        code::INVALID_PARAMS,
+                        "only http and https links, and files in the project, open",
+                    );
                 }
                 // An open holds no server slot; it has its own, tighter limit.
                 if !take_open(&mut self.links, f.now) {
                     return fail(&id, code::BUSY, "too many links; try again in a moment");
                 }
-                Outcome::OpenLink {
-                    id,
-                    url: url.to_owned(),
+                match file {
+                    Some(path) => Outcome::OpenFile { id, path },
+                    None => Outcome::OpenLink {
+                        id,
+                        url: url.to_owned(),
+                    },
                 }
             }
             "ui/message" => {
@@ -791,6 +805,27 @@ pub fn message_text(params: &Map<String, Value>) -> Result<String, &'static str>
         return Err("the message is too long");
     }
     Ok(text)
+}
+
+/// A dashboard's `file://` link as a path: on this Mac (no host, or localhost), absolute, percent
+/// escapes decoded, query and fragment dropped (so a `#L12` is ignored: files open, not lines).
+pub fn file_link(url: &str) -> Option<PathBuf> {
+    let rest = url.strip_prefix("file://")?;
+    let (host, _) = rest.split_once('/')?;
+    if url.len() > 4096 || !(host.is_empty() || host.eq_ignore_ascii_case("localhost")) {
+        return None;
+    }
+    let end = rest.find(['?', '#']).unwrap_or(rest.len());
+    let path = talaria_rex::path_from_file_url(&format!("file://{}", &rest[..end]))?;
+    (path.starts_with('/') && !path.chars().any(char::is_control)).then(|| PathBuf::from(path))
+}
+
+/// Where a dashboard's file link may lead: a file (not a folder) that exists inside the tool's
+/// root, both resolved first, so `..` and symbolic links cannot leave the project.
+pub fn file_in_root(path: &std::path::Path, root: &std::path::Path) -> Option<PathBuf> {
+    let real = path.canonicalize().ok()?;
+    let base = root.canonicalize().ok()?;
+    (real.starts_with(&base) && real.is_file()).then_some(real)
 }
 
 /// An http(s) link with a host, no spaces or control characters, not too long.
@@ -1130,9 +1165,20 @@ mod tests {
             error_code(&open(&mut b, "https://docs.example/y", true)),
             Some(code::BUSY)
         );
+        // A file link is the UI's to check against the tool's root.
+        b = ready_bridge();
+        assert_eq!(
+            open(&mut b, "file:///etc/hosts#L3", true),
+            Outcome::OpenFile {
+                id: json!(5),
+                path: PathBuf::from("/etc/hosts")
+            }
+        );
+        b = ready_bridge();
         for bad in [
             "javascript:alert(1)",
-            "file:///etc/hosts",
+            "file://evil.example/etc/hosts",
+            "file:relative/x",
             "https://",
             "https:///x",
             "http://a b",
@@ -1166,6 +1212,30 @@ mod tests {
             o,
             Outcome::Reply(json!({"jsonrpc":"2.0","id":"a-1","result":{}}))
         );
+    }
+
+    #[test]
+    fn file_links_stay_in_the_root() {
+        assert_eq!(
+            file_link("file:///a/My%20Code/x.rs?y#L2"),
+            Some(PathBuf::from("/a/My Code/x.rs"))
+        );
+        assert_eq!(file_link("file://localhost/a"), Some(PathBuf::from("/a")));
+        assert_eq!(file_link("file://lab/a"), None);
+        assert_eq!(file_link("file:///a%0Ab"), None);
+        let dir = std::env::temp_dir().join(format!("talaria-filelink-{}", std::process::id()));
+        let root = dir.join("proj");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
+        std::fs::write(dir.join("secret"), "x").unwrap();
+        std::os::unix::fs::symlink(dir.join("secret"), root.join("link")).unwrap();
+        assert!(file_in_root(&root.join("src/main.rs"), &root).is_some());
+        assert!(file_in_root(&root.join("src/../src/main.rs"), &root).is_some());
+        assert_eq!(file_in_root(&root.join("../secret"), &root), None);
+        assert_eq!(file_in_root(&root.join("link"), &root), None);
+        assert_eq!(file_in_root(&root.join("src"), &root), None);
+        assert_eq!(file_in_root(&root.join("missing.rs"), &root), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

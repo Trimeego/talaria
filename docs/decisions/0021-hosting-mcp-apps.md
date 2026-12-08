@@ -1,6 +1,6 @@
 # 0021: Hosting MCP Apps from project tools
 
-2026-12-07. Accepted (phases 0 and 1 built, phase 2 under way: `ui/message`; see "As built").
+2026-12-07. Accepted (phases 0 and 1 built, phase 2 under way: `ui/message`, file links; see "As built").
 
 ## Context
 
@@ -65,6 +65,13 @@ bridge).
   - `resources/read {uri}` → only the app's own `ui://` resource or one a listed tool names.
   - `ui/open-link {url}` → http(s) with a host only, through `/usr/bin/open --`, and only once the app is
     allowed: the page picks the URL, so a link can carry what the page read.
+  - `ui/open-link` with a `file://` URL (amendment 2026-12-08: the spec has no request to open a file, and
+    the chosen editor is called with a path only, so there is no editor-neutral line): no host or
+    `localhost`, percent escapes decoded, query and fragment dropped (`#L12` is ignored: the file opens, not
+    the line). Opened only if, with links resolved (`mcp_app::file_in_root`), it is a file inside the tool's
+    root, never a folder; then as a ⌘-click in a terminal opens it (`terminal_links::open`: text in the
+    editor from Settings → Editor, else `open -t`; a PDF in Preview; anything else revealed in the Finder).
+    Same consent and limit as links. Outside the root or missing: -32602.
   - `ui/message {role: "user", content}` → a new session in the tool's root (inside the project) with the
     text in its message box, unsent, and `{}` to the page at once. Content is one text block, as the spec
     shows, or a list of text blocks (joined with a blank line); any other block, another role, empty text or
@@ -112,7 +119,8 @@ bridge).
   to look like a date, and its UI extension capability is not required (the resource's MIME type is).
 - Live data is polled by the page (the spec has no host push for tool data outside a tool call); Talaria pushes
   only the theme. The once-a-second poll floor became the per-second and in-flight limits above.
-- Host requests other than open-link and `ui/message` (open in editor, summary state and sidebar dot) are phase 2.
+- Host requests other than open-link (file links included) and `ui/message` (summary state and sidebar dot) are phase 2.
+  The stub's "Open kiln.toml" button (`kiln.open(path)`) sends a file link.
   The stub's "Ask an agent" button (`kiln.ask()`) sends a `ui/message`; in a demo the text goes into a demo
   session in that folder.
 - `TALARIA_DEMO=mcp-app` runs the stub server (`scripts/stub_mcp_app.py`, "kiln", python3 standard library),
@@ -135,6 +143,6 @@ bridge).
 
 0. Spike: minimal client, stub server and stub app drawn in the web view; a button calls a tool. Done.
 1. Host: config fields, process lifecycle, consent, destructive confirm, limits, fallback, Activity. Done.
-2. Host requests: `ui/message` to a new session's composer (done), open in editor, summary state and sidebar dot,
+2. Host requests: `ui/message` to a new session's composer (done), open in editor (done, file only), summary state and sidebar dot,
    notifications.
 3. Later: remotes and the phone; any MCP server's app, not just project tools (Settings → MCP).

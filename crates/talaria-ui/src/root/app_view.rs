@@ -280,6 +280,38 @@ impl Root {
             Outcome::OpenLink { id, url } => {
                 dispatch(self, id, "ui/open-link", json!({ "url": url }), cx)
             }
+            Outcome::OpenFile { id, path } => {
+                // As a ⌘-click in a terminal opens a file (the chosen editor for text, Preview for a
+                // PDF, else the Finder), but only a file inside the tool's root, and no line.
+                let root = std::path::PathBuf::from(&root);
+                let editor = self.model.read(cx).editor.program.clone();
+                let task = cx.background_executor().spawn(async move {
+                    use talaria_core::terminal_links::{self as links, Target};
+                    let Some(path) = ma::file_in_root(&path, &root) else {
+                        let e =
+                            RpcError::new(code::INVALID_PARAMS, "only files in the project open");
+                        return (Err(e), None);
+                    };
+                    let kind = links::kind_of(&path);
+                    match links::open(&Target::File { path, kind }, editor.as_deref()) {
+                        Ok(()) => (Ok(json!({})), None),
+                        Err(note) => (
+                            Err(RpcError::new(code::SERVER, "the file could not be opened")),
+                            Some(note),
+                        ),
+                    }
+                });
+                cx.spawn(async move |this, cx| {
+                    let (result, note) = task.await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.app_send(&key, &ma::reply(&id, result));
+                        if let Some(note) = note {
+                            this.show_toast(note, None, cx);
+                        }
+                    });
+                })
+                .detach();
+            }
             Outcome::Message { id, text } => {
                 // Answered at once: the text waits, unsent, in a new session in the tool's folder
                 // (inside the project), which takes the screen.
