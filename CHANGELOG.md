@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+## 0.1.25 · 2026-12-08
+
+Project tools bring their own dashboard: one place to start, watch and fix them.
+
 ### New
 
 - **Project tools bring their own dashboard.** A development tool that ships an MCP App gets one place to run it: its row in the project menu opens the dashboard, with its state, buttons and live logs right in Talaria, updated with each release of the tool. A shell inside the tool opens from the dashboard's header, and the separate commands wait under More commands. Dashboards take Talaria's colours and fonts, light or dark and in every tint. Talaria asks before the dashboard first uses its tool and before anything destructive, keeps it off the network, and lists every call it makes. <!-- gauge -->
