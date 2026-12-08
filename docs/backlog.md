@@ -76,7 +76,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
-- Project tool state ring and banners (ADR 0021 amendment 2026-12-08): a tool's `"summary"` read-only tool, asked every minute once its dashboard is allowed; a ring on the project row, a banner naming the project when it turns bad (also ADR 0015's quiet state dot).
+- Project tool state ring and banners (ADR 0021 amendment 2026-12-08, 59d7793): a tool's `"summary"` read-only tool, asked every minute once its dashboard is allowed; a ring on the project row, a banner naming the project when it turns bad (also ADR 0015's quiet state dot).
 
 - Dashboards open files in the project (ADR 0021 amendment 2026-12-08, fe633d3): a `file://` `ui/open-link` opens a file inside the tool's root as a terminal ⌘-click does; never at a line.
 - Dashboards hand you to an agent (ADR 0021 phase 2, c045b8e): a page's `ui/message` opens a session in the project with its text in the message box, unsent.

@@ -119,19 +119,22 @@ The spec has no way for an app to report a state, and a page runs only while its
 server stops `IDLE_SECS` after it goes behind a session), so a state the page reports would be fresh only while
 the user is looking at it. The user chose Talaria asking the tool itself.
 
-- **Opt-in:** a tool's `"summary": "<tool name>"` in project-tools.json (needs `mcp`; a plain MCP tool name).
+- **Opt-in:** a tool's `"summary": "<tool name>"` in project-tools.json (a plain MCP tool name). It needs a
+  dashboard (`mcp` and `app`): only a dashboard asks the user to allow the server.
 - **What it returns:** `structuredContent.state`, one of `ok`, `working`, `attention`, `failed`
   (`mcp_app::Summary`); `isError`, anything else or no answer is no state. A closed set: the tool's words never
   reach the sidebar, a banner, the menu bar, the status socket, the phone or the log.
-- **When:** every `SUMMARY_SECS` (60), first five seconds after launch, this Mac only, for every root where
+- **When:** every `SUMMARY_SECS` (60), first five seconds after launch (on a real launch the projects' tools
+  are usually found later, so the first ring comes about a minute in), this Mac only, for every root where
   the tool's marker was found and its program is pinned (`poll_summaries` in `talaria-app/src/mcp_app.rs`).
   It shares the dashboard's server (one `initialize` per connection); a server Talaria asks is not idle-stopped
   (`Entry.polled`), so **one server process runs per opted-in project while Talaria runs**: the cost the user
   accepted. A root no longer asked drops its state and, if no page is open, its server.
-- **Only an allowed, read-only tool:** after `initialize`, the server's `name@version` must be in the profile
-  on screen's `app_approvals` (what the dashboard checks), else the server is stopped (unless its dashboard
-  is open) and not started again until the allowed list changes; the tool must be listed with
-  `readOnlyHint: true` (`summary_tool_ok`). Called with no arguments, 10 s timeout. These calls are not in
+- **Only an allowed, read-only tool:** after `initialize`, the server's `name@version` must be allowed in
+  one of this Mac's profiles (the servers are this Mac's, not a profile's), and the tool listed with
+  `readOnlyHint: true` (`summary_tool_ok`). A root that fails either, or whose server would not start or
+  initialize, is given up: its server stopped unless its dashboard is open, and not asked again until the
+  tool's config, its pinned program or the allowed list changes (no respawning every minute). Called with no arguments, 10 s timeout. These calls are not in
   Activity (it lists the page's calls).
 - **Never stale:** a failed ask, a stopped server (`watch` clears it at once) or a root dropped leaves no
   state. The view hears only changes (`TOLD`), so polling does not redraw the window.
@@ -143,7 +146,7 @@ the user is looking at it. The user chose Talaria asking the tool itself.
 - **Banners** (`attention::ToolAlerts`, tested): only while the window is not in front, only when a state turns
   to attention or failed from another state (the first state seen is the baseline, so a tool failing at launch
   does not banner each time; a state that went away starts a new baseline), at most once per tool every
-  `ALERT_GAP_SECS` (10 minutes). The banner names the project and the kind of state only. Not on the Dock
+  `ALERT_GAP_SECS` (10 minutes); a turn within the gap is not bannered later (the ring shows it). The banner names the project and the kind of state only. Not on the Dock
   badge or in the menu bar (not done).
 - The stub's `status` tool reports `KILN_STATE` (default ok while running, attention while stopped); the demo
   opts it in, so `KILN_STATE=failed TALARIA_DEMO=mcp-app TALARIA_DEMO_APP_ALLOWED=1` shows the ring.

@@ -332,7 +332,15 @@ fn main() {
                             }
                             backend::UiUpdate::ShowApp(shown) => m.show_app(shown, cx),
                             backend::UiUpdate::Approvals(tx) => {
-                                let _ = tx.send(m.state.app_approvals.clone());
+                                // The servers are this Mac's: a yes in any of its profiles counts.
+                                let all = m
+                                    .all_states()
+                                    .filter(|s| {
+                                        talaria_core::machines::split(&s.profile).1.is_none()
+                                    })
+                                    .flat_map(|s| s.app_approvals.iter().cloned())
+                                    .collect();
+                                let _ = tx.send(all);
                             }
                             backend::UiUpdate::Peers(apply) => {
                                 apply(&mut m.peers);

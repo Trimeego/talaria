@@ -531,15 +531,14 @@ static TOLD: LazyLock<Mutex<std::collections::BTreeMap<PathBuf, ma::Summary>>> =
 
 /// Talaria asks each opted-in tool (`"summary"` in project-tools.json) for its project's state
 /// every `SUMMARY_SECS` (ADR 0021 amendment 2026-12-08), sharing the dashboard's server. Only a
-/// tool the server marks read-only, and only once the user allowed that server version: a server
-/// not allowed is stopped (unless its dashboard is open) and not started again until the allowed
-/// list changes. Anything that fails leaves no state, never a stale one.
+/// tool the server marks read-only, and only once the user allowed that server version (in any of
+/// this Mac's profiles). A root that cannot be asked (not allowed, no such read-only tool, a
+/// server that would not start) is left alone, its server stopped unless its dashboard is open,
+/// until the tool's config, its pinned program or the allowed list changes. Anything that fails
+/// leaves no state, never a stale one.
 pub async fn poll_summaries(ui: UnboundedSender<UiUpdate>) {
-    use std::collections::{BTreeMap, BTreeSet};
-    use talaria_core::project_tools as pt;
-    // Root → the server's `name@version` last seen there, and the allowed list then: a server not
-    // allowed is not started again until that list changes.
-    let mut refused: HashMap<PathBuf, (String, BTreeSet<String>)> = HashMap::new();
+    use std::collections::BTreeMap;
+    let mut skipped: HashMap<PathBuf, Skip> = HashMap::new();
     // The first ask a few seconds in, once the projects' tools are found.
     let mut tick = tokio::time::interval_at(
         tokio::time::Instant::now() + Duration::from_secs(5),
@@ -556,14 +555,16 @@ pub async fn poll_summaries(ui: UnboundedSender<UiUpdate>) {
         let Ok(allowed) = rx.await else {
             return;
         };
-        let wanted: BTreeMap<PathBuf, pt::Tool> = view
+        let wanted: BTreeMap<PathBuf, (talaria_core::project_tools::Tool, PathBuf)> = view
             .roots
             .values()
             .flatten()
             .filter_map(|(id, root)| {
                 let t = view.config()?.tool(id)?;
-                (t.summary.is_some() && view.pinned(id).is_some())
-                    .then(|| (root.clone(), t.clone()))
+                let program = view.pinned(id)?;
+                t.summary
+                    .is_some()
+                    .then(|| (root.clone(), (t.clone(), program.to_path_buf())))
             })
             .collect();
         // Roots no longer asked: their state goes, and so does a server only the asking kept.
@@ -575,21 +576,30 @@ pub async fn poll_summaries(ui: UnboundedSender<UiUpdate>) {
                 .map(|(r, _)| r.clone())
                 .collect();
             for r in &gone {
-                let idle = apps.get(r).is_some_and(|e| e.closed.is_some());
-                if idle {
-                    apps.remove(r);
-                } else if let Some(e) = apps.get_mut(r) {
-                    e.polled = false;
-                }
+                release(&mut apps, r);
             }
         }
+        skipped.retain(|r, _| wanted.contains_key(r));
         let mut now = BTreeMap::new();
-        for (root, tool) in wanted {
-            if refused.get(&root).is_some_and(|(_, list)| *list == allowed) {
+        for (root, (tool, program)) in wanted {
+            let skip = Skip {
+                fingerprint: serde_json::to_string(&(&tool, &program)).unwrap_or_default(),
+                allowed: allowed.clone(),
+            };
+            if skipped.get(&root) == Some(&skip) {
                 continue;
             }
-            if let Some(s) = ask_summary(&ui, &root, &tool, &view, &allowed, &mut refused).await {
-                now.insert(root, s);
+            match ask_summary(&ui, &root, &tool, &program, &allowed).await {
+                Asked::State(s) => {
+                    skipped.remove(&root);
+                    if let Some(s) = s {
+                        now.insert(root, s);
+                    }
+                }
+                Asked::GiveUp => {
+                    release(&mut APPS.lock().unwrap(), &root);
+                    skipped.insert(root, skip);
+                }
             }
         }
         let changed = {
@@ -605,18 +615,48 @@ pub async fn poll_summaries(ui: UnboundedSender<UiUpdate>) {
     }
 }
 
+/// Why a root is not asked again yet: what it was asked with.
+#[derive(PartialEq)]
+struct Skip {
+    /// The tool's config and pinned program.
+    fingerprint: String,
+    allowed: ma::Approvals,
+}
+
+enum Asked {
+    /// Asked: its state, or none this time (no answer, an error, a word outside the set).
+    State(Option<ma::Summary>),
+    /// Not to be asked until something changes.
+    GiveUp,
+}
+
+/// The asking no longer keeps `root`'s server: stopped unless its dashboard is open.
+fn release(apps: &mut HashMap<PathBuf, Entry>, root: &Path) {
+    let idle = match apps.get_mut(root) {
+        Some(e) => {
+            e.polled = false;
+            e.closed.is_some()
+        }
+        None => false,
+    };
+    if idle {
+        apps.remove(root);
+    }
+}
+
 /// One tool's state now: its server (the dashboard's, or one started for this), checked against
 /// the allowed list, then its summary tool called.
 async fn ask_summary(
     ui: &UnboundedSender<UiUpdate>,
     root: &Path,
     tool: &talaria_core::project_tools::Tool,
-    view: &talaria_core::project_tools::ToolsView,
-    allowed: &std::collections::BTreeSet<String>,
-    refused: &mut HashMap<PathBuf, (String, std::collections::BTreeSet<String>)>,
-) -> Option<ma::Summary> {
+    program: &Path,
+    allowed: &ma::Approvals,
+) -> Asked {
     use talaria_core::project_tools as pt;
-    let name = tool.summary.as_deref()?;
+    let Some(name) = tool.summary.as_deref() else {
+        return Asked::GiveUp;
+    };
     let reuse = {
         let mut apps = APPS.lock().unwrap();
         let e = apps.entry(root.to_path_buf()).or_insert_with(|| Entry {
@@ -630,9 +670,14 @@ async fn ask_summary(
     let client = match reuse {
         Some(c) => c,
         None => {
-            let program = view.pinned(&tool.id)?;
-            let line = pt::server_line(program, &tool.mcp, root, pt::find_direnv().as_deref())?;
-            let (client, died) = Client::spawn(&line, root).ok()?;
+            let Some(line) =
+                pt::server_line(program, &tool.mcp, root, pt::find_direnv().as_deref())
+            else {
+                return Asked::GiveUp;
+            };
+            let Ok((client, died)) = Client::spawn(&line, root) else {
+                return Asked::GiveUp;
+            };
             drop(line);
             watch(ui.clone(), root.to_path_buf(), &client, died);
             let mut apps = APPS.lock().unwrap();
@@ -647,22 +692,11 @@ async fn ask_summary(
             }
         }
     };
-    let (server, tools) = init_and_list(&client).await.ok()?;
-    let key = server.approval_key();
-    if !allowed.contains(&key) {
-        refused.insert(root.to_path_buf(), (key, allowed.clone()));
-        let mut apps = APPS.lock().unwrap();
-        if let Some(e) = apps.get_mut(root) {
-            e.polled = false;
-            if e.closed.is_some() {
-                apps.remove(root);
-            }
-        }
-        return None;
-    }
-    refused.remove(root);
-    if !ma::summary_tool_ok(&tools, name) {
-        return None;
+    let Ok((server, tools)) = init_and_list(&client).await else {
+        return Asked::GiveUp;
+    };
+    if !allowed.contains(&server.approval_key()) || !ma::summary_tool_ok(&tools, name) {
+        return Asked::GiveUp;
     }
     let result = client
         .call(
@@ -670,9 +704,8 @@ async fn ask_summary(
             json!({ "name": name, "arguments": {} }),
             Duration::from_secs(ma::SUMMARY_TIMEOUT_SECS),
         )
-        .await
-        .ok()?;
-    ma::Summary::parse(&result)
+        .await;
+    Asked::State(result.ok().and_then(|r| ma::Summary::parse(&r)))
 }
 
 /// Ends every dashboard's server (Talaria is quitting: tasks are not dropped).
@@ -693,6 +726,53 @@ mod tests {
     fn stub() -> Option<PathBuf> {
         let p = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../scripts/stub_mcp_app.py");
         (Path::new("/usr/bin/python3").exists() && p.exists()).then_some(p)
+    }
+
+    /// Asking a tool for its state with no dashboard open: a server not allowed is given up and
+    /// stopped; an allowed one answers and is kept for the next ask.
+    #[tokio::test]
+    async fn summaries_ask_only_an_allowed_server_and_release_it() {
+        let Some(script) = stub() else {
+            eprintln!("skipped: no python3");
+            return;
+        };
+        let root = std::env::temp_dir().join(format!("talaria-summary-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let config = talaria_core::project_tools::Config::parse(
+            &json!({ "tools": [ {
+                "id": "kiln", "name": "Kiln", "marker": "kiln.toml",
+                "program": { "name": "python3" },
+                "mcp": [script.to_string_lossy()],
+                "app": "ui://kiln/dashboard",
+                "summary": "status"
+            } ] })
+            .to_string(),
+        )
+        .unwrap();
+        let tool = config.tool("kiln").unwrap();
+        let program = Path::new("/usr/bin/python3");
+        let (ui, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let none = ma::Approvals::new();
+        assert!(matches!(
+            ask_summary(&ui, &root, tool, program, &none).await,
+            Asked::GiveUp
+        ));
+        release(&mut APPS.lock().unwrap(), &root);
+        assert!(!APPS.lock().unwrap().contains_key(&root), "stopped");
+        let yes = ma::Approvals::from(["kiln@0.0.0-stub".to_owned()]);
+        match ask_summary(&ui, &root, tool, program, &yes).await {
+            // The stub reports attention while its environment is stopped.
+            Asked::State(s) => assert_eq!(s, Some(ma::Summary::Attention)),
+            Asked::GiveUp => panic!("an allowed server was given up"),
+        }
+        {
+            let apps = APPS.lock().unwrap();
+            let e = apps.get(&root).unwrap();
+            assert!(e.polled && e.client.as_ref().is_some_and(|c| c.alive()));
+        }
+        release(&mut APPS.lock().unwrap(), &root);
+        assert!(!APPS.lock().unwrap().contains_key(&root));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The stub server, spoken to as the dashboard does: handshake, a call, a refused tool, death.

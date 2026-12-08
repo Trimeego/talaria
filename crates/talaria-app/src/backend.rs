@@ -71,7 +71,7 @@ pub enum UiUpdate {
     Peers(Box<dyn FnOnce(&mut talaria_core::peers::Peers) + Send>),
     /// A change to what Talaria knows of project tools' dashboards (ADR 0021).
     Apps(Box<dyn FnOnce(&mut talaria_core::mcp_app::AppsView) + Send>),
-    /// The dashboards allowed in the profile on screen (what the dashboard itself checks).
+    /// The dashboards allowed in any of this Mac's profiles.
     Approvals(tokio::sync::oneshot::Sender<talaria_core::mcp_app::Approvals>),
     /// Show a project tool's dashboard in the main pane (a demo opens one on launch).
     ShowApp(talaria_core::mcp_app::Shown),

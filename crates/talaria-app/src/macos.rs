@@ -480,11 +480,14 @@ pub fn notify_unseen(fresh: &[Busy]) {
 /// state only, never what the tool said.
 pub fn notify_tools(fresh: &[(String, talaria_core::mcp_app::Summary)]) {
     let on = STATE.with(|s| s.borrow().as_ref().is_some_and(|s| s.notify));
-    if fresh.is_empty() || !on {
+    if fresh.is_empty() {
         return;
     }
     if std::env::var_os("TALARIA_DEMO").is_some() {
         eprintln!("notifying about {} project tool(s)", fresh.len());
+    }
+    if !on {
+        return;
     }
     let at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

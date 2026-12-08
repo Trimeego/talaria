@@ -181,8 +181,9 @@ impl Config {
                     && s.len() <= 128
                     && s.bytes()
                         .all(|c| c.is_ascii_alphanumeric() || b"-_./".contains(&c));
-                if t.mcp.is_empty() || !name_ok {
-                    return bad("a summary that is not a tool name of its MCP server");
+                // Only a dashboard asks the user to allow the server, so a summary needs one.
+                if t.dashboard().is_none() || !name_ok {
+                    return bad("a summary without a dashboard, or not a tool name of its server");
                 }
             }
             if let Some(b) = &t.program.build {
@@ -627,10 +628,13 @@ mod tests {
         assert!(with(r#""mcp": ["mcp"], "app": "https://example.com","#).is_err());
         assert!(with(r#""mcp": ["mc\np"],"#).is_err());
         // A summary tool needs the server, and a plain tool name.
-        let c = with(r#""mcp": ["mcp"], "summary": "status","#).unwrap();
+        let app = r#""mcp": ["mcp"], "app": "ui://kiln/dashboard","#;
+        let c = with(&format!(r#"{app} "summary": "status","#)).unwrap();
         assert_eq!(c.tool("devenv").unwrap().summary.as_deref(), Some("status"));
         assert!(with(r#""summary": "status","#).is_err());
-        assert!(with(r#""mcp": ["mcp"], "summary": "st atus","#).is_err());
+        // The user allows a server from its dashboard: no dashboard, no summary.
+        assert!(with(r#""mcp": ["mcp"], "summary": "status","#).is_err());
+        assert!(with(&format!(r#"{app} "summary": "st atus","#)).is_err());
     }
 
     #[test]
