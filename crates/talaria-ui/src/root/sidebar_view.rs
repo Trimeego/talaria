@@ -3,8 +3,8 @@
 //! what is pinned, one focus block (Recent, Projects or Archived) and the profile rail.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, AnyView, Context, FontWeight, Render, Rgba, SharedString,
-    Styled, Window,
+    div, prelude::*, px, AnyElement, AnyView, Context, FontWeight, MouseButton, Render, Rgba,
+    SharedString, Styled, Window,
 };
 use talaria_core::guide::Spot;
 use talaria_core::mcp_app::Summary;
@@ -591,6 +591,17 @@ impl Root {
                     }),
             )
             .children(more)
+            // A right click opens the row's ⋯ menu, as on any Mac list.
+            .when(has_menu, |d| {
+                let key = menu_key.clone();
+                d.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_session_menu(&key, cx)
+                    }),
+                )
+            })
             .on_click(move |_, _, cx| model.read(cx).dispatch(Action::Select(sid.clone())));
         let line = self.reorderable(line, place.as_ref(), &title, cx);
         match menu {
@@ -823,12 +834,21 @@ impl Root {
                 )
             })
             .when(!p.is_home, |d| {
+                let right_id = menu_id.clone();
                 d.child(self.project_more(p, "proj-row").on_click(cx.listener(
                     move |this, _, _, cx| {
                         cx.stop_propagation();
                         this.toggle_project_menu(&menu_id, cx)
                     },
                 )))
+                // A right click opens the ⋯ menu too.
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_project_menu(&right_id, cx)
+                    }),
+                )
             })
             .when_some(tool_state, |d, (tool, state)| {
                 // The tool's own state (ADR 0021 amendment): a ring, so it never reads as a
@@ -2353,9 +2373,18 @@ impl Root {
                         },
                     )
                     .when(!p.is_home, |d| {
+                        let right_id = menu_id.clone();
                         d.child(self.project_more(p, "proj-title").on_click(cx.listener(
                             move |this, _, _, cx| this.toggle_project_menu(&menu_id, cx),
                         )))
+                        // A right click opens the ⋯ menu too.
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_project_menu(&right_id, cx)
+                            }),
+                        )
                     })
                     .into_any_element(),
             );
@@ -3068,6 +3097,14 @@ impl Root {
             .id(SharedString::from(format!("t-{indent}-{}", t.block_id)))
             .group("terminal-row")
             .relative()
+            // A right click opens the row's ⋯ menu, as on any Mac list.
+            .on_mouse_down(MouseButton::Right, {
+                let key = menu_key.clone();
+                cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_session_menu(&key, cx)
+                })
+            })
             .cursor_pointer()
             .map(|d| mark_selected(d, self.on_screen(shown, true, cx)))
             .pl(px(12. + indent))

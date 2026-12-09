@@ -4,7 +4,7 @@
     {
       "id": "projects",
       "title": "Your work, by project",
-      "body": "Each project lists its sessions, terminals, scheduled runs and artifacts until you dismiss them. Click a project to go inside it. Its arrow folds it, and its ⋯ menu starts a session there or opens the folder in your editor."
+      "body": "Each project lists its sessions, terminals, scheduled runs and artifacts until you dismiss them. Click a project to go inside it. Its arrow folds it, and its ⋯ menu (or a right click on the project) starts a session there or opens the folder in your editor. A right click on a session or terminal row opens its ⋯ menu too."
     },
     {
       "id": "sessions",

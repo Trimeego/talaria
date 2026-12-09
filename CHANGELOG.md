@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+### Better
+
+- **Right-click for a row's menu.** Right-click a project, session or terminal in the sidebar to open its ⋯ menu, as in any Mac list. <!-- ellipsis -->
+
 ## 0.1.27 · 2026-12-08
 
 Dashboards stay one click away in the sidebar or in their own window, and copying from sessions works as it should.

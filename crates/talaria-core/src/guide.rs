@@ -56,7 +56,7 @@ const fn ask(id: &'static str, title: &'static str, body: &'static str) -> Topic
 
 pub const TOPICS: &[Topic] = &[
     step("projects", "Your work, by project", Spot::Sidebar, None,
-        "Each project lists its sessions, terminals, scheduled runs and artifacts until you dismiss them. Click a project to go inside it. Its arrow folds it, and its ⋯ menu starts a session there or opens the folder in your editor."),
+        "Each project lists its sessions, terminals, scheduled runs and artifacts until you dismiss them. Click a project to go inside it. Its arrow folds it, and its ⋯ menu (or a right click on the project) starts a session there or opens the folder in your editor. A right click on a session or terminal row opens its ⋯ menu too."),
     step("sessions", "Talk to an agent", Spot::Main, None,
         "Press ⌘N for a new session, type what you want and press Return. The model's name under the session's title changes the model and how hard it thinks. Type / for commands. Drag pictures onto the session (or press Attach image) to send them with your message."),
     step("attention", "It tells you when it needs you", Spot::Sidebar, None,
