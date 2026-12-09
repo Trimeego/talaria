@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+## 0.1.28 · 2026-12-09
+
+Right-click any project, session or terminal in the sidebar for its menu.
+
 ### Better
 
 - **Right-click for a row's menu.** Right-click a project, session or terminal in the sidebar to open its ⋯ menu, as in any Mac list. <!-- ellipsis -->
