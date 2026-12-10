@@ -154,6 +154,57 @@ pub fn handle(m: &mut Model, req: Request, cx: &mut Context<Model>) -> Reply {
             }
             Reply::Now(json!({ "ok": true }))
         }
+        Request::SigninHelpers => {
+            m.reload_signin_helpers();
+            let helpers: Vec<Value> = m
+                .signins
+                .config
+                .helpers
+                .iter()
+                .map(|h| json!({ "id": h.id, "label": h.label }))
+                .collect();
+            // Faults name a helper and its kind of fault only, never the file's text.
+            let problems = &m.signins.config.problems;
+            Reply::Now(json!({ "ok": true, "helpers": helpers, "problems": problems }))
+        }
+        Request::RequestSignin {
+            helper,
+            reason,
+            terminal,
+            wait,
+        } => {
+            m.reload_signin_helpers();
+            let Some(h) = m.signins.config.helper(&helper).cloned() else {
+                return Reply::Now(json!({ "ok": false, "error": format!(
+                    "The user has no sign-in helper “{helper}”; talaria_signin_helpers lists theirs."
+                ) }));
+            };
+            let pane = terminal.as_deref().and_then(|p| m.signin_pane_name(p));
+            let (fresh, rx) = m.ask_signin(&h, reason, terminal, wait, cx);
+            // Only while the window is not in front: otherwise the request is right there.
+            #[cfg(target_os = "macos")]
+            if fresh && cx.active_window().is_none() {
+                crate::macos::notify_signin(&h.label, pane.as_deref());
+            }
+            let _ = (fresh, pane);
+            match rx {
+                Some(rx) => {
+                    let (tx, out) = oneshot::channel();
+                    tokio::spawn(async move {
+                        let v = rx.await.unwrap_or_else(
+                            |_| json!({ "ok": false, "error": "Talaria stopped before the sign-in" }),
+                        );
+                        let _ = tx.send(v);
+                    });
+                    Reply::Later(out)
+                }
+                None => Reply::Now(json!({ "ok": true, "message": "Asked the user." })),
+            }
+        }
+        Request::SigninDone { helper, exit } => {
+            m.signin_finished(&helper, exit, cx);
+            Reply::Now(json!({ "ok": true }))
+        }
         Request::Sessions => {
             let mut rows: Vec<(f64, Value)> = m
                 .all_states()

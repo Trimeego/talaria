@@ -784,6 +784,11 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
                 tokio::task::spawn_blocking(move || run_in_terminal(&ui, &cwd, &label, &command));
                 continue;
             }
+            Action::RunSignin(id) => {
+                let ui = ui.clone();
+                tokio::task::spawn_blocking(move || run_signin(&ui, &id));
+                continue;
+            }
             Action::InstallClaudeSkill => {
                 let ui = ui.clone();
                 tokio::task::spawn_blocking(move || {
@@ -1562,6 +1567,31 @@ fn run_in_terminal(ui: &UnboundedSender<UiUpdate>, cwd: &str, label: &str, comma
         }
     }
     open_embedded(ui, cwd, label, Some(command));
+}
+
+/// Opens a sign-in helper's terminal (ADR 0022): Talaria's runner, typed in the home folder, reads the
+/// helper from the user's file. One open with the same label is shown instead.
+fn run_signin(ui: &UnboundedSender<UiUpdate>, id: &str) {
+    let fail = |e: String| {
+        let _ = ui.send(UiUpdate::Rex(Box::new(move |v| v.error = Some(e))));
+    };
+    let (Ok(home), Ok(exe)) = (std::env::var("HOME"), std::env::current_exe()) else {
+        return fail("Could not find the home folder or Talaria's own executable.".into());
+    };
+    let dir = talaria_status::default_socket_path()
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_default();
+    let config = talaria_core::signin_helpers::load(&dir, std::path::Path::new(&home));
+    let Some(h) = config.helper(id) else {
+        return fail(format!(
+            "No usable sign-in helper “{id}” in signin-helpers.json."
+        ));
+    };
+    let Some(line) = talaria_core::signin_helpers::run_line(&exe, id) else {
+        return fail("Talaria's own path cannot be typed into a terminal.".into());
+    };
+    run_in_terminal(ui, &home, &h.label, &line);
 }
 
 fn open_embedded(ui: &UnboundedSender<UiUpdate>, dir: &str, label: &str, run: Option<&str>) {
@@ -3041,6 +3071,7 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         | Action::DetectTools { .. }
         | Action::PinToolProgram { .. }
         | Action::RunInTerminal { .. }
+        | Action::RunSignin(_)
         | Action::RunInBackground { .. }
         | Action::OpenApp { .. }
         | Action::CloseApp(_)

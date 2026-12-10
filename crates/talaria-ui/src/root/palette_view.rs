@@ -31,6 +31,8 @@ enum Entry {
     /// Open a Rex terminal (Claude Code when true) in the entered project.
     /// A project, Claude Code or a shell, and in Rex or not.
     NewTerminal(Box<talaria_core::projects::ProjectSummary>, bool, bool),
+    /// Run one of the user's sign-in helpers (ADR 0022).
+    Signin(String),
 }
 
 #[derive(Debug, Clone)]
@@ -46,6 +48,8 @@ impl Root {
     pub(super) fn open_palette(&mut self, mode: PaletteMode, cx: &mut Context<Self>) {
         self.palette = Some(mode);
         self.palette_sel = 0;
+        // The user may have edited their sign-in helpers since.
+        self.model.update(cx, |m, _| m.reload_signin_helpers());
         self.palette_box.update(cx, |c, cx| {
             c.clear(cx);
             c.set_menu(true);
@@ -141,6 +145,13 @@ impl Root {
                 ));
             }
         }
+        for h in &m.signins.config.helpers {
+            out.push(Item {
+                label: h.label.clone(),
+                detail: "Sign-in helper".to_owned(),
+                entry: Entry::Signin(h.id.clone()),
+            });
+        }
         out.push(cmd("Toggle sidebar", Entry::ToggleSidebar));
         out.push(cmd("Move sidebar to the other side", Entry::SwapSidebar));
         for p in m.state.projects.iter().flatten() {
@@ -228,6 +239,7 @@ impl Root {
                 model.update(cx, |m, cx| m.set_view(cx, |v| v.toggle_sidebar()))
             }
             Entry::SwapSidebar => model.update(cx, |m, cx| m.set_view(cx, |v| v.swap_side())),
+            Entry::Signin(id) => model.read(cx).dispatch(Action::RunSignin(id)),
             Entry::NewTerminal(project, claude, rex) => {
                 let reuse = self.rex_session_of(&project.id, cx);
                 model

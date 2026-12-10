@@ -265,6 +265,9 @@ pub enum Action {
         label: String,
         command: String,
     },
+    /// Run one of the user's sign-in helpers (ADR 0022) in a titled Talaria terminal in the home
+    /// folder; the user clicked it.
+    RunSignin(String),
     /// Run a project tool's action without a terminal (ADR 0015): `line` goes to a login shell; its
     /// state shows under the project. A failure offers `command` in a terminal labelled
     /// `terminal_label` instead.
@@ -579,6 +582,10 @@ pub struct Model {
     /// The dashboards opened this run, each a row under its project until closed; their servers
     /// keep running meanwhile (ADR 0021 amendment 2026-12-08).
     pub dashboards: talaria_core::mcp_app::Dashboards,
+    /// Sign-in helpers and the open requests for them (ADR 0022). Mac-wide, never saved.
+    pub signins: talaria_core::signin_helpers::View,
+    /// Who waits on each open sign-in request's outcome (agents' MCP calls), by helper id.
+    signin_waiters: HashMap<String, Vec<tokio::sync::oneshot::Sender<serde_json::Value>>>,
     /// The session open before a terminal took the main pane: it comes back when the terminal ends.
     return_to: Option<String>,
     /// A docked layout's terminal ended, so its empty place is closed until the layout changes or
@@ -645,6 +652,8 @@ impl Model {
             app: None,
             apps: Default::default(),
             dashboards: Default::default(),
+            signins: Default::default(),
+            signin_waiters: HashMap::new(),
             return_to: None,
             dock_closed: false,
             panes: Default::default(),
@@ -929,6 +938,88 @@ impl Model {
 
     /// Closes a dashboard wherever it is: its row goes and its server idles out. The session open
     /// before it comes back if it was on screen.
+    /// Reads the user's sign-in helpers again (cheap; they may have edited the file).
+    pub fn reload_signin_helpers(&mut self) {
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let dir = talaria_status::default_socket_path()
+            .parent()
+            .map(std::path::Path::to_path_buf);
+        if let (Some(home), Some(dir)) = (home, dir) {
+            self.signins.config = talaria_core::signin_helpers::load(&dir, &home);
+        }
+    }
+
+    /// An agent (or a helper's failure path) asks the user to run `helper`. Joins an open request
+    /// for it. Returns whether it is new, and with `wait` where its outcome will be told.
+    pub fn ask_signin(
+        &mut self,
+        helper: &talaria_core::signin_helpers::Helper,
+        reason: Option<String>,
+        terminal: Option<String>,
+        wait: bool,
+        cx: &mut Context<Self>,
+    ) -> (
+        bool,
+        Option<tokio::sync::oneshot::Receiver<serde_json::Value>>,
+    ) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
+        // Another Mac's pane id means nothing here.
+        let terminal = terminal.filter(|t| !t.contains('@'));
+        let fresh = self.signins.requests.ask(helper, reason, terminal, now);
+        let rx = wait.then(|| {
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            let list = self.signin_waiters.entry(helper.id.clone()).or_default();
+            list.retain(|w| !w.is_closed());
+            list.push(tx);
+            rx
+        });
+        cx.notify();
+        (fresh, rx)
+    }
+
+    /// A run of `helper` ended: everyone waiting is told; success closes the request.
+    pub fn signin_finished(&mut self, helper: &str, exit: i32, cx: &mut Context<Self>) {
+        self.signins.requests.finished(helper, exit);
+        let answer = if exit == 0 {
+            serde_json::json!({ "ok": true, "exit": 0 })
+        } else {
+            serde_json::json!({ "ok": false, "exit": exit, "error": "the sign-in failed" })
+        };
+        self.tell_signin_waiters(helper, &answer);
+        cx.notify();
+    }
+
+    /// The user turned a request down.
+    pub fn dismiss_signin(&mut self, helper: &str, cx: &mut Context<Self>) {
+        self.signins.requests.dismiss(helper);
+        self.tell_signin_waiters(
+            helper,
+            &serde_json::json!({ "ok": false, "error": "The user dismissed the sign-in request." }),
+        );
+        cx.notify();
+    }
+
+    fn tell_signin_waiters(&mut self, helper: &str, v: &serde_json::Value) {
+        for w in self.signin_waiters.remove(helper).unwrap_or_default() {
+            let _ = w.send(v.clone());
+        }
+    }
+
+    /// The name of the pane a request came from, when it is one of this Mac's terminals.
+    pub fn signin_pane_name(&self, pane: &str) -> Option<String> {
+        self.rex
+            .terminals
+            .list
+            .iter()
+            .find(|t| {
+                t.block_id.strip_prefix(talaria_rex::EMBEDDED_PREFIX) == Some(pane)
+                    || t.panes.iter().any(|p| p.as_str() == pane)
+            })
+            .map(|t| self.rex.name_of(t))
+    }
+
     pub fn close_dashboard(&mut self, root: &std::path::Path, cx: &mut Context<Self>) {
         let was_shown = self.shown_app().is_some_and(|a| a.root == root);
         if self.dashboards.close(root).is_some() {

@@ -105,7 +105,13 @@ pub fn busy<'a>(states: impl IntoIterator<Item = &'a AppState>) -> Vec<Busy> {
 
 /// The badge text: how many sessions and terminals wait on the user or finished with something
 /// they have not seen, or nothing.
-pub fn badge(waiting: &[Waiting], busy: &[Busy], terminals: &[TerminalItem]) -> Option<String> {
+/// `signins` counts open sign-in requests (ADR 0022).
+pub fn badge(
+    waiting: &[Waiting],
+    busy: &[Busy],
+    terminals: &[TerminalItem],
+    signins: usize,
+) -> Option<String> {
     let sessions: HashSet<(&str, &str)> = waiting
         .iter()
         .map(|w| (w.profile.as_str(), w.session_id.as_str()))
@@ -115,7 +121,7 @@ pub fn badge(waiting: &[Waiting], busy: &[Busy], terminals: &[TerminalItem]) -> 
                 .map(|b| (b.profile.as_str(), b.session_id.as_str())),
         )
         .collect();
-    let n = sessions.len() + terminals.iter().filter(|t| t.calls()).count();
+    let n = sessions.len() + terminals.iter().filter(|t| t.calls()).count() + signins;
     (n > 0).then(|| n.to_string())
 }
 
@@ -339,7 +345,7 @@ mod tests {
         let w = waiting([&a, &b]);
         assert_eq!(w.len(), 3);
         assert_eq!(
-            badge(&w, &[], &[]).as_deref(),
+            badge(&w, &[], &[], 0).as_deref(),
             Some("2"),
             "two sessions, three prompts"
         );
@@ -353,7 +359,8 @@ mod tests {
         let fresh = seen.new_since(&waiting([&a, &b]));
         assert_eq!(fresh.len(), 1);
         assert_eq!(fresh[0].prompt_id, "q2");
-        assert_eq!(badge(&[], &[], &[]), None);
+        assert_eq!(badge(&[], &[], &[], 1).as_deref(), Some("1"));
+        assert_eq!(badge(&[], &[], &[], 0), None);
     }
 
     #[test]
@@ -377,7 +384,7 @@ mod tests {
             crate::terminals::TerminalActivity::Finished
         );
         assert_eq!(
-            badge(&waiting([&a]), &b, &items).as_deref(),
+            badge(&waiting([&a]), &b, &items, 0).as_deref(),
             Some("3"),
             "a question, an unseen reply and a finished terminal"
         );
@@ -394,7 +401,7 @@ mod tests {
         );
         rex.mark_seen("block:1");
         assert_eq!(
-            badge(&waiting([&a]), &b, &terminals(&rex, &[], "default")).as_deref(),
+            badge(&waiting([&a]), &b, &terminals(&rex, &[], "default"), 0).as_deref(),
             Some("2")
         );
     }
@@ -427,7 +434,7 @@ mod tests {
             items.iter().all(|i| !i.label.contains("Deploy")),
             "never the message"
         );
-        assert_eq!(badge(&[], &[], &items).as_deref(), Some("1"));
+        assert_eq!(badge(&[], &[], &items, 0).as_deref(), Some("1"));
 
         let mut seen = TerminalsSeen::default();
         assert_eq!(seen.new_since(&items).len(), 1);

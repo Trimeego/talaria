@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+### New
+
+- **Sign-in helpers.** List the commands that renew your credentials in signin-helpers.json, and an agent whose command failed on an expired sign-in can ask you to run one instead of being restarted. The request shows at the top of the sidebar with the terminal that asked; Run signs you in in a terminal of its own, and the agent carries on once it worked. Helpers are in the command palette too. <!-- key-round -->
+
 ## 0.1.28 · 2026-12-09
 
 Right-click any project, session or terminal in the sidebar for its menu.

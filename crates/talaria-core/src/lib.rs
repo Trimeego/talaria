@@ -38,6 +38,7 @@ pub mod projects;
 pub mod row_order;
 pub mod schedule_text;
 pub mod session;
+pub mod signin_helpers;
 pub mod store;
 pub mod terminal_links;
 pub mod terminals;

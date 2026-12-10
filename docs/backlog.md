@@ -76,6 +76,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Done
 
+- Sign-in helpers (ADR 0022): user-listed helpers in `signin-helpers.json`; agents ask by id (`talaria_request_signin`, `talaria attention signin`), the user runs it in a terminal from Sign-in needed or the palette, the agent learns the exit status. Later: a Settings section listing the helpers and the file's faults.
 - Project tool state ring and banners (ADR 0021 amendment 2026-12-08, 59d7793): a tool's `"summary"` read-only tool, asked every minute once its dashboard is allowed; a ring on the project row, a banner naming the project when it turns bad (also ADR 0015's quiet state dot).
 
 - Dashboards stay in the sidebar and open in their own window (ADR 0021 amendment 2026-12-08).

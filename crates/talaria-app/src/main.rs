@@ -411,7 +411,14 @@ fn main() {
                                     .collect();
                                 #[cfg(target_os = "macos")]
                                 {
-                                    macos::update(&waiting, &busy, &terminals);
+                                    let signins: Vec<String> = m
+                                        .signins
+                                        .requests
+                                        .open
+                                        .iter()
+                                        .map(|r| r.label.clone())
+                                        .collect();
+                                    macos::update(&waiting, &busy, &terminals, &signins);
                                     // Only when the window is not in front: otherwise the card is right there.
                                     if cx.active_window().is_none() {
                                         if !fresh.is_empty() {

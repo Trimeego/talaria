@@ -16,6 +16,8 @@ const USAGE: &str = "usage:
   talaria send <text> [--session <id> | --new]
                                           send a prompt (text '-' reads standard input)
   talaria sessions [--json]               recent sessions
+  talaria attention signin <helper> [<reason>]
+                                          ask the user to run a sign-in helper
   talaria help [<topic> | all]            Talaria's manual (talaria help lists the topics)
   talaria mcp                             an MCP server that helps agents help you with Talaria";
 
@@ -40,6 +42,42 @@ pub fn run(args: &[String]) -> Option<u8> {
             ))))
         }
         Some("mcp") => Some(crate::mcp::serve()),
+        // Typed into a sign-in helper's terminal by Talaria (ADR 0022); not for people.
+        Some("signin-run") => match &args[1..] {
+            [id] => Some(signin_run(id)),
+            _ => {
+                eprintln!("usage: talaria signin-run <helper>");
+                Some(2)
+            }
+        },
+        Some("attention") => {
+            let req = match &args[1..] {
+                [verb, helper, reason @ ..] if verb == "signin" => {
+                    crate::control::Request::RequestSignin {
+                        helper: helper.clone(),
+                        // A failure path may pass a whole message: only its first line is shown.
+                        reason: talaria_core::signin_helpers::one_line_reason(&reason.join(" ")),
+                        terminal: std::env::var("TALARIA_PANE").ok().filter(|p| !p.is_empty()),
+                        wait: false,
+                    }
+                }
+                _ => {
+                    eprintln!("{USAGE}");
+                    return Some(2);
+                }
+            };
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("runtime");
+            Some(control(
+                rt.block_on(crate::control::request(
+                    &crate::control::default_control_path(),
+                    &req,
+                )),
+                false,
+            ))
+        }
         Some(cmd @ ("open" | "send" | "sessions")) => {
             // `--help` before any `--` is a question, never text to send (`send -- --help` sends it).
             if args[1..]
@@ -95,6 +133,67 @@ pub fn run(args: &[String]) -> Option<u8> {
         }
         _ => None,
     }
+}
+
+/// Runs one sign-in helper on this terminal (Talaria typed this line, ADR 0022): the helper comes
+/// from the user's file, never from the command line; its output stays on the terminal; only its
+/// exit status goes to Talaria.
+fn signin_run(id: &str) -> u8 {
+    use talaria_core::signin_helpers;
+    let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) else {
+        eprintln!("HOME is not set.");
+        return 2;
+    };
+    let dir = default_socket_path()
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    let config = signin_helpers::load(&dir, &home);
+    let Some(h) = config.helper(id) else {
+        eprintln!(
+            "No usable sign-in helper “{id}” in {}.",
+            dir.join(signin_helpers::FILE_NAME).display()
+        );
+        for p in &config.problems {
+            eprintln!("  {p}");
+        }
+        return 2;
+    };
+    println!("{}…", h.label);
+    let code = match std::process::Command::new(&h.program)
+        .args(&h.argv)
+        .status()
+    {
+        Ok(s) => s.code().unwrap_or_else(|| {
+            use std::os::unix::process::ExitStatusExt;
+            128 + s.signal().unwrap_or(0)
+        }),
+        Err(e) => {
+            eprintln!("Could not start {}: {e}", h.program.display());
+            127
+        }
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let told = rt.block_on(crate::control::request(
+        &crate::control::default_control_path(),
+        &crate::control::Request::SigninDone {
+            helper: id.to_owned(),
+            exit: code,
+        },
+    ));
+    if told.is_err() {
+        eprintln!("(Talaria is not running, so no agent was told.)");
+    }
+    if code != 0 {
+        eprintln!(
+            "\n{} failed (exit status {code}). Run it again here (↑, Return), or close this terminal.",
+            h.label
+        );
+    }
+    u8::try_from(code).unwrap_or(1)
 }
 
 /// The control request a command line asks for.

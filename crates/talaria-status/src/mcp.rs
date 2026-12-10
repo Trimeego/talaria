@@ -1,6 +1,7 @@
 //! `talaria mcp`: an MCP server on standard input and output that lets an agent help the user with
-//! Talaria (ADR 0018). It explains, opens screens and prepares an issue for the user to submit. It
-//! changes no setting, sends no prompt and takes no key.
+//! Talaria (ADR 0018). It explains, opens screens, prepares an issue for the user to submit and asks
+//! the user to run one of their sign-in helpers (ADR 0022). It changes no setting, sends no prompt,
+//! runs nothing and takes no key.
 
 use std::io::{BufRead, Write};
 
@@ -99,6 +100,13 @@ fn tools() -> Value {
             "Prepare a Talaria bug report or request. Returns a link for the user to read, change and submit; nothing is sent. The issue is public: leave out names, code, keys, paths and anything about the user's work.",
             json!({ "title": { "type": "string" }, "body": { "type": "string", "description": "What happened, what was expected, and the steps." } }),
             json!(["title", "body"])),
+        tool("talaria_signin_helpers",
+            "The user's sign-in helpers (ids and labels): commands they set up to renew credentials, such as a cloud or password-manager sign-in. Use when a command failed because a credential expired or needs the user's approval.",
+            json!({}), json!([])),
+        tool("talaria_request_signin",
+            "Ask the user to run one of their sign-in helpers (talaria_signin_helpers lists the ids) because a command failed on expired credentials. Talaria shows the request; the user runs it in a terminal. Nothing secret comes back: wait for the answer, then retry the command. If it says the user has not run it yet, call it again to keep waiting.",
+            json!({ "helper": { "type": "string" }, "reason": { "type": "string", "description": "One line saying what failed; no secrets, no command output." } }),
+            json!(["helper"])),
     ])
 }
 
@@ -132,6 +140,41 @@ fn call(
                 guide::issue_url(title, body)
             ))
         }
+        "talaria_signin_helpers" => app(Request::SigninHelpers).map(|v| {
+            let list = v["helpers"].as_array().cloned().unwrap_or_default();
+            let mut text = if list.is_empty() {
+                "The user has no sign-in helpers. They can add them in signin-helpers.json (talaria_help topic signin)."
+                    .to_owned()
+            } else {
+                v["helpers"].to_string()
+            };
+            // Faults in the file (helper and kind of fault only), so the agent can tell the user.
+            if let Some(p) = v["problems"].as_array().filter(|p| !p.is_empty()) {
+                text.push_str(&format!("\nProblems in signin-helpers.json: {}", Value::from(p.clone())));
+            }
+            text
+        }),
+        "talaria_request_signin" => {
+            let helper = arg("helper").ok_or("Say which helper.")?.to_owned();
+            // One line: an agent's reason is shown to the user, nothing more.
+            let reason = arg("reason").and_then(talaria_core::signin_helpers::one_line_reason);
+            let terminal = std::env::var("TALARIA_PANE").ok().filter(|p| !p.is_empty());
+            let v = ask(Request::RequestSignin {
+                helper,
+                reason,
+                terminal,
+                wait: true,
+            })?;
+            if v["ok"] == true {
+                Ok("The user ran the sign-in and it succeeded. Retry the command.".into())
+            } else if v["waiting"] == true {
+                Err("The user has not run the sign-in yet. Call talaria_request_signin again to keep waiting, or carry on with other work.".into())
+            } else if let Some(exit) = v["exit"].as_i64() {
+                Err(format!("The user's sign-in failed (exit status {exit}). It is still asked for; call again to wait for another try."))
+            } else {
+                Err(v["error"].as_str().unwrap_or("Talaria refused.").to_owned())
+            }
+        }
         _ => Err("No such tool.".into()),
     }
 }
@@ -143,6 +186,23 @@ mod tests {
     fn says(method: &str, params: Value) -> Value {
         let ask = |r: Request| match r {
             Request::Screen { screen } => Ok(json!({ "ok": screen == "providers", "error": "no" })),
+            Request::SigninHelpers => {
+                Ok(json!({ "ok": true, "helpers": [{ "id": "cloud", "label": "Renew" }] }))
+            }
+            Request::RequestSignin {
+                helper,
+                reason,
+                wait,
+                ..
+            } => {
+                assert!(wait, "the tool waits for the user");
+                assert!(reason.is_none_or(|r| !r.contains('\n')));
+                Ok(match helper.as_str() {
+                    "cloud" => json!({ "ok": true, "exit": 0 }),
+                    "slow" => json!({ "ok": false, "waiting": true, "error": "x" }),
+                    _ => json!({ "ok": false, "error": "No sign-in helper" }),
+                })
+            }
             _ => Err("Talaria is not running".to_owned()),
         };
         let m = json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
@@ -159,7 +219,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            4
+            6
         );
         assert_eq!(says("nope", json!({}))["error"]["code"], -32601);
         let note = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
@@ -188,6 +248,19 @@ mod tests {
         let (failed, text) = call("talaria_report_issue", json!({ "title": "t", "body": "b" }));
         assert!(!failed && text.contains("issues/new?title=t"));
         assert!(call("talaria_send", json!({})).0, "no tool sends a prompt");
+        // Sign-ins: the agent names an id and waits; the user runs it.
+        assert!(call("talaria_signin_helpers", json!({}))
+            .1
+            .contains("cloud"));
+        let (failed, text) = call(
+            "talaria_request_signin",
+            json!({ "helper": "cloud", "reason": "expired\nsecret output" }),
+        );
+        assert!(!failed && text.contains("Retry"));
+        let (failed, text) = call("talaria_request_signin", json!({ "helper": "slow" }));
+        assert!(failed && text.contains("again"));
+        assert!(call("talaria_request_signin", json!({ "helper": "nope" })).0);
+        assert!(call("talaria_request_signin", json!({})).0);
         assert!(call("talaria_help", json!({})).1.contains("- editor: "));
         assert!(call("talaria_help", json!({ "topic": "all" }))
             .1

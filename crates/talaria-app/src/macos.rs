@@ -38,6 +38,9 @@ pub enum MacEvent {
     Terminal(String),
 }
 
+/// What the menu-bar menu was last built from.
+type MenuState = (Vec<Waiting>, Vec<Busy>, Vec<TerminalItem>, Vec<String>);
+
 thread_local! {
     static EVENTS: RefCell<Option<UnboundedSender<MacEvent>>> = const { RefCell::new(None) };
     static STATE: RefCell<Option<Surfaces>> = const { RefCell::new(None) };
@@ -153,7 +156,7 @@ struct Surfaces {
     /// Notifications need a bundle id; a bare `cargo run` binary has none and would crash asking.
     notify: bool,
     last_badge: Option<String>,
-    last_menu: Option<(Vec<Waiting>, Vec<Busy>, Vec<TerminalItem>)>,
+    last_menu: Option<MenuState>,
 }
 
 /// Sets up the badge, notifications and the menu-bar item. Call once on the main thread.
@@ -200,19 +203,20 @@ pub fn init(events: UnboundedSender<MacEvent>) {
             last_menu: None,
         })
     });
-    update(&[], &[], &[]);
+    update(&[], &[], &[], &[]);
     hotkey::register();
 }
 
-/// Brings the badge and the menu-bar item up to date. Cheap when nothing changed.
-pub fn update(waiting: &[Waiting], busy: &[Busy], terminals: &[TerminalItem]) {
+/// Brings the badge and the menu-bar item up to date. Cheap when nothing changed. `signins` are the
+/// labels of open sign-in requests (the user's own words; ADR 0022).
+pub fn update(waiting: &[Waiting], busy: &[Busy], terminals: &[TerminalItem], signins: &[String]) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
     STATE.with(|cell| {
         let mut guard = cell.borrow_mut();
         let Some(s) = guard.as_mut() else { return };
-        let badge = talaria_core::attention::badge(waiting, busy, terminals);
+        let badge = talaria_core::attention::badge(waiting, busy, terminals, signins.len());
         if badge != s.last_badge {
             if std::env::var_os("TALARIA_DEMO").is_some() {
                 eprintln!("dock badge: {badge:?}");
@@ -230,10 +234,16 @@ pub fn update(waiting: &[Waiting], busy: &[Busy], terminals: &[TerminalItem]) {
             }
             s.last_badge = badge;
         }
-        let menu_state = (waiting.to_vec(), busy.to_vec(), terminals.to_vec());
+        let menu_state = (
+            waiting.to_vec(),
+            busy.to_vec(),
+            terminals.to_vec(),
+            signins.to_vec(),
+        );
         if s.last_menu.as_ref() != Some(&menu_state) {
-            s.status
-                .setMenu(Some(&build_menu(mtm, &s.target, waiting, busy, terminals)));
+            s.status.setMenu(Some(&build_menu(
+                mtm, &s.target, waiting, busy, terminals, signins,
+            )));
             s.last_menu = Some(menu_state);
         }
     });
@@ -276,6 +286,7 @@ fn build_menu(
     waiting: &[Waiting],
     busy: &[Busy],
     terminals: &[TerminalItem],
+    signins: &[String],
 ) -> Retained<NSMenu> {
     let menu = NSMenu::new(mtm);
     menu.setAutoenablesItems(false);
@@ -296,11 +307,20 @@ fn build_menu(
             )
         })
         .collect();
-    if waiting.is_empty() && busy.is_empty() && shown.is_empty() {
+    if waiting.is_empty() && busy.is_empty() && shown.is_empty() && signins.is_empty() {
         menu.addItem(&item(mtm, "Nothing needs you", None, None));
     }
-    if !waiting.is_empty() || shown.iter().any(|t| t.waiting()) {
+    if !waiting.is_empty() || !signins.is_empty() || shown.iter().any(|t| t.waiting()) {
         menu.addItem(&item(mtm, "Needs you", None, None));
+        // Opens Talaria, where the request's Run button is.
+        for label in signins {
+            menu.addItem(&item(
+                mtm,
+                &format!("Sign in: {}", shorten(label, 48)),
+                Some(sel!(openSession:)),
+                Some(target),
+            ));
+        }
         // A terminal's wait by its kind only; never what the program asked.
         for t in shown.iter().filter(|t| t.waiting()) {
             let what = match t.activity {
@@ -505,6 +525,32 @@ pub fn notify_tools(fresh: &[(String, talaria_core::mcp_app::Summary)]) {
             None,
         );
     }
+}
+
+/// A sign-in helper was asked for (ADR 0022): the helper's label (the user's own words) and the
+/// asking terminal's name only, never the agent's reason.
+pub fn notify_signin(label: &str, pane: Option<&str>) {
+    if std::env::var_os("TALARIA_DEMO").is_some() {
+        eprintln!("notifying about a sign-in request");
+    }
+    let on = STATE.with(|s| s.borrow().as_ref().is_some_and(|s| s.notify));
+    if !on {
+        return;
+    }
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let body = match pane {
+        Some(p) => format!("Asked for by {p}. Run it from Talaria's sidebar."),
+        None => "Run it from Talaria's sidebar.".to_owned(),
+    };
+    post(
+        format!("signin:{at}"),
+        "A sign-in is needed",
+        label,
+        &body,
+        None,
+    );
 }
 
 /// Posts one notification; a click opens `target` (profile, session), or just Talaria.

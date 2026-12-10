@@ -2111,6 +2111,127 @@ impl Root {
         .into_any_element()
     }
 
+    /// The open sign-in requests (ADR 0022): the helper, who asked, the agent's one line (shown here
+    /// only), and Run / Dismiss. Only a click here (or the palette) starts a helper.
+    fn signin_lines(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let m = self.model.read(cx);
+        let open: Vec<_> = m
+            .signins
+            .requests
+            .open
+            .iter()
+            .map(|r| {
+                let pane = r.terminal.as_deref().and_then(|t| m.signin_pane_name(t));
+                (r.clone(), pane)
+            })
+            .collect();
+        if open.is_empty() {
+            return Vec::new();
+        }
+        let mut out = vec![div()
+            .px_3()
+            .pt_3()
+            .pb_1()
+            .child(section_label("SIGN-IN NEEDED".to_owned()).text_color(THEME.accent))
+            .into_any_element()];
+        for (r, pane) in open {
+            let mut facts = Vec::new();
+            if let Some(p) = pane {
+                facts.push(format!("Asked by {p}"));
+            }
+            if r.asks > 1 {
+                facts.push(format!("asked {} times", r.asks));
+            }
+            let (run_model, run_id) = (self.model.clone(), r.helper.clone());
+            let id = r.helper.clone();
+            out.push(
+                div()
+                    .px_3()
+                    .py(px(6.))
+                    .border_b_1()
+                    .border_color(THEME.separator)
+                    .flex()
+                    .gap_2()
+                    .items_start()
+                    .child(div().mt(px(2.)).child(icon("key-round", 12., THEME.accent)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(THEME.text)
+                                    .child(r.label.clone()),
+                            )
+                            .when(!facts.is_empty(), |d| {
+                                d.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(THEME.muted)
+                                        .child(facts.join(" · ")),
+                                )
+                            })
+                            .when_some(r.reason.clone(), |d, reason| {
+                                d.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(THEME.muted)
+                                        .child(format!("“{reason}”")),
+                                )
+                            })
+                            .when_some(r.failed, |d, exit| {
+                                d.child(div().text_xs().text_color(THEME.error).child(format!(
+                                    "The last try failed (exit status {exit}): see its terminal."
+                                )))
+                            })
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_3()
+                                    .text_xs()
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("signin-run-{id}")))
+                                            .cursor_pointer()
+                                            .text_color(THEME.link)
+                                            .child(if r.failed.is_some() {
+                                                "Run again"
+                                            } else {
+                                                "Run"
+                                            })
+                                            .on_click(move |_, _, cx| {
+                                                run_model
+                                                    .read(cx)
+                                                    .dispatch(Action::RunSignin(run_id.clone()))
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("signin-x-{id}")))
+                                            .cursor_pointer()
+                                            .text_color(THEME.muted)
+                                            .hover(|d| d.text_color(THEME.text))
+                                            .child("Dismiss")
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                let helper = id.clone();
+                                                this.model.update(cx, |m, cx| {
+                                                    m.dismiss_signin(&helper, cx)
+                                                });
+                                            })),
+                                    ),
+                            ),
+                    )
+                    .into_any_element(),
+            );
+        }
+        out
+    }
+
     fn project_error_line(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let e = self.model.read(cx).state.project_error.clone()?;
         Some(
@@ -3610,6 +3731,7 @@ impl Root {
     }
 
     pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let signins = self.signin_lines(cx);
         let m = self.model.read(cx);
         let focus = m.view.focus;
         let state = &m.state;
@@ -3642,6 +3764,10 @@ impl Root {
                 .collect()
         };
         let has_needs_you = sections.iter().any(|(s, _)| *s == Section::NeedsYou);
+        // Sign-ins asked for (ADR 0022) lead the list: an agent is stuck until the user runs one.
+        for line in signins {
+            list = list.child(line);
+        }
         let mut pinned_artifacts: Vec<talaria_core::artifacts::Artifact> =
             m.state.artifacts.pinned().cloned().collect();
         pinned_artifacts.sort_by(|a, b| b.changed().total_cmp(&a.changed()));

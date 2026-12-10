@@ -20,6 +20,9 @@ const MAX_LINE: usize = MAX_TEXT + 1024;
 /// How long the app has to answer before the client is told it did not. Opening a session the app
 /// has not resumed can take a few seconds on a slow gateway.
 pub const APP_PATIENCE: Duration = Duration::from_secs(30);
+/// How long a sign-in request that waits is held before it is told to ask again (ADR 0022). Short
+/// enough for an MCP client's tool timeout; asking again joins the open request.
+pub const SIGNIN_WAIT: Duration = Duration::from_secs(180);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -43,6 +46,22 @@ pub enum Request {
     Sessions,
     /// A Claude Code hook says what kind of work it is doing (ADR 0017): names only.
     AgentEvent(talaria_core::buddy::AgentEvent),
+    /// The user's sign-in helpers: ids and labels only (ADR 0022).
+    SigninHelpers,
+    /// Ask the user to run a sign-in helper. Only the user starts it; with `wait` the answer comes
+    /// once the run ends (or after `SIGNIN_WAIT`, saying to ask again).
+    RequestSignin {
+        helper: String,
+        #[serde(default)]
+        reason: Option<String>,
+        /// The asking pane's `TALARIA_PANE`.
+        #[serde(default)]
+        terminal: Option<String>,
+        #[serde(default)]
+        wait: bool,
+    },
+    /// `talaria signin-run` says how a helper's run ended.
+    SigninDone { helper: String, exit: i32 },
 }
 
 impl Request {
@@ -91,8 +110,37 @@ impl Request {
                     Ok(())
                 }
             }
+            Request::RequestSignin {
+                helper,
+                reason,
+                terminal,
+                ..
+            } => {
+                use talaria_core::signin_helpers::{plain_id, reason_ok, MAX_REASON};
+                if !plain_id(helper) {
+                    Err("bad helper id".into())
+                } else if reason.as_deref().is_some_and(|r| !reason_ok(r)) {
+                    Err(format!(
+                        "the reason must be one line of at most {MAX_REASON} characters"
+                    ))
+                } else if !id_ok(terminal) {
+                    Err("bad terminal id".into())
+                } else {
+                    Ok(())
+                }
+            }
+            Request::SigninDone { helper, .. }
+                if !talaria_core::signin_helpers::plain_id(helper) =>
+            {
+                Err("bad helper id".into())
+            }
             _ => Ok(()),
         }
+    }
+
+    /// How long the app may take to answer this request, when not the usual.
+    fn patience(&self) -> Option<Duration> {
+        matches!(self, Request::RequestSignin { wait: true, .. }).then_some(SIGNIN_WAIT)
     }
 }
 
@@ -151,12 +199,15 @@ async fn answer(app: &mpsc::UnboundedSender<Call>, line: &str, patience: Duratio
     if let Err(e) = request.validate() {
         return json!({ "ok": false, "error": e });
     }
+    let long = request.patience();
     let (tx, rx) = oneshot::channel();
     if app.send(Call { request, reply: tx }).is_err() {
         return json!({ "ok": false, "error": "Talaria is shutting down" });
     }
-    match tokio::time::timeout(patience, rx).await {
+    match tokio::time::timeout(long.unwrap_or(patience), rx).await {
         Ok(Ok(v)) => v,
+        _ if long.is_some() => json!({ "ok": false, "waiting": true,
+            "error": "The user has not run the sign-in yet; ask again to keep waiting." }),
         _ => json!({ "ok": false, "error": "Talaria did not answer in time" }),
     }
 }
@@ -223,5 +274,29 @@ mod tests {
         let r: Request = serde_json::from_str(r#"{"op":"sessions"}"#).unwrap();
         assert_eq!(r, Request::Sessions);
         assert!(serde_json::from_str::<Request>(r#"{"op":"shell","cmd":"rm"}"#).is_err());
+        let r: Request =
+            serde_json::from_str(r#"{"op":"request_signin","helper":"cloud","wait":true}"#)
+                .unwrap();
+        assert!(r.validate().is_ok());
+        assert_eq!(r.patience(), Some(SIGNIN_WAIT));
+        let bad = |helper: &str, reason: Option<&str>, terminal: Option<&str>| {
+            Request::RequestSignin {
+                helper: helper.into(),
+                reason: reason.map(Into::into),
+                terminal: terminal.map(Into::into),
+                wait: false,
+            }
+            .validate()
+            .is_err()
+        };
+        assert!(bad("../x", None, None));
+        assert!(bad("cloud", Some("two\nlines"), None));
+        assert!(bad("cloud", None, Some("a b")));
+        assert!(!bad("cloud", Some("expired"), Some("19a-2f-3")));
+        // A request with no program or arguments: the agent names an id and nothing else.
+        assert!(serde_json::from_str::<Request>(
+            r#"{"op":"request_signin","helper":"cloud","program":"/bin/sh"}"#
+        )
+        .is_ok_and(|r| matches!(r, Request::RequestSignin { .. })));
     }
 }
