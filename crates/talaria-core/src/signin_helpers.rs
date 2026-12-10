@@ -160,6 +160,210 @@ pub fn load(dir: &Path, home: &Path) -> Config {
     }
 }
 
+/// What Settings → Sign-in helpers saves for one helper.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub id: String,
+    pub label: String,
+    /// As the file holds it: absolute, or `~/…`.
+    pub program: String,
+    pub argv: Vec<String>,
+}
+
+/// Splits typed arguments at spaces; '…' or "…" keeps spaces in one argument.
+pub fn split_args(t: &str) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut started = false;
+    let mut quote: Option<char> = None;
+    for c in t.chars() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), c) => cur.push(c),
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                started = true;
+            }
+            (None, c) if c.is_whitespace() => {
+                if started {
+                    out.push(std::mem::take(&mut cur));
+                    started = false;
+                }
+            }
+            (None, c) => {
+                cur.push(c);
+                started = true;
+            }
+        }
+    }
+    if quote.is_some() {
+        return Err("A quote in the arguments is not closed.".into());
+    }
+    if started {
+        out.push(cur);
+    }
+    Ok(out)
+}
+
+/// The arguments as `split_args` reads them back.
+pub fn join_args(argv: &[String]) -> String {
+    argv.iter()
+        .map(|a| {
+            if !a.is_empty()
+                && !a
+                    .chars()
+                    .any(|c| c.is_whitespace() || c == '\'' || c == '"')
+            {
+                a.clone()
+            } else if a.contains('\'') {
+                format!("\"{a}\"")
+            } else {
+                format!("'{a}'")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A path under the home folder written `~/…`, so the file reads the same on another Mac.
+pub fn home_relative(path: &str, home: &Path) -> String {
+    match Path::new(path).strip_prefix(home) {
+        Ok(rest) if !rest.as_os_str().is_empty() => format!("~/{}", rest.display()),
+        _ => path.to_owned(),
+    }
+}
+
+/// An id for a new helper, from its label: lower-case words joined by `-`, not one of `taken`.
+pub fn new_id(label: &str, taken: &[String]) -> String {
+    let mut base = String::new();
+    for c in label.chars() {
+        if c.is_ascii_alphanumeric() {
+            base.push(c.to_ascii_lowercase());
+        } else if !base.is_empty() && !base.ends_with('-') {
+            base.push('-');
+        }
+    }
+    let mut base: String = base.trim_end_matches('-').chars().take(32).collect();
+    base = base.trim_end_matches('-').to_owned();
+    if base.is_empty() {
+        base = "helper".into();
+    }
+    let mut id = base.clone();
+    let mut n = 2;
+    while taken.contains(&id) {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    id
+}
+
+/// Whether `e` would load: the same checks as the file's (the program must be there now).
+pub fn check_entry(e: &Entry, home: &Path) -> Result<(), String> {
+    let text = serde_json::json!({ "helpers": [{
+        "id": e.id, "label": e.label, "program": e.program, "argv": e.argv
+    }] })
+    .to_string();
+    let c = parse(&text, home)?;
+    match c.problems.first() {
+        // The problem names the helper by its id; the form shows it beside the fields.
+        Some(p) => Err(p
+            .split_once(": ")
+            .map_or(p.as_str(), |(_, rest)| rest)
+            .to_owned()),
+        None => Ok(()),
+    }
+}
+
+/// The file's ids as written, faulty helpers too.
+pub fn ids_in(text: Option<&str>) -> Vec<String> {
+    text.and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
+        .and_then(|v| v.get("helpers").and_then(|h| h.as_array()).cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|h| h.get("id").and_then(|i| i.as_str()).map(str::to_owned))
+        .collect()
+}
+
+fn helpers_of(text: Option<&str>) -> Result<serde_json::Value, String> {
+    let mut v = match text {
+        Some(t) if !t.trim().is_empty() => {
+            serde_json::from_str::<serde_json::Value>(t).map_err(|_| {
+                format!("{FILE_NAME} is not valid JSON: fix it, or remove it to start again.")
+            })?
+        }
+        _ => serde_json::json!({}),
+    };
+    let Some(obj) = v.as_object_mut() else {
+        return Err(format!("{FILE_NAME} does not hold an object."));
+    };
+    let list = obj
+        .entry("helpers")
+        .or_insert_with(|| serde_json::json!([]));
+    if !list.is_array() {
+        return Err(format!("{FILE_NAME}'s helpers is not a list."));
+    }
+    Ok(v)
+}
+
+/// The file's text with `e` saved: in place of the helper `previous` (keeping anything else it
+/// holds), else added. Every other helper is left as written, faulty ones included.
+pub fn upsert(text: Option<&str>, previous: Option<&str>, e: &Entry) -> Result<String, String> {
+    let mut v = helpers_of(text)?;
+    let list = v["helpers"].as_array_mut().expect("checked");
+    let at = previous.and_then(|p| list.iter().position(|h| h["id"] == p));
+    if list
+        .iter()
+        .enumerate()
+        .any(|(i, h)| h["id"] == e.id.as_str() && Some(i) != at)
+    {
+        return Err(format!("Another helper already has the id {}.", e.id));
+    }
+    let fields = serde_json::json!({
+        "id": e.id, "label": e.label, "program": e.program, "argv": e.argv
+    });
+    match at {
+        Some(i) => {
+            if let (Some(h), Some(f)) = (list[i].as_object_mut(), fields.as_object()) {
+                for (k, val) in f {
+                    h.insert(k.clone(), val.clone());
+                }
+            } else {
+                list[i] = fields;
+            }
+        }
+        None => list.push(fields),
+    }
+    serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
+}
+
+/// The file's text without the helper `id`.
+pub fn remove(text: Option<&str>, id: &str) -> Result<String, String> {
+    let mut v = helpers_of(text)?;
+    v["helpers"]
+        .as_array_mut()
+        .expect("checked")
+        .retain(|h| h["id"] != id);
+    serde_json::to_string_pretty(&v).map_err(|e| e.to_string())
+}
+
+/// Writes the file (owner-only, replaced whole so a reader never sees half of it).
+pub fn write(dir: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!(".{FILE_NAME}.tmp"));
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    f.write_all(text.as_bytes())?;
+    f.write_all(b"\n")?;
+    f.sync_all()?;
+    std::fs::rename(&tmp, dir.join(FILE_NAME))
+}
+
 /// The line typed into the helper's terminal: Talaria's own runner (`talaria signin-run <id>`),
 /// which reads the helper from the file, runs it on the terminal and reports its exit status. The
 /// shell exits when it succeeds, so the terminal closes; a failure leaves it open with the output.
@@ -306,6 +510,74 @@ mod tests {
         );
         assert!(run_line(Path::new("/x/talaria"), "a b").is_none());
         assert!(run_line(Path::new("/x/tal\naria"), "cloud").is_none());
+    }
+
+    #[test]
+    fn arguments_split_and_join_back() {
+        let a = split_args(r#"--all  'two words' "it's" -x"#).unwrap();
+        assert_eq!(a, ["--all", "two words", "it's", "-x"]);
+        assert_eq!(split_args(&join_args(&a)).unwrap(), a);
+        assert_eq!(split_args("''").unwrap(), [""]);
+        assert!(split_args("'open").is_err());
+        assert!(split_args("   ").unwrap().is_empty());
+    }
+
+    #[test]
+    fn ids_and_paths_for_new_helpers() {
+        assert_eq!(new_id("Renew cloud sign-in!", &[]), "renew-cloud-sign-in");
+        assert_eq!(new_id("Renew", &["renew".into()]), "renew-2");
+        assert_eq!(new_id("…", &[]), "helper");
+        let home = Path::new("/h/someone");
+        assert_eq!(home_relative("/h/someone/bin/x", home), "~/bin/x");
+        assert_eq!(home_relative("/opt/bin/x", home), "/opt/bin/x");
+    }
+
+    #[test]
+    fn saving_keeps_other_helpers_and_their_fields() {
+        let home = scratch("save");
+        exe(&home, "renew");
+        let text = r#"{ "note": "mine", "helpers": [
+            { "id": "a", "label": "A", "program": "~/renew", "extra": 1 },
+            { "id": "broken", "label": "Broken", "program": "relative" } ] }"#;
+        let e = Entry {
+            id: "a".into(),
+            label: "A two".into(),
+            program: "~/renew".into(),
+            argv: vec!["--all".into()],
+        };
+        assert!(check_entry(&e, &home).is_ok());
+        let out = upsert(Some(text), Some("a"), &e).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["note"], "mine");
+        assert_eq!(v["helpers"][0]["label"], "A two");
+        assert_eq!(v["helpers"][0]["extra"], 1);
+        assert_eq!(v["helpers"][1]["id"], "broken", "faulty helpers stay");
+        let clash = Entry {
+            id: "broken".into(),
+            ..e.clone()
+        };
+        assert!(upsert(Some(&out), Some("a"), &clash).is_err());
+        let added = upsert(None, None, &e).unwrap();
+        assert_eq!(ids_in(Some(&added)), ["a"]);
+        let gone = remove(Some(&out), "a").unwrap();
+        assert_eq!(ids_in(Some(&gone)), ["broken"]);
+        assert!(upsert(Some("{ nope"), None, &e).is_err());
+        let bad = Entry {
+            program: "~/missing".into(),
+            ..e
+        };
+        assert_eq!(
+            check_entry(&bad, &home).unwrap_err(),
+            "its program is not there or cannot be run."
+        );
+        write(&home, &added).unwrap();
+        assert_eq!(load(&home, &home).helpers.len(), 1);
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(home.join(FILE_NAME))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[test]

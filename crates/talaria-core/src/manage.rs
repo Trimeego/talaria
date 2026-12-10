@@ -37,6 +37,8 @@ pub enum Panel {
     Phone,
     /// The code editor projects open in (the app's, not a profile's).
     Editor,
+    /// Commands that renew the user's credentials, which agents can ask for (ADR 0022; the app's).
+    Signin,
     /// Which models sessions may pick, and the default (a profile's).
     Models,
     /// Get started: the setup checklist (ADR 0018).
@@ -49,7 +51,7 @@ pub enum Panel {
 
 impl Panel {
     /// Every screen, as the palette lists them.
-    pub const ALL: [Panel; 18] = [
+    pub const ALL: [Panel; 19] = [
         Panel::Inbox,
         Panel::Artifacts,
         Panel::Usage,
@@ -64,6 +66,7 @@ impl Panel {
         Panel::Phone,
         Panel::Buddy,
         Panel::Editor,
+        Panel::Signin,
         Panel::Setup,
         Panel::General,
         Panel::WhatsNew,
@@ -88,6 +91,7 @@ impl Panel {
                 Panel::General,
                 Panel::Phone,
                 Panel::Editor,
+                Panel::Signin,
                 Panel::ModelIcons,
                 Panel::Buddy,
             ],
@@ -125,6 +129,7 @@ impl Panel {
             Panel::Buddy => "ESP Buddy",
             Panel::Phone => "Phone",
             Panel::Editor => "Editor",
+            Panel::Signin => "Sign-in helpers",
             Panel::Models => "Models",
             Panel::Setup => "Get started",
             Panel::General => "General",

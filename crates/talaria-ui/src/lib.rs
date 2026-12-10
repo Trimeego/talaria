@@ -938,15 +938,76 @@ impl Model {
 
     /// Closes a dashboard wherever it is: its row goes and its server idles out. The session open
     /// before it comes back if it was on screen.
-    /// Reads the user's sign-in helpers again (cheap; they may have edited the file).
-    pub fn reload_signin_helpers(&mut self) {
-        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    /// Where the sign-in helpers file lives (beside the state file), and the home folder.
+    pub fn signin_place() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from)?;
         let dir = talaria_status::default_socket_path()
             .parent()
-            .map(std::path::Path::to_path_buf);
-        if let (Some(home), Some(dir)) = (home, dir) {
+            .map(std::path::Path::to_path_buf)?;
+        Some((dir, home))
+    }
+
+    /// Reads the user's sign-in helpers again (cheap; they may have edited the file).
+    pub fn reload_signin_helpers(&mut self) {
+        if let Some((dir, home)) = Self::signin_place() {
             self.signins.config = talaria_core::signin_helpers::load(&dir, &home);
         }
+    }
+
+    /// Settings → Sign-in helpers saves one: in place of `previous` (keeping its id) or as a new
+    /// helper with an id made from its label. Checked as the file is when read, so a saved helper
+    /// always loads. Returns its id.
+    pub fn save_signin_helper(
+        &mut self,
+        previous: Option<&str>,
+        label: &str,
+        program: &str,
+        args: &str,
+    ) -> Result<String, String> {
+        use talaria_core::signin_helpers as sh;
+        let (dir, home) = Self::signin_place().ok_or("The home folder is not known.")?;
+        let path = dir.join(sh::FILE_NAME);
+        let text = std::fs::read_to_string(&path).ok();
+        let label = label.trim();
+        if label.is_empty() {
+            return Err("Give it a label.".into());
+        }
+        let program = program.trim();
+        if program.is_empty() {
+            return Err("Choose its program.".into());
+        }
+        let id = match previous {
+            Some(p) => p.to_owned(),
+            None => sh::new_id(label, &sh::ids_in(text.as_deref())),
+        };
+        let entry = sh::Entry {
+            id: id.clone(),
+            label: label.to_owned(),
+            program: sh::home_relative(program, &home),
+            argv: sh::split_args(args)?,
+        };
+        sh::check_entry(&entry, &home).map_err(|e| {
+            let mut c = e.chars();
+            c.next()
+                .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                .unwrap_or(e)
+        })?;
+        let out = sh::upsert(text.as_deref(), previous, &entry)?;
+        sh::write(&dir, &out).map_err(|e| format!("Could not save {}: {e}", sh::FILE_NAME))?;
+        self.reload_signin_helpers();
+        Ok(id)
+    }
+
+    /// Removes a helper from the file (an open request for it is dismissed).
+    pub fn remove_signin_helper(&mut self, id: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        use talaria_core::signin_helpers as sh;
+        let (dir, _) = Self::signin_place().ok_or("The home folder is not known.")?;
+        let text = std::fs::read_to_string(dir.join(sh::FILE_NAME)).ok();
+        let out = sh::remove(text.as_deref(), id)?;
+        sh::write(&dir, &out).map_err(|e| format!("Could not save {}: {e}", sh::FILE_NAME))?;
+        self.reload_signin_helpers();
+        self.dismiss_signin(id, cx);
+        Ok(())
     }
 
     /// An agent (or a helper's failure path) asks the user to run `helper`. Joins an open request

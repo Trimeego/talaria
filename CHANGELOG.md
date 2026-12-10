@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+### New
+
+- **Set up sign-in helpers in Settings.** Settings → Sign-in helpers lists your helpers with Run, Edit and Remove, says what is wrong in the file if anything is, and adds a helper from a label, a program you choose and its arguments, no file editing needed. <!-- key-round -->
+
 ## 0.1.29 · 2026-12-10
 
 Agents stuck on an expired sign-in can ask you to sign in, and carry on once you have.

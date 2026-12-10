@@ -75,6 +75,7 @@ impl Root {
             Panel::Buddy => self.buddy_view(cx),
             Panel::Phone => self.phone_view(cx),
             Panel::Editor => self.editor_view(cx),
+            Panel::Signin => self.signin_view(cx),
             Panel::Models => self.models_view(cx),
             Panel::Setup => self.setup_view(cx),
             Panel::General => self.general_view(cx),
@@ -83,6 +84,9 @@ impl Root {
         // The column's width is given exactly, from the scroll area's width last frame: a
         // `w_full().max_w(..)` column in a scroll container is measured at the unclamped width, so
         // its content came out too short and the last lines could not be reached.
+        if panel != Panel::Signin {
+            self.signin_seen = false;
+        }
         let beside = panel.is_setting() && self.settings_beside();
         self.settings_side = beside;
         if panel.is_setting() {
@@ -163,6 +167,7 @@ impl Root {
                                 | Panel::Buddy
                                 | Panel::Phone
                                 | Panel::Editor
+                                | Panel::Signin
                                 | Panel::General
                                 | Panel::WhatsNew
                         ),
@@ -2002,13 +2007,22 @@ impl Root {
 }
 
 pub(super) fn field(label: &str, input: gpui::Entity<crate::composer::Composer>) -> gpui::Div {
+    field_w(label, input, 64.)
+}
+
+/// `field` with a wider label column, for a form whose labels are longer.
+pub(super) fn field_w(
+    label: &str,
+    input: gpui::Entity<crate::composer::Composer>,
+    label_w: f32,
+) -> gpui::Div {
     div()
         .flex()
         .items_center()
         .gap_3()
         .child(
             div()
-                .w(px(64.))
+                .w(px(label_w))
                 .text_sm()
                 .text_color(THEME.muted)
                 .child(label.to_owned()),

@@ -957,6 +957,7 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             Ok("general") => s.show_panel(Some(talaria_core::manage::Panel::General)),
             Ok("models") => s.show_panel(Some(talaria_core::manage::Panel::Models)),
             Ok("editor") => s.show_panel(Some(talaria_core::manage::Panel::Editor)),
+            Ok("signin") => s.show_panel(Some(talaria_core::manage::Panel::Signin)),
             Ok("phone") => s.show_panel(Some(talaria_core::manage::Panel::Phone)),
             Ok("buddy") => s.show_panel(Some(talaria_core::manage::Panel::Buddy)),
             Ok("model-icons") => s.show_panel(Some(talaria_core::manage::Panel::ModelIcons)),

@@ -67,6 +67,7 @@ mod select_text;
 mod settings_view;
 mod setup_view;
 mod sidebar_view;
+mod signin_view;
 mod splash_view;
 mod whats_new_view;
 
@@ -198,6 +199,16 @@ pub struct Root {
     models_open: std::collections::HashSet<String>,
     /// The program typed on Settings → Editor.
     editor_box: Entity<Composer>,
+    /// Settings → Sign-in helpers (ADR 0022): the add / edit form's fields, which helper it edits
+    /// (`Some(None)` adds one), its note, a Remove waiting for its second click, and whether the
+    /// file was read since the screen opened.
+    signin_label: Entity<Composer>,
+    signin_program: Entity<Composer>,
+    signin_args: Entity<Composer>,
+    signin_form: Option<Option<String>>,
+    signin_note: Option<String>,
+    signin_remove: Option<(String, std::time::Instant)>,
+    signin_seen: bool,
     buddy_edit: Option<(talaria_core::buddy::Mood, Option<usize>)>,
     buddy_pick: Option<String>,
     machine_hermes: Entity<Composer>,
@@ -460,6 +471,14 @@ impl Root {
             ),
             (
                 vec![
+                    self.signin_label.clone(),
+                    self.signin_program.clone(),
+                    self.signin_args.clone(),
+                ],
+                self.manage_scroll.clone(),
+            ),
+            (
+                vec![
                     self.machine_name.clone(),
                     self.machine_alias.clone(),
                     self.machine_hermes.clone(),
@@ -567,6 +586,9 @@ impl Root {
         let cron_name = cx.new(|cx| Composer::new(cx, "Morning summary"));
         let machine_name = cx.new(|cx| Composer::new(cx, "Lab box"));
         let editor_box = cx.new(|cx| Composer::new(cx, "code, zed, or a full path"));
+        let signin_label = cx.new(|cx| Composer::new(cx, "Refresh cloud credentials"));
+        let signin_program = cx.new(|cx| Composer::new(cx, "~/bin/renew or a full path"));
+        let signin_args = cx.new(|cx| Composer::new(cx, "--all (optional)"));
         let buddy_url = cx.new(|cx| Composer::new(cx, "espbuddy.local"));
         let machine_alias = cx.new(|cx| Composer::new(cx, "lab, or me@lab.example.com"));
         let machine_hermes = cx.new(|cx| Composer::new(cx, "hermes (on the login PATH)"));
@@ -873,6 +895,13 @@ impl Root {
                 }
             }));
         }
+        for field in [&signin_label, &signin_program, &signin_args] {
+            subs.push(cx.subscribe(field, |this, _, ev: &ComposerEvent, cx| {
+                if matches!(ev, ComposerEvent::Submit(_)) {
+                    this.save_signin_form(cx);
+                }
+            }));
+        }
         subs.push(
             cx.subscribe(&editor_box, |this, _, ev: &ComposerEvent, cx| {
                 if matches!(ev, ComposerEvent::Submit(_)) {
@@ -1016,6 +1045,13 @@ impl Root {
             machine_alias,
             buddy_url,
             editor_box,
+            signin_label,
+            signin_program,
+            signin_args,
+            signin_form: None,
+            signin_note: None,
+            signin_remove: None,
+            signin_seen: false,
             row_heights: Default::default(),
             row_heights_for: (None, None),
             rows_left_out: false,
@@ -3100,6 +3136,8 @@ impl Root {
         if let Some(panel) = self.model.read(cx).state.manage.panel {
             return self.manage_view(panel, cx);
         }
+        // Settings → Sign-in helpers reads the file again next time it opens.
+        self.signin_seen = false;
         let docks = self.model.read(cx).view.panes.docks();
         if let Some(block) = self
             .model

@@ -2715,12 +2715,18 @@ async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
         | Panel::Setup
         | Panel::General
         | Panel::WhatsNew
-        | Panel::Editor => {}
+        | Panel::Editor
+        | Panel::Signin => {}
     }));
     match panel {
         Panel::Inbox => refresh_list(sup, ui).await,
         Panel::Machines => {} // the remotes list is the app's, sent from the dispatch loop
-        Panel::ModelIcons | Panel::Buddy | Panel::Phone | Panel::Editor | Panel::WhatsNew => {} // already in the UI
+        Panel::ModelIcons
+        | Panel::Buddy
+        | Panel::Phone
+        | Panel::Editor
+        | Panel::Signin
+        | Panel::WhatsNew => {} // already in the UI
         Panel::Artifacts => {
             if let Some(home) = std::env::var_os("HOME").map(std::path::PathBuf::from) {
                 let st = talaria_core::claude_skill::state(&home);

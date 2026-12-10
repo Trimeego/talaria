@@ -46,6 +46,15 @@ app's own approval, a token cache). Talaria owns the terminals and knows which p
   which its privacy rules forbid. Nor will it act as a credential tool's long-lived parent: authorizations keyed to
   a terminal do not reach an agent's terminal-less commands.
 
+## Amendment 2026-12-10: Settings → Sign-in helpers
+
+The file stays the source of truth, and Settings → Sign-in helpers edits it: the helpers with Run, Edit and
+Remove, the file's faults, and a form (label, program with a file picker, arguments split at spaces with
+quoting). A save is checked exactly as the file is read, keeps every other helper (faulty ones too) and any field
+the screen does not show, gives a new helper an id from its label (an edited one keeps its id, which agents use),
+writes `~/…` for a program under home, and replaces the file whole, owner-only. A file that is not valid JSON is
+not overwritten: the screen says to fix or remove it.
+
 ## Consequences
 
 - An agent stuck on an expired credential can wait for the user instead of being restarted, and the user sees
