@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+## 0.2.0 · 2026-12-10
+
+Set up your sign-in helpers in Settings, no file editing needed.
+
 ### New
 
 - **Set up sign-in helpers in Settings.** Settings → Sign-in helpers lists your helpers with Run, Edit and Remove, says what is wrong in the file if anything is, and adds a helper from a label, a program you choose and its arguments, no file editing needed. <!-- key-round -->
