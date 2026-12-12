@@ -29,6 +29,8 @@ pub struct Composer {
     secret: bool,
     /// Return adds a line instead of submitting (a scheduled task's prompt).
     multiline: bool,
+    /// A find field: Shift-Return goes back (`SubmitBack`) instead of adding a line.
+    find: bool,
     /// The box's own scrolling, once the text is taller than it.
     scroll: ScrollHandle,
     /// The caret moved or the text changed: the next layout scrolls the caret into sight. Left
@@ -38,6 +40,8 @@ pub struct Composer {
 
 pub enum ComposerEvent {
     Submit(String),
+    /// Shift-Return in a find field: the previous match.
+    SubmitBack,
     Interrupt,
     /// The text changed by typing or editing (not by `set_text`).
     Changed(String),
@@ -112,6 +116,7 @@ impl Composer {
             menu: false,
             secret: false,
             multiline: false,
+            find: false,
             scroll: ScrollHandle::new(),
             reveal: false,
         }
@@ -121,6 +126,18 @@ impl Composer {
     pub fn multiline(mut self) -> Self {
         self.multiline = true;
         self
+    }
+
+    /// A find field: Return and Shift-Return step through matches; it never holds a line break.
+    pub fn find(mut self) -> Self {
+        self.find = true;
+        self
+    }
+
+    /// Selects all its text (⌘F again in a find field).
+    pub fn select_all_text(&mut self, cx: &mut Context<Self>) {
+        self.ed.select_all();
+        cx.notify();
     }
 
     /// A field for a secret: masked on screen and kept off the clipboard.
@@ -291,7 +308,6 @@ handlers! {
     select_doc_start: SelectDocStart => |s, cx| s.ed.doc_start(true);
     select_doc_end: SelectDocEnd => |s, cx| s.ed.doc_end(true);
     select_all: SelectAll => |s, cx| s.ed.select_all();
-    newline: Newline => |s, cx| s.ed.insert("\n");
 }
 
 impl Composer {
@@ -336,8 +352,14 @@ impl Composer {
     }
     fn paste(&mut self, _: &a::Paste, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
-            // Pasted line breaks stay; stray carriage returns do not.
-            self.ed.insert(&t.replace("\r\n", "\n").replace('\r', "\n"));
+            if self.find {
+                // A find field takes one line: the first with something on it.
+                let line = t.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+                self.ed.insert(line.trim_end_matches('\r'));
+            } else {
+                // Pasted line breaks stay; stray carriage returns do not.
+                self.ed.insert(&t.replace("\r\n", "\n").replace('\r', "\n"));
+            }
         }
         self.touched(cx);
     }
@@ -347,6 +369,13 @@ impl Composer {
     }
     fn redo(&mut self, _: &a::Redo, _: &mut Window, cx: &mut Context<Self>) {
         self.ed.redo();
+        self.touched(cx);
+    }
+    fn newline(&mut self, _: &a::Newline, _: &mut Window, cx: &mut Context<Self>) {
+        if self.find {
+            return cx.emit(ComposerEvent::SubmitBack);
+        }
+        self.ed.insert("\n");
         self.touched(cx);
     }
     fn submit(&mut self, _: &a::Submit, _: &mut Window, cx: &mut Context<Self>) {

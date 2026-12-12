@@ -40,6 +40,10 @@ actions!(
         GrowPaneRight,
         GrowPaneUp,
         GrowPaneDown,
+        // find in a terminal
+        FindInTerminal,
+        FindNext,
+        FindPrevious,
         // text editing
         Backspace,
         Delete,
@@ -153,6 +157,14 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-ctrl-right", GrowPaneRight, t),
         KeyBinding::new("cmd-ctrl-up", GrowPaneUp, t),
         KeyBinding::new("cmd-ctrl-down", GrowPaneDown, t),
+        // Find in a terminal's text and scrollback (`TerminalView`), from the terminal or its find
+        // field; ⌘F anywhere else finds sessions.
+        KeyBinding::new("cmd-f", FindInTerminal, t),
+        KeyBinding::new("cmd-g", FindNext, t),
+        KeyBinding::new("cmd-shift-g", FindPrevious, t),
+        KeyBinding::new("cmd-f", FindInTerminal, Some("TerminalFind")),
+        KeyBinding::new("cmd-g", FindNext, Some("TerminalFind")),
+        KeyBinding::new("cmd-shift-g", FindPrevious, Some("TerminalFind")),
     ]);
 
     cx.on_action(|_: &Quit, cx| cx.quit());
@@ -225,6 +237,10 @@ pub fn init(cx: &mut App) {
                 MenuItem::action("Split Right", SplitRight),
                 MenuItem::action("Split Down", SplitDown),
                 MenuItem::action("Zoom Pane", ZoomPane),
+                MenuItem::separator(),
+                MenuItem::action("Find…", FindInTerminal),
+                MenuItem::action("Find Next", FindNext),
+                MenuItem::action("Find Previous", FindPrevious),
                 MenuItem::separator(),
                 MenuItem::action("Next Pane", NextPane),
                 MenuItem::action("Previous Pane", PreviousPane),

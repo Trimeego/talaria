@@ -3,22 +3,28 @@
 //! It attaches once it knows its size, so the host's snapshot is drawn at the size it is shown.
 //!
 //! What a terminal shows is never logged.
+//!
+//! ⌘F opens a find bar over the pane: libghostty's own search runs over its copy of the screen and
+//! scrollback (what this Mac's view holds, up to `SCROLLBACK` lines), the current match is the
+//! terminal's selection (so ⌘C copies it) and the others are tinted. What is looked for is never
+//! logged either.
 
 use std::time::Instant;
 
 use gpui::{
-    canvas, div, fill, point, prelude::*, px, size, App, Bounds, ClipboardItem, Context,
+    canvas, div, fill, point, prelude::*, px, size, App, Bounds, ClipboardItem, Context, Entity,
     FocusHandle, Focusable, Font, FontStyle, FontWeight, Hsla, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba, ScrollDelta, ScrollWheelEvent,
-    SharedString, StrikethroughStyle, TextRun, UnderlineStyle, Window,
+    SharedString, StrikethroughStyle, Subscription, TextRun, UnderlineStyle, Window,
 };
 use libghostty_vt::{
     key,
     mode::Mode,
     mouse,
-    point::{Coordinate, Point as GPoint},
+    point::{Coordinate, Point as GPoint, Space},
     render::{CellIterator, RenderState, RowIterator},
     screen::CellWide,
+    search::{MatchBuffer, Search, Status},
     selection::{
         gesture::{DragEvent, Geometry, Gesture, PressEvent, ReleaseEvent},
         Order, Selection,
@@ -31,9 +37,18 @@ use talaria_terminal::{
     wire::Size,
 };
 
-use crate::theme::{MONO, THEME};
+use crate::{
+    actions as a,
+    composer::{Composer, ComposerEvent},
+    icons::icon,
+    theme::{MONO, THEME},
+};
 
 const FONT_SIZE: f32 = 13.;
+/// Rows at the top of the pane the find bar floats over: a match found there is scrolled below it.
+const FIND_ROWS: u32 = 3;
+/// Lines of scrollback this view keeps (and so can find in).
+const SCROLLBACK: usize = 10_000;
 const PAD: f32 = 8.;
 
 /// Where the view is with its host terminal.
@@ -82,6 +97,28 @@ pub struct TerminalView {
     cell: gpui::Size<Pixels>,
     /// Fractional lines of scrolling not yet applied.
     scroll_rest: f32,
+    /// The find bar, while it is open.
+    find: Option<Find>,
+    /// What was last looked for: the bar opens with it again.
+    last_find: String,
+    find_buf: MatchBuffer,
+    /// `TALARIA_DEMO_FIND`: what a demo window looks for once the terminal has it.
+    demo_find: Option<String>,
+    /// `TALARIA_DEMO_FIND_KEYS`: keystrokes typed into the pane, through the keymap, once it shows
+    /// something.
+    demo_keys: Option<Vec<gpui::Keystroke>>,
+}
+
+/// The find bar (⌘F) of one terminal view.
+struct Find {
+    field: Entity<Composer>,
+    search: Search<'static>,
+    /// The selected match, 0 the newest (lowest on screen).
+    index: Option<usize>,
+    total: usize,
+    /// The bar sits at the bottom: the selected match is in the top rows with no history above.
+    low: bool,
+    _sub: Subscription,
 }
 
 /// What a terminal view tells the window.
@@ -110,6 +147,9 @@ impl Focusable for TerminalView {
 #[derive(Default)]
 struct Frame {
     rows: Vec<RowPaint>,
+    /// Matches of the find bar other than the selected one: row, first column, column after the
+    /// last.
+    marks: Vec<(u32, u16, u16)>,
     cursor: Option<(u16, u16, CursorStyle, Hsla)>,
 }
 
@@ -151,7 +191,7 @@ impl TerminalView {
     /// A view of host terminal `id`; it attaches on its first frame.
     pub fn new(id: String, cx: &mut App) -> Option<Self> {
         let mut term = Terminal::new(80, 24).ok()?;
-        term.set_scrollback_max_lines(Some(10_000)).ok()?;
+        term.set_scrollback_max_lines(Some(SCROLLBACK)).ok()?;
         let mut press = PressEvent::new().ok()?;
         press
             .set_repeat_interval(std::time::Duration::from_millis(500))
@@ -182,6 +222,17 @@ impl TerminalView {
             scroll_rest: 0.,
             elsewhere: None,
             link_press: false,
+            find: None,
+            last_find: String::new(),
+            find_buf: MatchBuffer::new(),
+            demo_find: std::env::var("TALARIA_DEMO_FIND")
+                .ok()
+                .filter(|t| !t.is_empty()),
+            demo_keys: std::env::var("TALARIA_DEMO_FIND_KEYS").ok().map(|k| {
+                k.split_whitespace()
+                    .filter_map(|k| gpui::Keystroke::parse(k).ok())
+                    .collect()
+            }),
         })
     }
 
@@ -343,7 +394,10 @@ impl TerminalView {
             talaria_terminal::colors::apply_with(&mut self.term, light, Some(colors));
             self.colors_light = Some(key);
         }
-        let mut out = Frame::default();
+        let mut out = Frame {
+            marks: self.find_marks(),
+            ..Frame::default()
+        };
         let Ok(snap) = self.render.update(&self.term) else {
             return out;
         };
@@ -464,6 +518,313 @@ impl TerminalView {
         }
         let _ = snap.clean();
         out
+    }
+
+    /// Whether the keyboard is in this terminal or its find bar.
+    pub fn has_keys(&self, window: &Window, cx: &App) -> bool {
+        self.focus.is_focused(window)
+            || self
+                .find
+                .as_ref()
+                .is_some_and(|f| f.field.read(cx).is_focused(window))
+    }
+
+    /// Makes the find bar if it is not open, with what was last looked for.
+    fn ensure_find(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<()> {
+        if self.find.is_some() {
+            return Some(());
+        }
+        let search = Search::new(&self.term).ok()?;
+        let last = self.last_find.clone();
+        let field = cx.new(|cx| {
+            let mut c = Composer::new(cx, "Find").find();
+            c.set_text(&last, cx);
+            c
+        });
+        let sub = cx.subscribe_in(&field, window, |v, _, ev: &ComposerEvent, window, cx| {
+            v.find_event(ev, window, cx)
+        });
+        self.find = Some(Find {
+            field,
+            search,
+            index: None,
+            total: 0,
+            low: false,
+            _sub: sub,
+        });
+        self.look_for(&last);
+        Some(())
+    }
+
+    /// ⌘F: opens the find bar (or selects its text when it is open) and gives it the keyboard.
+    fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ensure_find(window, cx).is_none() {
+            return;
+        }
+        if let Some(f) = &self.find {
+            let field = f.field.clone();
+            field.update(cx, |c, cx| c.select_all_text(cx));
+            field.read(cx).focus(window);
+        }
+        cx.notify();
+    }
+
+    /// ⌘G / ⇧⌘G: the next (older) or previous (newer) match; opens the bar when it is closed.
+    fn find_again(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.is_none() {
+            return self.open_find(window, cx);
+        }
+        self.step_find(back);
+        cx.notify();
+    }
+
+    fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(f) = self.find.take() {
+            self.last_find = f.field.read(cx).text().to_owned();
+        }
+        window.focus(&self.focus);
+        crate::web_view::take_keyboard(window);
+        cx.notify();
+    }
+
+    fn find_event(&mut self, ev: &ComposerEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match ev {
+            ComposerEvent::Changed(text) => self.look_for(text),
+            ComposerEvent::Submit(_) => self.step_find(false),
+            ComposerEvent::SubmitBack => self.step_find(true),
+            ComposerEvent::Interrupt => return self.close_find(window, cx),
+            _ => return,
+        }
+        cx.notify();
+    }
+
+    /// Looks for `text` (ASCII letters in any case) and selects the newest match. The same text
+    /// again (the caret moved) keeps the selected match.
+    fn look_for(&mut self, text: &str) {
+        let Some(f) = self.find.as_mut() else { return };
+        let now = f.search.needle().ok().flatten().unwrap_or_default();
+        if now == text.as_bytes() {
+            return;
+        }
+        if f.search
+            .set_needle(&mut self.term, text.as_bytes())
+            .is_err()
+        {
+            return;
+        }
+        let _ = f.search.run(&self.term);
+        f.total = f.search.total_matches().unwrap_or(0);
+        f.index = None;
+        let _ = self.term.set_selection(None);
+        if !text.is_empty() {
+            self.step_find(false);
+        }
+    }
+
+    /// Selects the next match toward older output (`back`: toward newer), wrapping around, and
+    /// scrolls to it when it is out of sight.
+    fn step_find(&mut self, back: bool) {
+        let Some(f) = self.find.as_mut() else { return };
+        let picked = if back {
+            f.search.select_prev(&self.term)
+        } else {
+            f.search.select_next(&self.term)
+        };
+        let mut index = None;
+        if let Ok(Some(m)) = picked {
+            index = m.index().ok();
+            if let Ok(sel) = m.selection() {
+                let _ = self.term.set_selection(Some(sel));
+            }
+        }
+        f.index = index;
+        f.total = f.search.total_matches().unwrap_or(f.total);
+        // A match under the bar comes down into sight (when there is history above to show).
+        let top = self.term.selection().ok().flatten().and_then(|sel| {
+            self.term
+                .point_from_grid_ref(sel.start(), Space::Viewport)
+                .ok()
+                .flatten()
+        });
+        if let Some(at) = top.filter(|at| at.y < FIND_ROWS) {
+            let _ = self
+                .term
+                .scroll_viewport(ScrollViewport::Delta(-((FIND_ROWS - at.y) as isize)));
+        }
+        // None above (the start of the history): the bar moves to the bottom instead.
+        let still = self.term.selection().ok().flatten().and_then(|sel| {
+            self.term
+                .point_from_grid_ref(sel.start(), Space::Viewport)
+                .ok()
+                .flatten()
+        });
+        if let Some(f) = self.find.as_mut() {
+            f.low = still.is_some_and(|at| at.y < FIND_ROWS);
+        }
+    }
+
+    /// Catches the search up with new output (before the bar's count is drawn).
+    fn catch_up_find(&mut self) {
+        let Some(f) = self.find.as_mut() else { return };
+        if !matches!(f.search.needle(), Ok(Some(_))) {
+            return;
+        }
+        let _ = f.search.feed(&self.term);
+        // A bounded share of a long scrollback per frame; the rest comes with the next ones.
+        for _ in 0..64 {
+            if !matches!(f.search.tick(), Ok(Status::Running)) {
+                break;
+            }
+        }
+        // The selected match keeps its number: newer output does not move the selection, only
+        // what counts as match 1, until the next step.
+        f.total = f.search.total_matches().unwrap_or(f.total);
+    }
+
+    /// The matches on screen to tint, the selected one left out (it is drawn as the selection).
+    fn find_marks(&mut self) -> Vec<(u32, u16, u16)> {
+        match &self.find {
+            Some(f) if matches!(f.search.needle(), Ok(Some(_))) => {
+                viewport_marks(&self.term, &f.search, &mut self.find_buf)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// `TALARIA_DEMO_FIND`: opens the bar on that text once the terminal shows it (without taking
+    /// the keyboard: a demo window never does).
+    fn demo_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = self.demo_find.clone() else {
+            return;
+        };
+        if !matches!(self.link, Link::Attached) || self.ensure_find(window, cx).is_none() {
+            return;
+        }
+        let Some(f) = self.find.as_mut() else { return };
+        if f.field.read(cx).text() != text {
+            f.field.update(cx, |c, cx| c.set_text(&text, cx));
+        }
+        if f.search
+            .set_needle(&mut self.term, text.as_bytes())
+            .is_err()
+        {
+            return;
+        }
+        let _ = f.search.run(&self.term);
+        if f.search.total_matches().unwrap_or(0) > 0 {
+            self.demo_find = None;
+            self.step_find(false);
+            if let Some(back) = std::env::var("TALARIA_DEMO_FIND_STEP")
+                .ok()
+                .and_then(|n| n.parse::<usize>().ok())
+            {
+                for _ in 0..back {
+                    self.step_find(false);
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    /// `TALARIA_DEMO_FIND_KEYS="cmd-f e r r o r enter escape"`: two seconds in, the pane takes the
+    /// keyboard inside the window (a demo window still never takes the Mac's) and each key is
+    /// dispatched as if typed, one a frame, through the keymap, the find field and the terminal's
+    /// own handlers. Keys bound to nothing in the pane go to its program.
+    fn demo_keys(&mut self, window: &mut Window) {
+        if !matches!(self.link, Link::Attached) || self.started.elapsed().as_secs() < 2 {
+            return;
+        }
+        let Some(keys) = self.demo_keys.take() else {
+            return;
+        };
+        window.focus(&self.focus);
+        window.on_next_frame(move |window, cx| press_keys(keys, window, cx));
+    }
+
+    fn find_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let f = self.find.as_ref()?;
+        let typed = !f.field.read(cx).text().is_empty();
+        let count = match (typed, f.index, f.total) {
+            (false, _, _) => String::new(),
+            (true, _, 0) => "No matches".into(),
+            (true, Some(i), n) => format!("{} of {n}", (i + 1).min(n)),
+            (true, None, n) => format!("{n} found"),
+        };
+        let button = |id: &'static str, name: &'static str, tip: &'static str| {
+            div()
+                .id(id)
+                .p(px(3.))
+                .rounded_sm()
+                .cursor_pointer()
+                .hover(|s| s.bg(THEME.border))
+                .tooltip(crate::root::tip(tip))
+                .child(icon(name, 14., THEME.muted))
+        };
+        // Floats over the pane's top-right corner: taking rows from the pane would resize the
+        // program (a full-screen one redraws) and restart the search.
+        Some(
+            div()
+                .key_context("TerminalFind")
+                .absolute()
+                .map(|d| {
+                    if f.low {
+                        d.bottom(px(6.))
+                    } else {
+                        d.top(px(6.))
+                    }
+                })
+                .right(px(14.))
+                .flex()
+                .items_center()
+                .gap_2()
+                .pl_2()
+                .pr_1()
+                .py_1()
+                .rounded_md()
+                .border_1()
+                .border_color(THEME.border)
+                .bg(THEME.panel)
+                .shadow_md()
+                .child(icon("search", 13., THEME.muted))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w(px(220.))
+                        .text_sm()
+                        .child(f.field.clone()),
+                )
+                .child(
+                    div()
+                        .min_w(px(72.))
+                        .text_xs()
+                        .text_color(THEME.muted)
+                        .child(count),
+                )
+                .child(
+                    button("find-older", "chevron-up", "Next match (Return, ⌘G)").on_click(
+                        cx.listener(|v, _, _, cx| {
+                            v.step_find(false);
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .child(
+                    button(
+                        "find-newer",
+                        "chevron-down",
+                        "Previous match (⇧Return, ⇧⌘G)",
+                    )
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        v.step_find(true);
+                        cx.notify();
+                    })),
+                )
+                .child(
+                    button("find-close", "x", "Close (Esc)")
+                        .on_click(cx.listener(|v, _, w, cx| v.close_find(w, cx))),
+                ),
+        )
     }
 
     fn mods(m: &gpui::Modifiers) -> key::Mods {
@@ -851,14 +1212,22 @@ fn mono(bold: bool, italic: bool) -> Font {
 
 impl Render for TerminalView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.demo_find(_window, cx);
+        self.demo_keys(_window);
+        self.catch_up_find();
         let this = cx.entity().downgrade();
         let focused = self.focus.is_focused(_window);
         let banner = self.banner();
+        let find_bar = self.find_bar(cx);
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .bg(THEME.bg)
+            .on_action(cx.listener(|v, _: &a::FindInTerminal, w, cx| v.open_find(w, cx)))
+            .on_action(cx.listener(|v, _: &a::FindNext, w, cx| v.find_again(false, w, cx)))
+            .on_action(cx.listener(|v, _: &a::FindPrevious, w, cx| v.find_again(true, w, cx)))
             .child(
                 div()
                     .id(SharedString::from(format!("term-{}", self.id)))
@@ -921,6 +1290,15 @@ impl Render for TerminalView {
                                         ));
                                     }
                                 }
+                                for &(y, a, b) in &frame.marks {
+                                    window.paint_quad(fill(
+                                        Bounds::new(
+                                            at(a, y as usize),
+                                            size(cell.width * f32::from(b - a), cell.height),
+                                        ),
+                                        THEME.selection,
+                                    ));
+                                }
                                 if let Some((x, y, style, color)) = frame.cursor {
                                     let o = at(x, usize::from(y));
                                     let b = match (focused, style) {
@@ -978,6 +1356,7 @@ impl Render for TerminalView {
                         .size_full(),
                     ),
             )
+            .children(find_bar)
             .when_some(banner, |d, b| {
                 d.child(
                     div()
@@ -991,6 +1370,19 @@ impl Render for TerminalView {
                 )
             })
     }
+}
+
+fn press_keys(mut keys: Vec<gpui::Keystroke>, window: &mut Window, cx: &mut App) {
+    if keys.is_empty() {
+        return;
+    }
+    window.dispatch_keystroke(keys.remove(0), cx);
+    window.refresh();
+    // A frame between keys, so what a key opened is drawn (and can take keys) before the next.
+    window.on_next_frame(move |window, _| {
+        window.refresh();
+        window.on_next_frame(move |window, cx| press_keys(keys, window, cx));
+    });
 }
 
 /// gpui's key name to libghostty's key and the character it types unshifted ('\0' for none).
@@ -1085,6 +1477,45 @@ fn map_key(k: &str) -> Option<(key::Key, char)> {
     Some((named, '\0'))
 }
 
+/// The find matches on screen as spans to tint (row, first column, column after the last; a match
+/// wrapped over rows gives one span a row), leaving out the terminal's selection (the selected
+/// match, drawn as the selection).
+fn viewport_marks(
+    term: &Terminal<'_>,
+    search: &Search<'_>,
+    buf: &mut MatchBuffer,
+) -> Vec<(u32, u16, u16)> {
+    let mut out = Vec::new();
+    let cols = term.cols().unwrap_or(0);
+    let rows = u32::from(term.rows().unwrap_or(0));
+    let current = term.selection().ok().flatten();
+    let Ok(found) = search.viewport_matches(term, buf) else {
+        return out;
+    };
+    for m in found {
+        if current
+            .as_ref()
+            .is_some_and(|c| m.equals(c).unwrap_or(false))
+        {
+            continue;
+        }
+        let (Ok(Some(a)), Ok(Some(b))) = (
+            term.point_from_grid_ref(m.start(), Space::Viewport),
+            term.point_from_grid_ref(m.end(), Space::Viewport),
+        ) else {
+            continue;
+        };
+        for y in a.y..=b.y.min(rows.saturating_sub(1)) {
+            let from = if y == a.y { a.x } else { 0 };
+            let to = if y == b.y { b.x + 1 } else { cols };
+            if to > from {
+                out.push((y, from, to));
+            }
+        }
+    }
+    out
+}
+
 /// The plain text of `sel`, soft-wrapped rows joined.
 fn text_of(term: &Terminal<'_>, sel: Selection<'_>) -> Option<String> {
     let mut f = libghostty_vt::fmt::Formatter::new(term).ok()?;
@@ -1156,6 +1587,32 @@ fn click_at(term: &Terminal<'_>, point: GPoint) -> Option<Click> {
         hyperlink,
         pwd,
     })
+}
+
+#[cfg(test)]
+mod find_tests {
+    use super::*;
+
+    #[test]
+    fn matches_on_screen_are_tinted_but_the_selected_one() {
+        // 10 columns: the second "needle" wraps from row 1 onto row 2.
+        let mut term = Terminal::new(10, 5).unwrap();
+        term.vt_write(b"needle\r\nabcdeNEEDLE\r\nxx");
+        let mut search = Search::new(&term).unwrap();
+        search.set_needle(&mut term, b"needle").unwrap();
+        search.run(&term).unwrap();
+        assert_eq!(search.total_matches().unwrap(), 2);
+        let mut buf = MatchBuffer::new();
+        let mut all = viewport_marks(&term, &search, &mut buf);
+        all.sort();
+        assert_eq!(all, [(0, 0, 6), (1, 5, 10), (2, 0, 1)]);
+        // The newest match is selected first: it is drawn as the selection, not tinted.
+        let m = search.select_next(&term).unwrap().unwrap();
+        assert_eq!(m.index().unwrap(), 0);
+        let sel = m.selection().unwrap();
+        term.set_selection(Some(sel)).unwrap();
+        assert_eq!(viewport_marks(&term, &search, &mut buf), [(0, 0, 6)]);
+    }
 }
 
 #[cfg(test)]

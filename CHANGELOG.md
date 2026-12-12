@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+### New
+
+- **Find in terminals.** Press ⌘F in a terminal to search its text and scrollback. Matches are highlighted, Return and ⇧Return (or ⌘G and ⇧⌘G) step through them, and the one found stays selected when you close the bar, ready to copy. <!-- terminal -->
+
 ## 0.2.0 · 2026-12-10
 
 Set up your sign-in helpers in Settings, no file editing needed.

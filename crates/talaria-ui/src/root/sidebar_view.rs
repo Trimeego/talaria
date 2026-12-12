@@ -119,7 +119,7 @@ impl Render for Tip {
     }
 }
 
-pub(super) fn tip(
+pub(crate) fn tip(
     text: impl Into<SharedString>,
 ) -> impl Fn(&mut Window, &mut gpui::App) -> AnyView + 'static {
     let text = text.into();

@@ -109,7 +109,7 @@
     {
       "id": "terminal-panes",
       "title": "Terminal panes and shortcuts",
-      "body": "In a terminal: ⌘D splits right, ⌘⇧D splits down, ⌘⇧Return zooms the pane, ⌘⌥ and an arrow moves to the pane that way, ⌘] and ⌘[ go to the next or previous pane, and ⌘⌃ and an arrow resizes. Drop files on a pane to paste their paths (hold Option to quote them). ⌘-click opens links and files. A terminal or Claude Code row's ⋯ menu renames it (Talaria keeps the name; clear it to go back to the program's own) and ends one of Talaria's own terminals (click twice to confirm). Settings → General picks whether new terminals open in Talaria or in Rex. The layout button docks a terminal beside or under the conversation."
+      "body": "In a terminal: ⌘D splits right, ⌘⇧D splits down, ⌘⇧Return zooms the pane, ⌘⌥ and an arrow moves to the pane that way, ⌘] and ⌘[ go to the next or previous pane, and ⌘⌃ and an arrow resizes. ⌘F finds text in the terminal and its scrollback: Return or ⌘G goes to the next match up, ⇧Return or ⇧⌘G back down, Esc closes the bar and leaves the match found selected, so ⌘C then copies it. Drop files on a pane to paste their paths (hold Option to quote them). ⌘-click opens links and files. A terminal or Claude Code row's ⋯ menu renames it (Talaria keeps the name; clear it to go back to the program's own) and ends one of Talaria's own terminals (click twice to confirm). Settings → General picks whether new terminals open in Talaria or in Rex. The layout button docks a terminal beside or under the conversation."
     },
     {
       "id": "shortcuts",

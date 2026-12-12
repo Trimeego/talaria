@@ -155,3 +155,14 @@ kind of terminal. It wins over the program's own name wherever the terminal is n
 notifications, menu bar, phone); the icon still follows the program. Clearing it, or typing the program's own
 name, goes back to following the program. Ending a terminal from Talaria forgets its name; a Rex terminal that
 goes away leaves a few bytes behind, which is harmless.
+
+## Amendment 2026-12-12: find in a terminal
+
+⌘F in a pane opens a find box floating over its top-right corner. It floats, rather than taking rows, because a smaller pane would resize the program (a full-screen one redraws) and restart the search. A match found under it is scrolled down into sight, and at the very start of the history, where nothing is above to scroll to, the box moves to the bottom corner. The search runs in the app, with libghostty's own `Search`, over the
+view's own copy of the terminal: its screen and the scrollback that view keeps (10,000 lines), the primary
+and alternate screens apart. The host is not asked, so nothing changes on the wire, and old hosts work. A pane
+opened since the program printed something holds only what the host's snapshot replayed. Matching is
+libghostty's: exact bytes, with ASCII letters in either case. Return and ⌘G go to the next match up (older
+output), ⇧Return and ⇧⌘G back down. The selected match becomes the terminal's selection, so it is drawn as
+one and ⌘C copies it once the bar is closed. The other matches on screen are tinted with the selection colour.
+⌘F anywhere else still finds sessions. What is looked for is not saved, and never logged.

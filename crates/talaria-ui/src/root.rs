@@ -67,6 +67,7 @@ mod select_text;
 mod settings_view;
 mod setup_view;
 mod sidebar_view;
+pub(crate) use sidebar_view::tip;
 mod signin_view;
 mod splash_view;
 mod whats_new_view;
@@ -664,6 +665,7 @@ impl Root {
                 let Some(session_id) = selected else { return };
                 match ev {
                     ComposerEvent::Submit(text) => this.submit_composer(text.clone(), cx),
+                    ComposerEvent::SubmitBack => {}
                     ComposerEvent::Changed(text) => this.on_composer_changed(text, cx),
                     ComposerEvent::MenuMove(d) => {
                         let n = this.menu_items(cx).len();
@@ -881,6 +883,7 @@ impl Root {
                 ComposerEvent::MenuMove(by) => this.palette_move(*by, cx),
                 ComposerEvent::MenuAccept | ComposerEvent::Submit(_) => this.palette_accept(cx),
                 ComposerEvent::MenuDismiss | ComposerEvent::Interrupt => this.close_palette(cx),
+                ComposerEvent::SubmitBack => {}
             }),
         );
         for field in [
@@ -3878,7 +3881,7 @@ impl gpui::Render for Root {
         let terminal_has_keys = self
             .terminal_views
             .values()
-            .any(|v| v.read(cx).focus.is_focused(window));
+            .any(|v| v.read(cx).has_keys(window, cx));
         self.keys_in_terminal = terminal_has_keys;
         if key != self.terminal_focused
             && (!same_terminal || terminal_has_keys)
