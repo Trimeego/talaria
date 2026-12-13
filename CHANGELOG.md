@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+## 0.3.1 · 2026-12-12
+
+Commands Talaria runs in a new terminal wait for your shell's prompt.
+
 ### Fixed
 
 - **Commands run in a new terminal wait for your shell.** Project tools, sign-in helpers and provider setups are typed in once your shell shows its prompt, so a question your startup files ask first, such as oh-my-zsh's offer to update, gets your answer instead of the command's first letter. <!-- terminal -->
