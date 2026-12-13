@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+## 0.4.0 · 2026-12-13
+
+Choose Beta updates to try new features early.
+
 ### New
 
 - **Beta updates.** Choose Beta under Updates on Settings → General to get new features as soon as they can be tried, rough edges included. Stable stays the default, and everyone on Beta moves on to each finished release too. <!-- flask-conical -->
