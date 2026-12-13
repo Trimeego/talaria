@@ -8,7 +8,7 @@ Native Rust (gpui) macOS client for Hermes Agent. Requirements: the Talaria TRD 
 - `cargo xtask codegen` regenerates `talaria-protocol` from `contracts/hermes-<version>/`; `--check` fails on drift.
 - `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`.
 - `cargo xtask bundle [--debug]` builds an ad-hoc signed `target/bundle/Talaria.app`. `cargo xtask bundle --notarize` (release only) signs it with the Developer ID certificate in the login keychain (hardened runtime, `xtask/resources/Talaria.entitlements`), notarizes it with the notarytool keychain profile `talaria-notary`, staples it, checks it with `spctl` and writes `target/bundle/Talaria-<version>.zip`; `--sign` stops before notarizing. The identity is used by hash: its name holds the developer's legal name and team ID, which never go in the repo or output.
-- `cargo xtask release` (after `--notarize` works) signs the zip for Sparkle with the keychain key and writes `target/bundle/appcast.xml`; `--publish` creates the GitHub release `v<version>` (bump the workspace version first; ask the user before publishing). To try an update locally: `TALARIA_BUNDLE_VERSION=<newer> cargo xtask release --unsigned --debug --base-url http://127.0.0.1:<port>`, serve that folder, point a throwaway copy at it with `defaults write dev.trimeego.talaria SUFeedURL …` and remove the `SU*` keys afterwards.
+- `cargo xtask release` (after `--notarize` works) signs the zip for Sparkle with the keychain key and writes `target/bundle/appcast.xml`; `--publish` creates the GitHub release `v<version>` (bump the workspace version first; ask the user before publishing). Stable releases come from `main`; a version like `0.4.0-beta.1` is a beta for those who chose Settings → General → Updates → Beta (ADR 0008 amendment): any pushed branch, a GitHub pre-release, its news left under "Unreleased". Every release rewrites `appcast-beta.xml` on the fixed `beta-feed` release (never delete it). `TALARIA_DEMO=general TALARIA_DEMO_UPDATES=stable|beta` shows the setting; `TalariaBetaFeedURL` in the defaults points it at a local feed. To try an update locally: `TALARIA_BUNDLE_VERSION=<newer> cargo xtask release --unsigned --debug --base-url http://127.0.0.1:<port>`, serve that folder, point a throwaway copy at it with `defaults write dev.trimeego.talaria SUFeedURL …` and remove the `SU*` keys afterwards.
 - Live test against a real gateway in a throwaway home (needs hermes + python3; first run `HERMES_HOME=<tmp> hermes pm repair`): `TALARIA_TEST_HERMES_HOME=<tmp> cargo test -p talaria-gateway --test live_stub -- --ignored`. It captures real frames into `tests/fixtures/live/`.
 
 ## Toolchain
@@ -79,7 +79,7 @@ Live fixtures come from a throwaway `HERMES_HOME`: look at them before committin
 
 Add it to `CHANGELOG.md` under "Unreleased" in the same commit: human-readable, feature level, for the people who use
 Talaria (the file's own comment has the rules). It is compiled into the app (`talaria_core::changelog`,
-`Panel::WhatsNew`; `TALARIA_DEMO=whats-new`) and becomes the GitHub release notes. At a version bump rename
+`Panel::WhatsNew`; `TALARIA_DEMO=whats-new`) and becomes the GitHub release notes. At a stable version bump rename
 "Unreleased" to `<version> · <date>` with a one-line headline and start a new empty "Unreleased"; a test fails otherwise.
 
 ## Backlog

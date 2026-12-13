@@ -124,14 +124,18 @@ pub fn long_date(iso: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Fails when the version is bumped and "Unreleased" was not renamed to it.
+    /// Fails when the version is bumped and "Unreleased" was not renamed to it. A beta keeps its news
+    /// under "Unreleased", so there must be some.
     #[test]
     fn this_version_is_in_the_change_log() {
         let version = env!("CARGO_PKG_VERSION");
         assert!(
             releases()
                 .iter()
-                .any(|r| r.version.as_deref() == Some(version)),
+                .any(|r| match version.contains("-beta.") {
+                    true => r.version.is_none(),
+                    false => r.version.as_deref() == Some(version),
+                }),
             "CHANGELOG.md has no section for {version}: rename \"Unreleased\" to \"{version} · <date>\""
         );
     }

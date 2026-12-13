@@ -17,7 +17,7 @@ use talaria_core::app::{AppState, ProfileInfo};
 use talaria_gateway::prompt::PromptRef;
 use tokio::sync::mpsc::UnboundedSender;
 
-pub use actions::{init, CheckForUpdates};
+pub use actions::{init, CheckForUpdates, SetBetaUpdates};
 pub use icons::Assets;
 pub use quick::open_quick_entry;
 pub use root::{open_main_window, Root};
@@ -556,6 +556,8 @@ pub struct Model {
     pub ssh_suggestions: Vec<String>,
     /// The window layout and the sidebar's grouping.
     pub view: talaria_core::projects::ViewPrefs,
+    /// Whether updates include betas; None when this Talaria does not update itself (not a release).
+    pub beta_updates: Option<bool>,
     /// Icons the user chose for models (the app's, for every profile).
     pub model_icons: talaria_core::model_icons::ModelIcons,
     /// The code editor projects open in (the app's, for every profile).
@@ -639,6 +641,7 @@ impl Model {
             machines: Vec::new(),
             ssh_suggestions: Vec::new(),
             view: Default::default(),
+            beta_updates: None,
             model_icons: Default::default(),
             editor: Default::default(),
             tools: Default::default(),

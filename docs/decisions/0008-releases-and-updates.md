@@ -34,3 +34,24 @@ Status: accepted (M2), built. Choices the TRD leaves open for "signed, notarized
   dev.trimeego.talaria` and writes a one-item `appcast.xml` whose enclosure is the versioned release URL;
   `--publish` (clean tree, new version only) runs `gh release create v<version>` with both attached. The appcast
   holds only the newest version, which is all the latest-release feed needs.
+
+## Amendment 2026-12-13: a beta channel
+
+The user wants riskier work (voice first) in the hands of people who opt in, and finished work on the stable channel.
+
+- **Choosing it:** Settings → General → Updates, Stable (default) or Beta. The choice is `TalariaBetaUpdates` in the
+  app's defaults, beside Sparkle's own settings: Sparkle may ask for the feed before Talaria's saved state is read.
+- **Versions:** a beta is `0.4.0-beta.1` (Cargo's form). `CFBundleVersion` and `sparkle:version` say `0.4.0b1`:
+  Sparkle's comparator ignores what follows a dash, so every beta and its release would count as the same version.
+- **Feeds:** stable keeps its feed, untouched. A beta is a GitHub pre-release, never "latest", and has no
+  `appcast.xml`; its item also carries `sparkle:channel` `beta`, which only a Talaria set to Beta accepts. The beta
+  feed is `appcast-beta.xml` on the fixed pre-release `beta-feed` and holds the newest stable release and the newest
+  beta. Every release rewrites it, so beta users get a stable release as soon as it is newer than their beta.
+- **Leaving:** nothing is downgraded. A beta stays until a newer stable release is out.
+- **Branches:** stable releases come from `main`; a beta may come from any pushed branch. `--publish` checks this and
+  tags the commit it was built from.
+- **Notes:** a beta's notes are the change log's "Unreleased" section, which What's new heads with the beta's
+  version. The stable release renames that section as before, so betas leave no sections of their own.
+- **Limit:** Hermes fetches the artifacts plugin from `main`, so a plugin change a beta needs goes to `main` first.
+- **Not a single feed with channels:** it would mean rewriting the newest stable release's appcast for each beta, so a
+  mistake there would reach everybody.

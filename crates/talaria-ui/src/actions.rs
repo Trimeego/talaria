@@ -2,6 +2,13 @@
 
 use gpui::{actions, App, KeyBinding, Menu, MenuItem, OsAction};
 
+/// Chooses the update channel (Settings → General). Handled by the app, as CheckForUpdates is.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = talaria, no_json)]
+pub struct SetBetaUpdates {
+    pub on: bool,
+}
+
 actions!(
     talaria,
     [

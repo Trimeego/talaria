@@ -347,6 +347,7 @@ fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
     )
     .map_err(|e| e.to_string())?;
     let version = bundle_version();
+    let build = Version::parse(&version)?.build();
     let plist = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -359,7 +360,7 @@ fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundleShortVersionString</key><string>{version}</string>
-  <key>CFBundleVersion</key><string>{version}</string>
+  <key>CFBundleVersion</key><string>{build}</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
@@ -497,9 +498,49 @@ fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
 fn bundle_version() -> String {
     std::env::var("TALARIA_BUNDLE_VERSION")
         .ok()
-        .filter(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.'))
+        .filter(|v| Version::parse(v).is_ok())
         .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned())
 }
+
+/// A release's version, `0.4.0` or `0.4.0-beta.1`. A beta comes before its release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Version {
+    numbers: Vec<u64>,
+    beta: Option<u64>,
+}
+
+impl Version {
+    fn parse(v: &str) -> Result<Self, String> {
+        let bad = || format!("{v:?} is not a version: use 0.4.0, or 0.4.0-beta.1 for a beta");
+        let number = |n: &str| match n.bytes().all(|b| b.is_ascii_digit()) {
+            true => n.parse::<u64>().map_err(|_| bad()),
+            false => Err(bad()),
+        };
+        let (numbers, beta) = match v.split_once("-beta.") {
+            Some((n, b)) => (n, Some(number(b)?)),
+            None => (v, None),
+        };
+        let numbers = numbers.split('.').map(number).collect::<Result<_, _>>()?;
+        Ok(Version { numbers, beta })
+    }
+
+    /// What Sparkle compares (CFBundleVersion and `sparkle:version`): `0.4.0b1`. Sparkle ignores
+    /// what follows a dash, so `0.4.0-beta.1`, `0.4.0-beta.2` and `0.4.0` would be one version.
+    fn build(&self) -> String {
+        let numbers: Vec<String> = self.numbers.iter().map(u64::to_string).collect();
+        let beta = self.beta.map(|b| format!("b{b}")).unwrap_or_default();
+        numbers.join(".") + &beta
+    }
+
+    fn order(&self) -> (&[u64], u64) {
+        (&self.numbers, self.beta.unwrap_or(u64::MAX))
+    }
+}
+
+/// The GitHub release that only holds the beta channel's feed, at an address that never changes
+/// (the app's `updater::BETA_FEED`). A pre-release, so it is never the "latest" one.
+const BETA_FEED_TAG: &str = "beta-feed";
+const BETA_FEED: &str = "appcast-beta.xml";
 
 const REPO: &str = "Trimeego/talaria";
 /// Sparkle's key is kept under this keychain account (ADR 0008).
@@ -508,7 +549,9 @@ const SPARKLE_ACCOUNT: &str = "dev.trimeego.talaria";
 /// `cargo xtask release [--publish] [--unsigned [--debug]] [--base-url <url>]`: a notarized
 /// `Talaria-<version>.zip`, signed for Sparkle with the keychain's EdDSA key, and an
 /// `appcast.xml` for it, both in target/bundle. `--publish` then creates the GitHub release
-/// `v<version>` with both attached; the app's feed is the latest release's appcast. `--unsigned`
+/// `v<version>` with both attached; the app's feed is the latest release's appcast. A version such
+/// as `0.4.0-beta.1` is a beta: a GitHub pre-release, which is never the latest one, so only the
+/// beta feed names it. Every release, beta or not, rewrites the beta feed. `--unsigned`
 /// skips Developer ID signing and notarization (only for trying an update locally, never with
 /// `--publish`); `--base-url` replaces the release's download URL in the appcast.
 fn release(args: &[String]) -> Result<(), String> {
@@ -528,14 +571,21 @@ fn release(args: &[String]) -> Result<(), String> {
         return Err("--debug needs --unsigned".into());
     }
     let version = bundle_version();
+    let parsed = Version::parse(&version)?;
+    let beta = parsed.beta.is_some();
     let tag = format!("v{version}");
     // Only a published release needs notes: a local try-out may carry any version.
-    let notes = release_notes(&version);
-    if publish && notes.is_none() {
-        return Err(format!(
-            "CHANGELOG.md has no section for {version}: rename \"Unreleased\" to \"{version} · <date>\""
-        ));
+    let notes = release_notes(&version, beta);
+    if publish && notes.as_deref().unwrap_or_default().is_empty() {
+        return Err(match beta {
+            true => "CHANGELOG.md has nothing under \"Unreleased\" for this beta".into(),
+            false => format!(
+                "CHANGELOG.md has no section for {version}: rename \"Unreleased\" to \"{version} · <date>\""
+            ),
+        });
     }
+    let mut commit = String::new();
+    let mut beta_feed = None;
     if publish {
         let dirty = Command::new("git")
             .args(["status", "--porcelain"])
@@ -554,6 +604,9 @@ fn release(args: &[String]) -> Result<(), String> {
                 "release {tag} already exists: bump the workspace version"
             ));
         }
+        commit = pushed_commit(beta)?;
+        // Read before the build, so a feed that cannot be read stops the release early.
+        beta_feed = published_beta_feed()?;
     }
     let app = bundle(debug, false, !unsigned)?;
     let dir = app.parent().unwrap().to_path_buf();
@@ -589,41 +642,64 @@ fn release(args: &[String]) -> Result<(), String> {
     let date = String::from_utf8_lossy(&date.stdout).trim().to_owned();
     let base = value("--base-url")
         .unwrap_or_else(|| format!("https://github.com/{REPO}/releases/download/{tag}"));
-    let appcast = format!(
-        r#"<?xml version="1.0" encoding="utf-8"?>
-<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
-  <channel>
-    <title>Talaria</title>
-    <link>https://github.com/{REPO}/releases</link>
-    <item>
+    let channel = match beta {
+        true => "\n      <sparkle:channel>beta</sparkle:channel>",
+        false => "",
+    };
+    let build = parsed.build();
+    let item = format!(
+        r#"<item>
       <title>Talaria {version}</title>
       <link>https://github.com/{REPO}/releases/tag/{tag}</link>
-      <pubDate>{date}</pubDate>
-      <sparkle:version>{version}</sparkle:version>
+      <pubDate>{date}</pubDate>{channel}
+      <sparkle:version>{build}</sparkle:version>
       <sparkle:shortVersionString>{version}</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
       <enclosure url="{base}/Talaria-{version}.zip" {attrs} type="application/octet-stream"/>
-    </item>
-  </channel>
-</rss>
-"#
+    </item>"#
     );
+    let beta_path = dir.join(BETA_FEED);
+    fs::write(
+        &beta_path,
+        appcast(&beta_items(&item, beta_feed.as_deref().unwrap_or_default())),
+    )
+    .map_err(|e| e.to_string())?;
     let feed = dir.join("appcast.xml");
-    fs::write(&feed, appcast).map_err(|e| e.to_string())?;
-    eprintln!("Update: {}\nAppcast: {}", zip.display(), feed.display());
+    // A beta never gets a stable feed, not even a local one.
+    let _ = fs::remove_file(&feed);
+    if !beta {
+        fs::write(&feed, appcast(&[item])).map_err(|e| e.to_string())?;
+        eprintln!("Appcast: {}", feed.display());
+    }
+    eprintln!(
+        "Update: {}\nBeta appcast: {}",
+        zip.display(),
+        beta_path.display()
+    );
     if publish {
-        // The README's download link: the same file under a name that never changes.
-        let latest = dir.join("Talaria.zip");
-        fs::copy(&zip, &latest).map_err(|e| e.to_string())?;
-        run(Command::new("gh")
-            .args(["release", "create", &tag, "-R", REPO, "--title"])
+        let mut gh = Command::new("gh");
+        gh.args(["release", "create", &tag, "-R", REPO, "--title"])
             .arg(format!("Talaria {version}"))
-            .args(["--target", "main", "--notes"])
+            .args(["--target", &commit, "--notes"])
             .arg(notes.unwrap_or_default())
             .arg(&zip)
-            .arg(&latest)
-            .arg(&feed)
-            .current_dir(root()))?;
+            .current_dir(root());
+        if beta {
+            gh.args(["--prerelease", "--latest=false"]);
+        } else {
+            // The README's download link: the same file under a name that never changes.
+            let latest = dir.join("Talaria.zip");
+            fs::copy(&zip, &latest).map_err(|e| e.to_string())?;
+            gh.arg(&latest).arg(&feed);
+        }
+        run(&mut gh)?;
+        publish_beta_feed(&beta_path).map_err(|e| {
+            format!(
+                "{tag} is published, but the beta feed is not ({e}). Finish with: \
+                 gh release upload {BETA_FEED_TAG} -R {REPO} --clobber {}",
+                beta_path.display()
+            )
+        })?;
         eprintln!("Published {tag}.");
     } else if !unsigned {
         eprintln!("Not published: run again with --publish to create the GitHub release {tag}.");
@@ -631,10 +707,149 @@ fn release(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// A version's section of `CHANGELOG.md`, without its heading and icon comments.
-fn release_notes(version: &str) -> Option<String> {
+fn appcast(items: &[String]) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Talaria</title>
+    <link>https://github.com/{REPO}/releases</link>
+    {}
+  </channel>
+</rss>
+"#,
+        items.join("\n    ")
+    )
+}
+
+/// The beta feed's items after `new` is released: the newest stable release and the newest beta,
+/// from `new` and the feed published now. The stable one takes beta users on once it is out.
+fn beta_items(new: &str, published: &str) -> Vec<String> {
+    let version = |item: &str| {
+        let (_, v) = item.split_once("<sparkle:shortVersionString>")?;
+        Version::parse(v.split_once('<')?.0).ok()
+    };
+    let mut items: Vec<(Version, &str)> = published
+        .split_inclusive("</item>")
+        .filter_map(|part| Some(&part[part.find("<item>")?..]))
+        .chain([new])
+        .filter_map(|item| Some((version(item)?, item)))
+        .collect();
+    items.sort_by(|a, b| b.0.order().cmp(&a.0.order()));
+    let newest = |beta: bool| items.iter().find(|(v, _)| v.beta.is_some() == beta);
+    [newest(false), newest(true)]
+        .into_iter()
+        .flatten()
+        .map(|(_, item)| (*item).to_owned())
+        .collect()
+}
+
+/// The commit to tag: HEAD, once GitHub has it. A stable release comes from main; a beta may come
+/// from any branch.
+fn pushed_commit(beta: bool) -> Result<String, String> {
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(root())
+            .output()
+            .map_err(|e| e.to_string())?;
+        match out.status.success() {
+            true => Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned()),
+            false => Err(String::from_utf8_lossy(&out.stderr).trim().to_owned()),
+        }
+    };
+    let on = git(&[
+        "branch",
+        "-r",
+        "--contains",
+        "HEAD",
+        "--format=%(refname:short)",
+    ])?;
+    if !on.lines().any(|b| b == "origin/main" || beta) {
+        return Err(match beta {
+            true => "push this branch before publishing a beta from it".into(),
+            false => {
+                "a stable release comes from main: merge and push first (or use a -beta.N version)"
+                    .into()
+            }
+        });
+    }
+    git(&["rev-parse", "HEAD"])
+}
+
+/// The beta feed as published now; None before the first release that writes it.
+fn published_beta_feed() -> Result<Option<String>, String> {
+    let gh = |args: &[&str]| {
+        std::process::Command::new("gh")
+            .args(["release", args[0], BETA_FEED_TAG, "-R", REPO])
+            .args(&args[1..])
+            .output()
+            .map_err(|e| e.to_string())
+    };
+    let view = gh(&["view", "--json", "assets", "-q", ".assets[].name"])?;
+    if !view.status.success() {
+        let why = String::from_utf8_lossy(&view.stderr);
+        return match why.contains("release not found") {
+            true => Ok(None),
+            false => Err(format!("could not look for the beta feed: {}", why.trim())),
+        };
+    }
+    if !String::from_utf8_lossy(&view.stdout)
+        .lines()
+        .any(|n| n == BETA_FEED)
+    {
+        return Ok(None);
+    }
+    let out = gh(&["download", "-p", BETA_FEED, "-O", "-"])?;
+    match out.status.success() {
+        true => Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned())),
+        false => Err(format!(
+            "could not read the beta feed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )),
+    }
+}
+
+/// Puts the feed at its fixed address, making the release that holds it the first time.
+fn publish_beta_feed(feed: &std::path::Path) -> Result<(), String> {
+    use std::process::Command;
+    let exists = Command::new("gh")
+        .args(["release", "view", BETA_FEED_TAG, "-R", REPO])
+        .output()
+        .map_err(|e| e.to_string())?
+        .status
+        .success();
+    if !exists {
+        run(Command::new("gh").args([
+            "release",
+            "create",
+            BETA_FEED_TAG,
+            "-R",
+            REPO,
+            "--target",
+            "main",
+            "--prerelease",
+            "--latest=false",
+            "--title",
+            "Beta update feed",
+            "--notes",
+            "Not a release: the list of updates for Talarias set to Beta in Settings → General.",
+        ]))?;
+    }
+    run(Command::new("gh")
+        .args(["release", "upload", BETA_FEED_TAG, "-R", REPO, "--clobber"])
+        .arg(feed))
+}
+
+/// A version's section of `CHANGELOG.md`, without its heading and icon comments. A beta's notes are
+/// "Unreleased": everything since the last stable release.
+fn release_notes(version: &str, beta: bool) -> Option<String> {
     let text = fs::read_to_string(root().join("CHANGELOG.md")).ok()?;
-    let (_, rest) = text.split_once(&format!("\n## {version} · "))?;
+    let heading = match beta {
+        true => "\n## Unreleased".to_owned(),
+        false => format!("\n## {version} · "),
+    };
+    let (_, rest) = text.split_once(&heading)?;
     let (_, body) = rest.split_once('\n')?;
     let body = body.split("\n## ").next().unwrap_or_default();
     let lines: Vec<&str> = body
@@ -820,9 +1035,74 @@ fn main() -> ExitCode {
 mod release_notes_tests {
     #[test]
     fn a_versions_notes_are_its_section_only() {
-        let n = super::release_notes("0.1.9").expect("a section");
+        let n = super::release_notes("0.1.9", false).expect("a section");
         assert!(n.starts_with("Only the models you want") && n.contains("### Fixed"));
         assert!(!n.contains("<!--") && !n.contains("0.1.8") && !n.contains("\n## "));
-        assert!(super::release_notes("9.9.9").is_none());
+        assert!(super::release_notes("9.9.9", false).is_none());
+        // A beta's are "Unreleased", empty right after a stable release.
+        let n = super::release_notes("9.9.9-beta.1", true).expect("Unreleased");
+        assert!(!n.contains("## 0.") && !n.contains("<!--"), "{n}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(v: &str) -> String {
+        format!("<item>\n<sparkle:shortVersionString>{v}</sparkle:shortVersionString>\n</item>")
+    }
+
+    #[test]
+    fn versions_order_and_take_sparkles_form() {
+        let all = [
+            "0.3.2",
+            "0.3.10",
+            "0.4.0-beta.1",
+            "0.4.0-beta.2",
+            "0.4.0-beta.10",
+            "0.4.0",
+            "0.4.1-beta.1",
+        ]
+        .map(|v| Version::parse(v).unwrap());
+        assert!(all.windows(2).all(|w| w[0].order() < w[1].order()));
+        assert_eq!(
+            (all[0].build(), all[2].build()),
+            ("0.3.2".into(), "0.4.0b1".into())
+        );
+        for bad in [
+            "",
+            "0.4",
+            "0.4.0-rc.1",
+            "0.4.0-beta",
+            "0.4.0-beta.",
+            "0.4.0b1",
+            "+1.0.0",
+        ] {
+            // Two numbers are fine for a local try-out.
+            assert_eq!(Version::parse(bad).is_ok(), bad == "0.4", "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_beta_feed_keeps_the_newest_of_each_kind() {
+        let after = |new: &str, published: &[&str]| {
+            let old: Vec<String> = published.iter().map(|v| item(v)).collect();
+            beta_items(&item(new), &appcast(&old))
+        };
+        assert_eq!(after("0.4.0", &[]), [item("0.4.0")]);
+        assert_eq!(
+            after("0.5.0-beta.1", &["0.4.0"]),
+            [item("0.4.0"), item("0.5.0-beta.1")]
+        );
+        assert_eq!(
+            after("0.5.0-beta.2", &["0.4.0", "0.5.0-beta.1"]),
+            [item("0.4.0"), item("0.5.0-beta.2")]
+        );
+        // A stable fix while a beta is out leaves the beta in place.
+        assert_eq!(
+            after("0.4.1", &["0.4.0", "0.5.0-beta.2"]),
+            [item("0.4.1"), item("0.5.0-beta.2")]
+        );
     }
 }

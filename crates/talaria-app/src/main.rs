@@ -175,6 +175,20 @@ fn main() {
                 macos::init(mac_tx);
                 if std::env::var_os("TALARIA_DEMO").is_none() && updater::start() {
                     cx.on_action(|_: &talaria_ui::CheckForUpdates, _| updater::check());
+                    model.update(cx, |m, _| m.beta_updates = Some(updater::beta()));
+                    let m = model.clone();
+                    cx.on_action(move |a: &talaria_ui::SetBetaUpdates, cx| {
+                        updater::set_beta(a.on);
+                        m.update(cx, |m, cx| {
+                            m.beta_updates = Some(updater::beta());
+                            cx.notify();
+                        });
+                    });
+                }
+                // `TALARIA_DEMO_UPDATES=stable|beta`: the Updates setting, as a release shows it.
+                if std::env::var_os("TALARIA_DEMO").is_some() {
+                    let channel = std::env::var("TALARIA_DEMO_UPDATES").ok();
+                    model.update(cx, |m, _| m.beta_updates = channel.map(|c| c == "beta"));
                 }
                 let model = model.clone();
                 let model2 = model.clone();

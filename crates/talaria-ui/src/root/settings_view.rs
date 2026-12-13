@@ -167,6 +167,36 @@ impl Root {
                 )),
             );
         }
+        let updates = m.beta_updates.map(|beta| {
+            let mut channel = choices();
+            for (label, on) in [("Stable", false), ("Beta", true)] {
+                channel = channel.child(
+                    choice(format!("updates-{label}"), label, beta == on).on_click(
+                        move |_, window, cx| {
+                            window.dispatch_action(
+                                Box::new(crate::actions::SetBetaUpdates { on }),
+                                cx,
+                            )
+                        },
+                    ),
+                );
+            }
+            group("Updates")
+                .child(channel)
+                .child(muted(if beta {
+                    "New features as soon as they can be tried: expect rough edges. Going back to \
+                     Stable keeps this version until a newer stable one is out."
+                } else {
+                    "Finished releases only. Beta brings new features sooner, with rough edges."
+                }))
+                .child(
+                    link("general-check", "Check for updates now", THEME.link).on_click(
+                        |_, window, cx| {
+                            window.dispatch_action(Box::new(crate::actions::CheckForUpdates), cx)
+                        },
+                    ),
+                )
+        });
         div()
             .flex()
             .flex_col()
@@ -188,6 +218,7 @@ impl Root {
                             .into_any_element()
                     }),
             )
+            .children(updates)
             .into_any_element()
     }
 }

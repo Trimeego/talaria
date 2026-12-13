@@ -67,13 +67,20 @@ impl Root {
     }
 
     fn release(&self, r: &Release, nth: usize, width: f32, cx: &mut Context<Self>) -> gpui::Div {
-        let mine = r.version.as_deref() == Some(env!("CARGO_PKG_VERSION"));
+        // A beta's news is still "Unreleased": everything since the last stable release.
+        let beta = env!("CARGO_PKG_VERSION").contains("-beta.");
+        let mine = match &r.version {
+            Some(v) => v == env!("CARGO_PKG_VERSION"),
+            None => beta,
+        };
         let name = match &r.version {
             Some(v) => format!("Talaria {v}"),
+            None if beta => format!("Talaria {}", env!("CARGO_PKG_VERSION")),
             None => "Fresh from the workshop".to_owned(),
         };
         let when = match &r.version {
             Some(_) => changelog::long_date(&r.date),
+            None if beta => "A beta: new since the last stable release".to_owned(),
             None => "In this build, not released yet".to_owned(),
         };
         let first = nth == 0;
