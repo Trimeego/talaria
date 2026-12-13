@@ -1,6 +1,13 @@
 //! The host against a real login shell, on a throwaway socket. The host runs on a thread here; the app
-//! runs it as its own process (`talaria terminal-host`).
-use std::time::{Duration, Instant};
+//! runs it as its own process (`talaria terminal-host`). zsh reads a throwaway `ZDOTDIR`, not the
+//! developer's startup files (oh-my-zsh's update question once hung these tests), and every wait has a
+//! deadline, so a failure is reported, not waited on.
+use std::{
+    path::PathBuf,
+    sync::Once,
+    time::{Duration, Instant},
+};
+use tokio::sync::mpsc::UnboundedReceiver;
 
 use talaria_terminal::{
     client::{self, Output},
@@ -13,6 +20,50 @@ const SIZE: Size = Size {
     cell_w: 8,
     cell_h: 16,
 };
+
+/// Startup files for the tests' zsh. In a folder holding `.ask-first` they ask a one-key question
+/// before the first prompt, as oh-my-zsh's update check does.
+const ZSHRC: &str = "if [[ -e .ask-first ]]; then print -n 'Update? [Y/n] '; read -r -k 1 a; echo; echo \"answered-[$a]\"; fi\n";
+
+/// A host on a throwaway socket in a fresh folder, its shells reading `ZSHRC`.
+fn start_host(tag: &str) -> (PathBuf, PathBuf) {
+    static ZDOTDIR: Once = Once::new();
+    ZDOTDIR.call_once(|| {
+        let z = std::env::temp_dir().join(format!("tz-{}", std::process::id()));
+        std::fs::create_dir_all(&z).unwrap();
+        std::fs::write(z.join(".zshrc"), ZSHRC).unwrap();
+        // Before any host starts: shells inherit it, and every test sets the same value.
+        std::env::set_var("ZDOTDIR", &z);
+    });
+    let dir = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let sock = dir.join("t.sock");
+    {
+        let sock = sock.clone();
+        std::thread::spawn(move || talaria_terminal::host::run(&sock, None));
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !client::running(&sock) {
+        assert!(Instant::now() < deadline, "host never answered");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    (dir, sock)
+}
+
+/// The next message, failing after ten seconds; None once the sender is gone.
+fn next<T>(rx: &mut UnboundedReceiver<T>, what: &str) -> Option<T> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match rx.try_recv() {
+            Ok(v) => return Some(v),
+            Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => return None,
+            Err(_) => {
+                assert!(Instant::now() < deadline, "waited too long for {what}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+}
 
 /// Reads output until `want` shows up in what has arrived, or fails after ten seconds.
 fn until(att: &mut client::Attachment, seen: &mut Vec<u8>, want: &str) {
@@ -30,27 +81,16 @@ fn until(att: &mut client::Attachment, seen: &mut Vec<u8>, want: &str) {
 
 #[test]
 fn a_shell_outlives_its_viewer_and_comes_back_whole() {
-    let dir = std::env::temp_dir().join(format!("tt-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let sock = dir.join("t.sock");
-    {
-        let sock = sock.clone();
-        std::thread::spawn(move || talaria_terminal::host::run(&sock, None));
-    }
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while !client::running(&sock) {
-        assert!(Instant::now() < deadline, "host never answered");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let (dir, sock) = start_host("tt");
     let mut watch = client::watch(&sock).unwrap();
-    assert_eq!(watch.blocking_recv().unwrap().len(), 0);
+    assert_eq!(next(&mut watch, "the list").unwrap().len(), 0);
 
     // A program that reports it waits for permission, typed in once the shell starts.
     let cwd = dir.to_string_lossy().into_owned();
     let osc = r"printf '\033]7501;state=blocked:kind=permission:app=probe\033\\'; echo READY";
     let id = client::open(&sock, &cwd, "Terminal", Some(osc), SIZE).unwrap();
     let blocked = loop {
-        let list = watch.blocking_recv().expect("updates");
+        let list = next(&mut watch, "the blocked record").expect("updates");
         if let Some(t) = list.iter().find(|t| t.id == id && !t.records.is_empty()) {
             break talaria_terminal::to_terminal(t);
         }
@@ -86,7 +126,7 @@ fn a_shell_outlives_its_viewer_and_comes_back_whole() {
         ..SIZE
     };
     let sized = |att: &mut client::Attachment| loop {
-        match att.output.blocking_recv() {
+        match next(&mut att.output, "a size") {
             Some(Output::Size(s, mine)) => break (s, mine),
             Some(Output::Data(_)) => {}
             other => panic!("ended early: {other:?}"),
@@ -151,18 +191,7 @@ fn a_snapshot_rebuilds_the_screen_modes_and_alternate_screen() {
 /// palette: light once the app says so, dark after it switches back.
 #[test]
 fn programs_asking_hear_the_apps_light_or_dark_palette() {
-    let dir = std::env::temp_dir().join(format!("tc-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let sock = dir.join("t.sock");
-    {
-        let sock = sock.clone();
-        std::thread::spawn(move || talaria_terminal::host::run(&sock, None));
-    }
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while !client::running(&sock) {
-        assert!(Instant::now() < deadline, "host never answered");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let (dir, sock) = start_host("tc");
     client::set_appearance(&sock, true, None).unwrap();
     let cwd = dir.to_string_lossy().into_owned();
     let id = client::open(&sock, &cwd, "Terminal", Some("echo READY"), SIZE).unwrap();
@@ -216,18 +245,7 @@ fn programs_asking_hear_the_apps_light_or_dark_palette() {
 /// began with, and closing the group's id ends every pane left.
 #[test]
 fn panes_share_a_terminal_that_outlives_its_first_pane_and_close_together() {
-    let dir = std::env::temp_dir().join(format!("tp-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let sock = dir.join("t.sock");
-    {
-        let sock = sock.clone();
-        std::thread::spawn(move || talaria_terminal::host::run(&sock, None));
-    }
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while !client::running(&sock) {
-        assert!(Instant::now() < deadline, "host never answered");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let (dir, sock) = start_host("tp");
     let cwd = dir.to_string_lossy().into_owned();
     let first = client::open(&sock, &cwd, "Terminal", None, SIZE).unwrap();
     let second = client::split(&sock, &first, SIZE).unwrap();
@@ -268,5 +286,32 @@ fn panes_share_a_terminal_that_outlives_its_first_pane_and_close_together() {
         client::split(&sock, &second, SIZE).is_err(),
         "nothing to split"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A command Talaria types into a new terminal waits for the shell's first prompt: a question the
+/// startup files ask first gets the user's answer, not the command's first character.
+#[test]
+fn a_typed_command_waits_for_the_prompt_not_a_startup_question() {
+    let (dir, sock) = start_host("tq");
+    std::fs::write(dir.join(".ask-first"), "").unwrap();
+    let cwd = dir.to_string_lossy().into_owned();
+    let id = client::open(
+        &sock,
+        &cwd,
+        "Terminal",
+        Some("echo 'typed' $((40+2))"),
+        SIZE,
+    )
+    .unwrap();
+    let mut att = client::attach(&sock, &id, SIZE).unwrap();
+    let mut seen = Vec::new();
+    until(&mut att, &mut seen, "Update? [Y/n]");
+    std::thread::sleep(Duration::from_millis(600));
+    att.write(b"n");
+    until(&mut att, &mut seen, "typed 42");
+    let got = String::from_utf8_lossy(&seen).into_owned();
+    assert!(got.contains("answered-[n]"), "the question got: {got}");
+    client::close(&sock, &id).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }

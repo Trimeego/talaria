@@ -166,3 +166,22 @@ libghostty's: exact bytes, with ASCII letters in either case. Return and ⌘G go
 output), ⇧Return and ⇧⌘G back down. The selected match becomes the terminal's selection, so it is drawn as
 one and ⌘C copies it once the bar is closed. The other matches on screen are tinted with the selection colour.
 ⌘F anywhere else still finds sessions. What is looked for is not saved, and never logged.
+
+## Amendment 2026-12-12: a typed command waits for the first prompt
+
+A command was typed into a new shell 400 ms after it started. Startup files that ask something before the
+first prompt take their answer from the terminal: oh-my-zsh's "Would you like to update? [Y/n]" took the
+command's first character, the rest ran as something else (`rintf`, `cho`), and a line that loses its opening
+quote changes meaning. Every caller (project tools, sign-in helpers, provider setup, dashboard actions) sends
+such single-quoted lines.
+
+Now the host holds the command until the shell's line editor is waiting at its first prompt, seen as
+bracketed paste (mode 2004) turning on: zsh, bash 5.1+ and fish set it at every prompt, and a startup
+question read with `read` does not. The question shows on its own and gets the user's answer; the command
+follows at the prompt. A shell that never turns the mode on (bash 3.2, or the user switched it off) gets the
+command after 10 seconds, the old behaviour; a startup question left unanswered that long in such a shell
+can still take its first character. No wire change.
+
+The host tests no longer read the developer's startup files (a throwaway `ZDOTDIR`; its `.zshrc` asks a
+question in a folder holding `.ask-first`, the regression test) and every wait in them has a deadline: the
+update question once made them wait forever.

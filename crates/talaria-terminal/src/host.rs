@@ -24,6 +24,7 @@ use std::{
 use libghostty_vt::{
     effect,
     fmt::{Extras, Format, Formatter},
+    mode::Mode,
     report::{ColorScheme, SizeReportSize},
     Terminal,
 };
@@ -489,23 +490,49 @@ fn open(
             let _ = tx.send(Cmd::Exited(code));
         });
     }
-    // A command is typed in once the shell has had a moment to read its startup files.
-    if let Some(c) = command {
-        let tx = tx.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(400));
-            let _ = tx.send(Cmd::Input(format!("{c}\n").into_bytes()));
-        });
-    }
+    // The command waits for the shell's first prompt (`owner`, `Pending`).
+    let pending = command.map(|c| Pending {
+        line: format!("{c}\n").into_bytes(),
+        by: Instant::now() + TYPE_FALLBACK,
+    });
     let reg2 = reg.clone();
     let id2 = id.clone();
     std::thread::spawn(move || {
-        owner(&reg2, &id2, info, rx, pair.master, writer, killer, size);
+        owner(
+            &reg2,
+            &id2,
+            info,
+            rx,
+            pair.master,
+            writer,
+            killer,
+            size,
+            pending,
+        );
         reg2.terms.lock().unwrap().remove(&id2);
         reg2.changed();
     });
     reg.changed();
     Ok(id)
+}
+
+/// A command to type into a new shell. It is typed once the line editor is waiting at the first
+/// prompt, which turns on bracketed paste (zsh, bash 5.1+, fish): typed while the startup files run, it
+/// could answer a question they ask (oh-my-zsh's "update? [Y/n]" took its first character, and a line
+/// missing its opening quote means something else). A shell that never turns the mode on gets it
+/// after `TYPE_FALLBACK`.
+struct Pending {
+    line: Vec<u8>,
+    by: Instant,
+}
+
+const TYPE_FALLBACK: Duration = Duration::from_secs(10);
+
+fn type_in(term: &mut Terminal<'_>, pending: Option<Pending>) {
+    if let (Some(p), Ok(e)) = (pending, term.effect_handler_mut::<Effects>()) {
+        let _ = e.writer.write_all(&p.line);
+        let _ = e.writer.flush();
+    }
 }
 
 /// The effects libghostty calls while it parses the program's output. Never panic in here: a panic
@@ -702,6 +729,7 @@ fn owner(
     writer: Box<dyn Write + Send>,
     mut killer: Box<dyn portable_pty::ChildKiller + Send + Sync>,
     size: Size,
+    mut pending: Option<Pending>,
 ) {
     let Ok(mut term) = Terminal::new(size.cols, size.rows) else {
         let _ = killer.kill();
@@ -773,14 +801,27 @@ fn owner(
                 Ok(c) => c,
                 Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
             },
-            None => match rx.recv() {
-                Ok(c) => c,
-                Err(_) => break,
+            None => match &pending {
+                Some(p) => match rx.recv_timeout(p.by.saturating_duration_since(Instant::now())) {
+                    Ok(c) => c,
+                    Err(RecvTimeoutError::Timeout) => {
+                        type_in(&mut term, pending.take());
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                },
+                None => match rx.recv() {
+                    Ok(c) => c,
+                    Err(_) => break,
+                },
             },
         };
         match cmd {
             Cmd::Output(b) => {
                 term.vt_write(&b);
+                if pending.is_some() && term.mode(Mode::BRACKETED_PASTE).unwrap_or(false) {
+                    type_in(&mut term, pending.take());
+                }
                 subs.retain(|(_, s)| s.send(Out::Data(b.clone())).is_ok());
                 let changed = term
                     .effect_handler_mut::<Effects>()
