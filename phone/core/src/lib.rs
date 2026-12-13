@@ -180,6 +180,16 @@ pub unsafe extern "C" fn core_bracketed(t: *mut Core) -> i32 {
 /// # Safety
 /// `t` comes from `core_new`.
 #[no_mangle]
+pub unsafe extern "C" fn core_holding(t: *mut Core) -> i32 {
+    unsafe { t.as_mut() }
+        .and_then(|t| t.term.mode(Mode::SYNC_OUTPUT).ok())
+        .unwrap_or(false)
+        .into()
+}
+
+/// # Safety
+/// `t` comes from `core_new`.
+#[no_mangle]
 pub unsafe extern "C" fn core_frame(t: *mut Core) -> *mut c_char {
     unsafe { t.as_mut() }
         .and_then(Core::frame)

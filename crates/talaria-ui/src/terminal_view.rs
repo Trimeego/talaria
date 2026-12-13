@@ -9,7 +9,7 @@
 //! terminal's selection (so ⌘C copies it) and the others are tinted. What is looked for is never
 //! logged either.
 
-use std::time::Instant;
+use std::{rc::Rc, time::Instant};
 
 use gpui::{
     canvas, div, fill, point, prelude::*, px, size, App, Bounds, ClipboardItem, Context, Entity,
@@ -107,6 +107,12 @@ pub struct TerminalView {
     /// `TALARIA_DEMO_FIND_KEYS`: keystrokes typed into the pane, through the keymap, once it shows
     /// something.
     demo_keys: Option<Vec<gpui::Keystroke>>,
+    /// Since when the program has had a frame open (synchronized output, mode 2026): until it
+    /// closes it, or `SYNC_HOLD` passes, the last finished frame is drawn, not a half-written one.
+    sync_since: Option<Instant>,
+    last_frame: Option<Rc<Frame>>,
+    /// A redraw is due when the hold runs out.
+    hold_timer: bool,
 }
 
 /// The find bar (⌘F) of one terminal view.
@@ -187,6 +193,15 @@ fn hsla(c: libghostty_vt::color::Rgb) -> Hsla {
 
 const DRAW_EVERY: std::time::Duration = std::time::Duration::from_millis(25);
 
+/// How long a frame the program left open holds the screen, as in Ghostty: a program that dies
+/// mid-frame must not freeze the pane.
+const SYNC_HOLD: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Whether to keep drawing the last finished frame: a frame is open and has not held too long.
+fn holding(since: Option<Instant>, now: Instant) -> bool {
+    since.is_some_and(|s| now.duration_since(s) < SYNC_HOLD)
+}
+
 impl TerminalView {
     /// A view of host terminal `id`; it attaches on its first frame.
     pub fn new(id: String, cx: &mut App) -> Option<Self> {
@@ -233,6 +248,9 @@ impl TerminalView {
                     .filter_map(|k| gpui::Keystroke::parse(k).ok())
                     .collect()
             }),
+            sync_since: None,
+            last_frame: None,
+            hold_timer: false,
         })
     }
 
@@ -333,7 +351,13 @@ impl TerminalView {
 
     fn take(&mut self, o: Output) {
         match o {
-            Output::Data(b) => self.term.vt_write(&b),
+            Output::Data(b) => {
+                self.term.vt_write(&b);
+                // Chunks end anywhere, mid-frame too: a program that sends a frame in pieces
+                // (Kimi Code) would show half of one, mixing it with the last.
+                let open = self.term.mode(Mode::SYNC_OUTPUT).unwrap_or(false);
+                self.sync_since = open.then(|| self.sync_since.unwrap_or_else(Instant::now));
+            }
             Output::Size(s, mine) => {
                 self.elsewhere = (!mine && self.grid != Some(s)).then_some(s);
                 let s = self.elsewhere.or(self.grid).unwrap_or(s);
@@ -382,8 +406,34 @@ impl TerminalView {
         }
     }
 
+    /// What to paint: the screen, or while the program has a frame open, the last finished one.
+    fn frame(&mut self, cx: &mut Context<Self>) -> Rc<Frame> {
+        let now = Instant::now();
+        if let (true, Some(last)) = (holding(self.sync_since, now), &self.last_frame) {
+            let last = last.clone();
+            if !self.hold_timer {
+                self.hold_timer = true;
+                let wait = self.sync_since.map_or(SYNC_HOLD, |s| {
+                    (s + SYNC_HOLD).saturating_duration_since(now)
+                });
+                cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(wait).await;
+                    let _ = this.update(cx, |v, cx| {
+                        v.hold_timer = false;
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            return last;
+        }
+        let f = Rc::new(self.read_frame());
+        self.last_frame = Some(f.clone());
+        f
+    }
+
     /// Reads the screen into what to paint.
-    fn frame(&mut self) -> Frame {
+    fn read_frame(&mut self) -> Frame {
         let light = crate::theme::is_light();
         let key = (light, crate::theme::tint());
         if self.colors_light != Some(key) {
@@ -1263,12 +1313,12 @@ impl Render for TerminalView {
                                 let cell = size(width, px((FONT_SIZE * 1.3).round()));
                                 this.update(cx, |v, cx| {
                                     v.fit(bounds, cell, cx);
-                                    (v.frame(), cell)
+                                    (v.frame(cx), cell)
                                 })
-                                .unwrap_or_else(|_| (Frame::default(), cell))
+                                .unwrap_or_else(|_| (Rc::new(Frame::default()), cell))
                             },
                             move |bounds,
-                                  (frame, cell): (Frame, gpui::Size<Pixels>),
+                                  (frame, cell): (Rc<Frame>, gpui::Size<Pixels>),
                                   window,
                                   cx| {
                                 let font_size = px(FONT_SIZE);
@@ -1659,5 +1709,29 @@ mod click_tests {
         assert_eq!(c.hyperlink.as_deref(), Some("https://example.dev/pr/12"));
         assert_eq!(c.pwd.as_deref(), Some("/Users/me/kraft"));
         assert_eq!(at(&term, 10, 0).unwrap().hyperlink, None);
+    }
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::*;
+
+    /// A frame sent in two pieces: between them the frame is open, so the view keeps the last
+    /// finished one; the end marker lets it draw; a frame never closed holds a second at most.
+    #[test]
+    fn a_half_written_frame_is_held_back() {
+        let mut term = Terminal::new(10, 3).unwrap();
+        let open = |t: &Terminal| t.mode(Mode::SYNC_OUTPUT).unwrap();
+        term.vt_write(b"\x1b[?2026h\x1b[2J\x1b[1;1Hnew top");
+        assert!(open(&term));
+        let t0 = Instant::now();
+        assert!(holding(
+            Some(t0),
+            t0 + std::time::Duration::from_millis(900)
+        ));
+        term.vt_write(b"\x1b[3;1Hnew end\x1b[?2026l");
+        assert!(!open(&term));
+        assert!(!holding(None, t0));
+        assert!(!holding(Some(t0), t0 + SYNC_HOLD));
     }
 }

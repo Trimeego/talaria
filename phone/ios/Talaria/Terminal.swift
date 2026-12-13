@@ -16,6 +16,8 @@ struct Grid: Equatable { var cols: UInt16, rows: UInt16, cw: UInt16, ch: UInt16 
     @ObservationIgnored private var core: UnsafeMutableRawPointer?
     @ObservationIgnored private var fd: Int32 = -1
     @ObservationIgnored private var run = 0
+    /// A redraw due when a frame the program left open has held the screen a second.
+    @ObservationIgnored private var holdUntil: Task<Void, Never>?
     @ObservationIgnored private let out = DispatchQueue(label: "talaria.terminal.out")
 
     init(_ pane: String) { self.pane = pane }
@@ -76,7 +78,21 @@ struct Grid: Equatable { var cols: UInt16, rows: UInt16, cw: UInt16, ch: UInt16 
             // The first bytes are a whole screen: they replace what was there.
             if fresh, let g = grid { core_free(core); core = core_new(g.cols, g.rows) }
             core_feed(core, b, b.count)
-            changed()
+            // A frame sent in pieces is drawn once it is whole, not half of it over the last.
+            if let core, core_holding(core) == 1 {
+                if holdUntil == nil {
+                    holdUntil = Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(1))
+                        guard let self else { return }
+                        self.holdUntil = nil
+                        self.changed()
+                    }
+                }
+            } else {
+                holdUntil?.cancel()
+                holdUntil = nil
+                changed()
+            }
         case 1: state = .ended
         case 2 where b.count >= 9:
             let v = stride(from: 0, to: 8, by: 2).map { UInt16(b[$0]) << 8 | UInt16(b[$0 + 1]) }

@@ -185,3 +185,16 @@ can still take its first character. No wire change.
 The host tests no longer read the developer's startup files (a throwaway `ZDOTDIR`; its `.zshrc` asks a
 question in a folder holding `.ask-first`, the regression test) and every wait in them has a deadline: the
 update question once made them wait forever.
+
+## Amendment 2026-12-13: synchronized output
+
+Programs that redraw a whole screen at a time wrap each frame in synchronized output (mode 2026) so a
+terminal draws it only once it is complete. Talaria drew after every batch of output, and output arrives
+in chunks that end anywhere: Kimi Code writes a frame in several pieces (about one frame in thirteen was
+split while it streamed), so half of a new frame showed over the last one and the screen flickered.
+Claude Code writes each frame in one piece, so it never showed.
+
+While the program has a frame open the view keeps painting the last finished frame, and draws again when
+the frame closes or after a second (`SYNC_HOLD`, Ghostty's limit), so a program that dies mid-frame cannot
+freeze the pane. The phone's terminal does the same (`core_holding`). The host and the wire are unchanged:
+the host only forwards bytes, and its own copy is never drawn.
