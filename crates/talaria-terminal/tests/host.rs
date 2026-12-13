@@ -32,8 +32,11 @@ fn start_host(tag: &str) -> (PathBuf, PathBuf) {
         let z = std::env::temp_dir().join(format!("tz-{}", std::process::id()));
         std::fs::create_dir_all(&z).unwrap();
         std::fs::write(z.join(".zshrc"), ZSHRC).unwrap();
-        // Before any host starts: shells inherit it, and every test sets the same value.
+        // Before any host starts: shells inherit these, and every test sets the same values. zsh by
+        // name, since the host starts `$SHELL` and CI's Macs log in with bash 3.2, which reads no
+        // `.zshrc` and never turns on bracketed paste.
         std::env::set_var("ZDOTDIR", &z);
+        std::env::set_var("SHELL", "/bin/zsh");
     });
     let dir = std::env::temp_dir().join(format!("{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
