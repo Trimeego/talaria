@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+## 0.3.2 · 2026-12-13
+
+Full-screen terminal apps such as Kimi Code no longer flicker.
+
 ### Fixed
 
 - **No more flicker in full-screen terminal apps.** Programs that draw a whole screen at a time, such as Kimi Code, no longer flash half-drawn screens while they work: Talaria waits until a screen is complete before showing it, on the Mac and on the phone. <!-- terminal -->
