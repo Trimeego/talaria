@@ -628,6 +628,7 @@ fn release(args: &[String]) -> Result<(), String> {
         commit = pushed_commit(beta)?;
         // Read before the build, so a feed that cannot be read stops the release early.
         beta_feed = published_beta_feed()?;
+        check()?;
     }
     let app = bundle(debug, false, !unsigned)?;
     let dir = app.parent().unwrap().to_path_buf();
@@ -941,6 +942,40 @@ fn embed_sparkle(app: &std::path::Path) -> Result<PathBuf, String> {
     Ok(dest)
 }
 
+/// Everything that must pass before a push to `main` or a release, run on this Mac: there is no
+/// GitHub workflow. Stops at the first step that fails.
+fn check() -> Result<(), String> {
+    use std::process::Command;
+    let steps: [(&str, &[&str]); 5] = [
+        ("cargo", &["fmt", "--all", "--check"]),
+        ("cargo", &["xtask", "codegen", "--check"]),
+        (
+            "cargo",
+            &[
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings",
+            ],
+        ),
+        ("cargo", &["test", "--workspace"]),
+        // What puts Talaria on the tailnet for a phone (ADR 0019).
+        ("phone/link/build.sh", &["helper"]),
+    ];
+    for (program, args) in steps {
+        let step = format!("{program} {}", args.join(" "));
+        eprintln!("check: {step}");
+        let mut cmd = match program {
+            "cargo" => Command::new(program),
+            script => Command::new(root().join(script)),
+        };
+        run(cmd.args(args).current_dir(root())).map_err(|e| format!("{step}: {e}"))?;
+    }
+    Ok(())
+}
+
 /// Runs a command, failing with its name when it fails.
 fn run(cmd: &mut std::process::Command) -> Result<(), String> {
     let name = cmd.get_program().to_string_lossy().into_owned();
@@ -1005,6 +1040,16 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Some("check") => match check() {
+            Ok(()) => {
+                println!("all checks passed");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("check failed: {e}");
+                ExitCode::FAILURE
+            }
+        },
         Some("codegen") => {
             let check = args.iter().any(|a| a == "--check");
             let path = root().join("contracts/hermes-v0.23.5/gateway-contract.openrpc.json");
@@ -1046,7 +1091,7 @@ fn main() -> ExitCode {
             }
         }
         _ => {
-            eprintln!("usage: cargo xtask codegen [--check] | bundle [--debug] [--sign] [--notarize] | release [--publish]");
+            eprintln!("usage: cargo xtask check | codegen [--check] | bundle [--debug] [--sign] [--notarize] | release [--publish]");
             ExitCode::FAILURE
         }
     }

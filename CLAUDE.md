@@ -6,6 +6,7 @@ Native Rust (gpui) macOS client for Hermes Agent. Requirements: the Talaria TRD 
 ## Commands
 
 - `cargo xtask codegen` regenerates `talaria-protocol` from `contracts/hermes-<version>/`; `--check` fails on drift.
+- `cargo xtask check` runs every check on this Mac (the three below, codegen drift and the phone link helper). Run it before a push to `main`; `cargo xtask release --publish` runs it itself. Never use GitHub CI for anything that can be done locally (the user's rule): no workflows, and no waiting on a run.
 - `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`.
 - `cargo xtask bundle [--debug]` builds an ad-hoc signed `target/bundle/Talaria.app`. `cargo xtask bundle --notarize` (release only) signs it with the Developer ID certificate in the login keychain (hardened runtime, `xtask/resources/Talaria.entitlements`), notarizes it with the notarytool keychain profile `talaria-notary`, staples it, checks it with `spctl` and writes `target/bundle/Talaria-<version>.zip`; `--sign` stops before notarizing. The identity is used by hash: its name holds the developer's legal name and team ID, which never go in the repo or output.
 - `cargo xtask release` (after `--notarize` works) signs the zip for Sparkle with the keychain key and writes `target/bundle/appcast.xml`; `--publish` creates the GitHub release `v<version>` (bump the workspace version first; ask the user before publishing). Stable releases come from `main`; a version like `0.4.0-beta.1` is a beta for those who chose Settings → General → Updates → Beta (ADR 0008 amendment): any pushed branch, a GitHub pre-release, its news left under "Unreleased". Every release rewrites `appcast-beta.xml` on the fixed `beta-feed` release (never delete it). `TALARIA_DEMO=general TALARIA_DEMO_UPDATES=stable|beta` shows the setting; `TalariaBetaFeedURL` in the defaults points it at a local feed. To try an update locally: `TALARIA_BUNDLE_VERSION=<newer> cargo xtask release --unsigned --debug --base-url http://127.0.0.1:<port>`, serve that folder, point a throwaway copy at it with `defaults write dev.trimeego.talaria SUFeedURL …` and remove the `SU*` keys afterwards.
@@ -22,7 +23,7 @@ Native Rust (gpui) macOS client for Hermes Agent. Requirements: the Talaria TRD 
 https://github.com/Trimeego/talaria is public. Before every push, check the outgoing commits for tickets, keys, tokens,
 real home paths, personal email, and real host or user names (SSH hosts from `~/.ssh/config` included;
 demo and test data use made-up names such as lab, gpu, buildbox). Signing material (Developer ID, notarytool profile, Sparkle EdDSA private key)
-lives in the login keychain or GitHub Actions secrets, never in files; the repo holds only the Sparkle public key.
+lives in the login keychain, never in files; the repo holds only the Sparkle public key.
 Live fixtures come from a throwaway `HERMES_HOME`: look at them before committing. Commit as the GitHub noreply address.
 
 ## Crate rules

@@ -22,7 +22,7 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
   split terminals' other panes, TestFlight. Toolbar care stays a rule: buttons on one centre line, evenly spaced, icons
   in line with the content's edges, 44 pt touch targets, each checked with a screenshot.
 - **Offer a Hermes update, only to versions validated against Talaria** (requested 2026-12-03; replaces "offer a
-  Hermes update when older than the contract"). A nightly CI job notices each new hermes-agent tag and checks it
+  Hermes update when older than the contract"). A nightly job on the developer's Mac (never GitHub CI) notices each new hermes-agent tag and checks it
   twice: a contract diff against the methods and params Talaria actually calls (generated tables plus the raw
   `call_raw` names), and the live tests run against that tag installed in a throwaway HERMES_HOME (the contract
   alone is not enough: v0.23.5 lists methods the shared gateway refuses). Results go into a `compat.json`
@@ -66,8 +66,6 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 - Artifacts, check by hand (screen recording was unavailable, so only WebKit's own snapshots were seen): the header, ⋯ menu, Rename, Keep Updated… opening the sheet filled in, the sidebar Pinned section and project-card rows, Settings → Artifacts with the install offer, the Open card on tool rows, the web view's place on resize and with the sidebar on the right, and hiding under overlays. Then a real model making an artifact, Claude Code through `hermes artifacts create`, and plugin RPC over an SSH remote.
 - Artifacts, next phases: interactive pages on the phone (its web view has no `talaria` handler yet, so pages are read-only there), and export as an MCP App.
 - Universal binary (Apple Silicon and Intel) for releases.
-- Signing and notarizing in CI (GitHub Actions secrets). CI today only runs fmt, codegen drift, clippy and tests
-  (green since 2026-12-02); releases are still built locally with `cargo xtask release`.
 - File browser, voice input (M4).
 - Talaria terminals: shell integration (OSC 133 and OSC 7 injected, as Ghostty does), so the folder follows
   `cd` and a finished program clears its status; keep the main screen's history when reattaching during a
