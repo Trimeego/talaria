@@ -5,6 +5,9 @@ Enhancements to mix in with milestone work and bug fixes. Add an item when one c
 
 ## Requested
 
+- When voice goes to `main`: bump `hermes-plugin/talaria-artifacts/plugin.yaml` to 0.4.16. The branch carries the new
+  manual at 0.4.15, because Hermes fetches the plugin from `main` and a beta expecting more would ask for an update
+  that is not there.
 - **Project tools for a profile on another machine.** Today tools appear only where the project lives (the marker is checked on this Mac's disk), so Talaria on a second Mac talking to the first one's Hermes shows none. Idea: ask the other machine's Talaria over the peer connection (ADR 0020) for the project's tools and run them there, showing the run or attaching to its terminal; needs an ADR 0015 amendment first.
 - **Dashboards, next steps** (ADR 0021 phase 3): the tool state on the Dock badge and in the menu bar;
   dashboards for SSH remotes and the phone; any MCP server's app (Settings → MCP).
