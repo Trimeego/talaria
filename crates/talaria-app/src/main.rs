@@ -12,6 +12,7 @@ mod peers;
 mod phone;
 #[cfg(target_os = "macos")]
 mod updater;
+mod voice;
 
 use gpui::{App, AppContext, Application};
 use talaria_core::window_place::Place;
@@ -153,6 +154,7 @@ fn main() {
             open_main_window(cx, model.clone(), last, save);
             cx.observe(&model, move |m, cx| {
                 phone::changed();
+                voice::changed();
                 let m = m.read(cx);
                 let scene = talaria_buddy::Scene {
                     signals: m.buddy_signals(),
@@ -212,6 +214,7 @@ fn main() {
                                         cwd: m.new_session_cwd(),
                                     })
                                 }
+                                macos::MacEvent::Talk(down) => return voice::key(down),
                                 macos::MacEvent::QuickEntry => {
                                     return talaria_ui::open_quick_entry(cx, model2.clone());
                                 }
@@ -271,6 +274,10 @@ fn main() {
                     }
                 })
                 .detach();
+            }
+            // Talking with agents (ADR 0023): nothing runs until it is switched on.
+            if std::env::var_os("TALARIA_DEMO").is_none() {
+                voice::start(&model, cx);
             }
             let mut seen = talaria_core::attention::Seen::default();
             let mut terminals_seen = talaria_core::attention::TerminalsSeen::default();
@@ -338,6 +345,10 @@ fn main() {
                             }
                             backend::UiUpdate::Phone(apply) => {
                                 apply(&mut m.phone);
+                                cx.notify();
+                            }
+                            backend::UiUpdate::Voice(apply) => {
+                                apply(&mut m.voice);
                                 cx.notify();
                             }
                             backend::UiUpdate::Apps(apply) => {

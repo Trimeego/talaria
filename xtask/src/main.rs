@@ -339,6 +339,21 @@ fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
     } else {
         eprintln!("Built without phone support: phone/link needs Go (brew install go).");
     }
+    // The microphone and the speaker for talking with agents (ADR 0023). It needs Xcode's macOS 26 SDK: a
+    // build without it works, and Settings → Voice says what is missing. A release always has it.
+    let voice = macos.join("talaria-voice");
+    let has_voice = Command::new(root().join("voice/build.sh"))
+        .status()
+        .is_ok_and(|s| s.success());
+    if has_voice {
+        fs::copy(root().join("voice/build/talaria-voice"), &voice).map_err(|e| e.to_string())?;
+    } else if sign {
+        return Err(
+            "building voice failed (it needs the macOS 26 SDK): a release includes it".into(),
+        );
+    } else {
+        eprintln!("Built without voice: voice/build.sh needs Xcode with the macOS 26 SDK.");
+    }
     let resources = app.join("Contents/Resources");
     fs::create_dir_all(&resources).map_err(|e| e.to_string())?;
     fs::copy(
@@ -368,7 +383,8 @@ fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
   <key>SUPublicEDKey</key><string>Q4nExRfhl4eKUEAbmXL2vqMviRPi0Sb8n/kHhsePehE=</string>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSAppleEventsUsageDescription</key><string>A program in a Talaria terminal wants to control another app.</string>
-  <key>NSMicrophoneUsageDescription</key><string>Talaria, or a program in a Talaria terminal, wants to use the microphone.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Talaria turns what you say into text on this Mac, if you turn voice on.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Talaria listens while you hold the talk keys, if you turn voice on. A program in a Talaria terminal may also use the microphone.</string>
   <key>NSLocalNetworkUsageDescription</key><string>Talaria reaches your phone directly, and shows faces on your ESP Buddy, if you add them. A program in a Talaria terminal may also use your local network.</string>
   <key>NSDesktopFolderUsageDescription</key><string>A program in a Talaria terminal wants to use your Desktop folder.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>A program in a Talaria terminal wants to use your Documents folder.</string>
@@ -382,7 +398,7 @@ fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
     fs::write(app.join("Contents/Info.plist"), plist).map_err(|e| e.to_string())?;
     let sparkle = embed_sparkle(&app)?;
     // Inside out, without --deep: Sparkle's helpers, the framework, then the app. Only the app
-    // takes Talaria's entitlements.
+    // takes Talaria's entitlements; the voice helper takes its own, the microphone.
     let mut parts = vec![
         sparkle.join("Versions/B/Autoupdate"),
         sparkle.join("Versions/B/Updater.app"),
@@ -390,6 +406,7 @@ fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
         macos.join("talaria-hook"),
     ];
     parts.extend(built.then_some(link));
+    parts.extend(has_voice.then_some(voice.clone()));
     for part in parts {
         let mut cs = Command::new("codesign");
         cs.arg("--force");
@@ -397,6 +414,10 @@ fn bundle(debug: bool, sign: bool, notarize: bool) -> Result<PathBuf, String> {
             Some(id) => cs.args(["--options", "runtime", "--timestamp", "--sign", id]),
             None => cs.args(["--sign", "-"]),
         };
+        if part == voice {
+            cs.arg("--entitlements")
+                .arg(root().join("voice/talaria-voice.entitlements"));
+        }
         let out = cs.arg(&part).output().map_err(|e| e.to_string())?;
         if !out.status.success() {
             return Err(format!(

@@ -35,6 +35,8 @@ pub enum Panel {
     Buddy,
     /// Paired phones, and whether they can connect (ADR 0019; the app's, not a profile's).
     Phone,
+    /// Talking with agents (ADR 0023).
+    Voice,
     /// The code editor projects open in (the app's, not a profile's).
     Editor,
     /// Commands that renew the user's credentials, which agents can ask for (ADR 0022; the app's).
@@ -51,7 +53,7 @@ pub enum Panel {
 
 impl Panel {
     /// Every screen, as the palette lists them.
-    pub const ALL: [Panel; 19] = [
+    pub const ALL: [Panel; 20] = [
         Panel::Inbox,
         Panel::Artifacts,
         Panel::Usage,
@@ -64,6 +66,7 @@ impl Panel {
         Panel::Machines,
         Panel::ModelIcons,
         Panel::Phone,
+        Panel::Voice,
         Panel::Buddy,
         Panel::Editor,
         Panel::Signin,
@@ -90,6 +93,7 @@ impl Panel {
                 Panel::Setup,
                 Panel::General,
                 Panel::Phone,
+                Panel::Voice,
                 Panel::Editor,
                 Panel::Signin,
                 Panel::ModelIcons,
@@ -128,6 +132,7 @@ impl Panel {
             Panel::Artifacts => "Artifacts",
             Panel::Buddy => "ESP Buddy",
             Panel::Phone => "Phone",
+            Panel::Voice => "Voice",
             Panel::Editor => "Editor",
             Panel::Signin => "Sign-in helpers",
             Panel::Models => "Models",

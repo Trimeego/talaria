@@ -223,6 +223,8 @@ pub enum Action {
     Buddy(BuddyAction),
     /// Talaria on the phone (ADR 0019).
     Phone(PhoneAction),
+    /// Talking with agents (ADR 0023).
+    Voice(VoiceAction),
     /// Open a session for a phone, leaving the window where it is.
     Follow(String),
     /// Start a session from a phone and send `text` in it, leaving the window where it is. The answer
@@ -569,6 +571,8 @@ pub struct Model {
     pub agents: talaria_core::buddy::Agents,
     /// Paired phones and the link they use (ADR 0019).
     pub phone: talaria_core::phone::View,
+    /// Talking with agents (ADR 0023): its settings and the conversation on now. Never logged.
+    pub voice: talaria_core::voice::settings::View,
     /// This Mac's terminals, Rex's and Talaria's own (shown in projects of local profiles).
     pub rex: talaria_core::terminals::RexView,
     /// Talaria on the SSH remotes, and their terminals (ADR 0020; shown in projects of remote profiles).
@@ -614,6 +618,25 @@ pub enum BuddyAction {
     Hooks(bool),
 }
 
+/// What Settings → Voice and the conversation's strip ask for.
+#[derive(Debug, Clone)]
+pub enum VoiceAction {
+    Enable(bool),
+    /// Speak with this voice (its id); None: the best one installed.
+    Use(Option<String>),
+    Details(talaria_core::voice::settings::Details),
+    /// Say a sample line with this voice.
+    Hear(String),
+    /// The talk button went down (true) or came up.
+    Hold(bool),
+    /// The practice button went down (true) or came up: what is heard does nothing.
+    Practice(bool),
+    /// Send the message that was read back, or drop it.
+    Send(bool),
+    /// End the conversation.
+    End,
+}
+
 /// What Settings → Phone asks for.
 #[derive(Debug, Clone)]
 pub enum PhoneAction {
@@ -648,6 +671,7 @@ impl Model {
             buddy: Default::default(),
             agents: Default::default(),
             phone: Default::default(),
+            voice: Default::default(),
             peers: Default::default(),
             rex: Default::default(),
             terminal: None,

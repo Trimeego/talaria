@@ -74,6 +74,7 @@ impl Root {
             Panel::Artifacts => self.artifacts_view(cx),
             Panel::Buddy => self.buddy_view(cx),
             Panel::Phone => self.phone_view(cx),
+            Panel::Voice => self.voice_view(cx),
             Panel::Editor => self.editor_view(cx),
             Panel::Signin => self.signin_view(cx),
             Panel::Models => self.models_view(cx),
@@ -166,6 +167,7 @@ impl Root {
                             Panel::ModelIcons
                                 | Panel::Buddy
                                 | Panel::Phone
+                                | Panel::Voice
                                 | Panel::Editor
                                 | Panel::Signin
                                 | Panel::General

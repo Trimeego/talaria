@@ -506,10 +506,148 @@ fn what_was_said_never_shows_in_debug() {
     let mut s = asked("cargo test");
     s.play();
     s.user("tell it the password is swordfish");
-    assert!(matches!(s.all.last(), Some(Out::Think(_))));
     let shown = format!("{:?} {:?}", s.all, approval("p1", "cargo test"));
     assert!(
         !shown.contains("swordfish") && !shown.contains("cargo"),
         "{shown}"
     );
+}
+
+/// A conversation about Kraft, with "run the tests" said and read back.
+fn drafted() -> Scene {
+    let mut s = Scene::new(false);
+    s.c.set_focus(Some(target("Kraft")));
+    s.user("run the tests in the backup project");
+    assert_eq!(
+        s.last(),
+        "To Kraft: run the tests in the backup project. Say send it, or no."
+    );
+    s
+}
+
+#[test]
+fn a_message_is_sent_only_when_the_user_says_so() {
+    let mut s = drafted();
+    s.play();
+    for w in ["yes", "ok", "run it", "don't send it"] {
+        let mut s = drafted();
+        s.play();
+        s.user(w);
+        assert!(s.done.is_empty(), "{w}");
+    }
+    s.user("send it");
+    assert!(
+        s.done
+            == [Act::Send(
+                target("Kraft"),
+                "run the tests in the backup project".into()
+            )]
+    );
+    s.play();
+    s.user("send it");
+    assert_eq!(s.done.len(), 1, "once");
+}
+
+#[test]
+fn a_message_can_be_said_again_or_dropped() {
+    let mut s = drafted();
+    s.user("run the checks instead");
+    s.play();
+    s.user("send it");
+    assert!(s.done == [Act::Send(target("Kraft"), "run the checks instead".into())]);
+    let mut s = drafted();
+    s.play();
+    s.user("no");
+    assert_eq!(s.last(), "Okay, not sent.");
+    s.play();
+    s.user("send it");
+    assert!(s.done.is_empty());
+}
+
+#[test]
+fn a_message_goes_where_it_was_read_back_whatever_is_on_screen_now() {
+    let mut s = drafted();
+    s.play();
+    s.c.set_focus(Some(target("Atlas")));
+    s.user("send it");
+    assert!(
+        matches!(&s.done[..], [Act::Send(t, _)] if t.name == "Kraft"),
+        "{:?}",
+        s.done
+    );
+}
+
+#[test]
+fn with_no_session_open_nothing_is_kept() {
+    let mut s = Scene::new(true);
+    s.user("run the tests");
+    assert!(s.last().starts_with("Open a session"));
+    s.play();
+    s.user("send it");
+    assert!(s.done.is_empty());
+}
+
+#[test]
+fn a_question_takes_an_answer_in_the_users_own_words() {
+    let mut s = Scene::new(true);
+    let mut p = approval("q1", "Which branch?");
+    p.kind = PromptKind::Clarify;
+    p.choices = vec![];
+    s.event(Event::Needs(p));
+    s.play();
+    s.user("the one from yesterday");
+    s.play();
+    assert!(s.done.is_empty());
+    s.user("send it");
+    assert!(
+        s.done
+            == [Act::Answer(
+                prompt("q1", 1),
+                "the one from yesterday".into()
+            )]
+    );
+}
+
+#[test]
+fn a_line_the_headphones_dropped_was_not_heard() {
+    let mut s = asked("cargo test");
+    let (id, _) = s.playing.take().unwrap();
+    // On the speaker now: the command is not read out again.
+    s.c.set_details(false);
+    let out = s.c.lost(id, s.now);
+    s.take(out);
+    s.wait(GAP);
+    assert!(s.last().contains("on screen"), "{}", s.last());
+    s.play();
+    s.user("run it");
+    assert!(!s.approved());
+}
+
+#[test]
+fn not_catching_something_is_no_way_round_hearing_the_request() {
+    // Cut off, then "I didn't catch that" heard to its end: the request itself never was.
+    let mut s = asked("cargo test");
+    s.user("wait");
+    s.begin();
+    let out = s.c.missed(Some("I didn't catch that."), s.now);
+    s.take(out);
+    s.play();
+    s.user("run it");
+    assert!(!s.approved());
+    // Heard whole, then missed: still the request to answer.
+    let mut s = asked("cargo test");
+    s.play();
+    s.begin();
+    let out = s.c.missed(Some("I didn't catch that."), s.now);
+    s.take(out);
+    s.play();
+    s.user("run it");
+    assert!(s.approved());
+}
+
+#[test]
+fn a_shortened_command_takes_a_hand() {
+    for c in ["cargo test ...", "ls a...b", "git status ..", ""] {
+        assert_eq!(risk(c), Risk::High, "{c}");
+    }
 }

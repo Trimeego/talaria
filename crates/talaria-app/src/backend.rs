@@ -67,6 +67,8 @@ pub enum UiUpdate {
     Buddy(BuddyApply),
     /// A change to what Talaria knows of paired phones (ADR 0019).
     Phone(Box<dyn FnOnce(&mut talaria_core::phone::View) + Send>),
+    /// A made-up voice state, for a demo (the real one is kept where the window is, `voice`).
+    Voice(Box<dyn FnOnce(&mut talaria_core::voice::settings::View) + Send>),
     /// A change to what Talaria knows of Talaria on the SSH remotes (ADR 0020).
     Peers(Box<dyn FnOnce(&mut talaria_core::peers::Peers) + Send>),
     /// A change to what Talaria knows of project tools' dashboards (ADR 0021).
@@ -738,6 +740,10 @@ pub async fn run(mut actions: UnboundedReceiver<Dispatch>, ui: UnboundedSender<U
             }
             Action::Phone(a) => {
                 crate::phone::handle(a);
+                continue;
+            }
+            Action::Voice(a) => {
+                crate::voice::ask(a);
                 continue;
             }
             Action::DetectTools { folders } => {
@@ -2711,6 +2717,7 @@ async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
         | Panel::Artifacts
         | Panel::Buddy
         | Panel::Phone
+        | Panel::Voice
         | Panel::Models
         | Panel::Setup
         | Panel::General
@@ -2724,6 +2731,7 @@ async fn load_panel(sup: &Supervisor, ui: &Ui, panel: Panel) {
         Panel::ModelIcons
         | Panel::Buddy
         | Panel::Phone
+        | Panel::Voice
         | Panel::Editor
         | Panel::Signin
         | Panel::WhatsNew => {} // already in the UI
@@ -3074,6 +3082,7 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
         | Action::SetEditor(_)
         | Action::Buddy(_)
         | Action::Phone(_)
+        | Action::Voice(_)
         | Action::DetectTools { .. }
         | Action::PinToolProgram { .. }
         | Action::RunInTerminal { .. }

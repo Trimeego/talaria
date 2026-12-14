@@ -12,6 +12,8 @@ pub enum Said {
     NotYou,
     /// The action's own words: "run it", "allow it".
     Allow,
+    /// "Send it": the message read back goes out.
+    Send,
     Deny,
     Stop,
     Wait,
@@ -42,6 +44,13 @@ const ALLOW: &[&str] = &[
     "go ahead and run that",
     "go ahead and allow it",
     "you can run it",
+];
+const SEND: &[&str] = &[
+    "send",
+    "send it",
+    "send that",
+    "send it now",
+    "go ahead and send it",
 ];
 const DENY: &[&str] = &[
     "no",
@@ -179,7 +188,7 @@ pub fn understand(text: &str) -> Said {
             .copied()
             .filter(|w| !DENY.contains(w) && !matches!(*w, "do" | "not"))
             .collect();
-        if rest.is_empty() || is(ALLOW, &rest) {
+        if rest.is_empty() || is(ALLOW, &rest) || is(SEND, &rest) {
             return Said::Deny;
         }
         return Said::Other;
@@ -195,6 +204,9 @@ pub fn understand(text: &str) -> Said {
         .count();
     if is(ALLOW, &core[lead..]) {
         return Said::Allow;
+    }
+    if is(SEND, &core[lead..]) {
+        return Said::Send;
     }
     if core.len() <= 4 && core.iter().all(|w| AGREE.contains(w)) {
         return Said::Backchannel;

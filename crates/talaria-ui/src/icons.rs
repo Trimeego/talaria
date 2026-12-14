@@ -26,6 +26,7 @@ macro_rules! icons {
 icons!(
     "folder",
     "folder-git-2",
+    "mic",
     "git-branch",
     "undo-2",
     "pin",

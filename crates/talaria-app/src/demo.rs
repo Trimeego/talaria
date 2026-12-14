@@ -263,6 +263,59 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             };
         })));
     }
+    // `TALARIA_DEMO=voice`: Settings → Voice with made-up voices (`TALARIA_DEMO_VOICE_BASIC=1`: only basic
+    // ones); `TALARIA_DEMO_VOICE=listening|speaking|draft|failed`: the conversation's strip.
+    if mode == "voice" {
+        let _ = ui.send(UiUpdate::Voice(Box::new(|v| {
+            use talaria_core::voice::{
+                settings::{Phase, Practice, Tier, Voice},
+                words::Said,
+            };
+            let voice = |id: &str, name: &str, tier| Voice {
+                id: id.into(),
+                name: name.into(),
+                language: "en-US".into(),
+                tier,
+            };
+            v.config.enabled = true;
+            v.voices = vec![
+                voice("ava", "Ava (Premium)", Tier::Premium),
+                voice("evan", "Evan (Enhanced)", Tier::Enhanced),
+                voice("samantha", "Samantha", Tier::Basic),
+            ];
+            if std::env::var_os("TALARIA_DEMO_VOICE_BASIC").is_some() {
+                v.voices.drain(..2);
+            }
+            v.practice = Some(Some(Practice {
+                text: "Run it.".into(),
+                said: Said::Allow,
+                sure: true,
+            }));
+            if let Ok(strip) = std::env::var("TALARIA_DEMO_VOICE") {
+                v.practice = None;
+                if strip == "failed" {
+                    v.note = Some(
+                        "Talaria may not use the microphone. Allow it in System Settings → Privacy & \
+                         Security → Microphone."
+                            .into(),
+                    );
+                    return;
+                }
+                v.line = Some("Kraft backups finished.".into());
+                v.phase = match strip.as_str() {
+                    "listening" => Phase::Listening,
+                    "draft" => Phase::Quiet,
+                    _ => Phase::Speaking,
+                };
+                if strip == "draft" {
+                    v.draft = Some((
+                        "Kraft backups".into(),
+                        "run the tests in the backup project".into(),
+                    ));
+                }
+            }
+        })));
+    }
     // A made-up buddy: `TALARIA_DEMO_BUDDY=1` registers it (`TALARIA_DEMO=buddy` without it shows the
     // screen before).
     if std::env::var_os("TALARIA_DEMO_BUDDY").is_some() {
@@ -959,6 +1012,9 @@ pub fn run(ui: UnboundedSender<UiUpdate>) {
             Ok("editor") => s.show_panel(Some(talaria_core::manage::Panel::Editor)),
             Ok("signin") => s.show_panel(Some(talaria_core::manage::Panel::Signin)),
             Ok("phone") => s.show_panel(Some(talaria_core::manage::Panel::Phone)),
+            Ok("voice") if std::env::var_os("TALARIA_DEMO_VOICE").is_none() => {
+                s.show_panel(Some(talaria_core::manage::Panel::Voice))
+            }
             Ok("buddy") => s.show_panel(Some(talaria_core::manage::Panel::Buddy)),
             Ok("model-icons") => s.show_panel(Some(talaria_core::manage::Panel::ModelIcons)),
             // No Hermes on this Mac: `TALARIA_DEMO_INSTALL=offer|plan|running|failed`.

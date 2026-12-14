@@ -5,6 +5,10 @@
 //! What was said is private: nothing here is logged, and `Debug` on these types never prints words.
 
 pub mod consent;
+pub mod settings;
+pub mod speakable;
+pub mod watch;
+pub mod wire;
 pub mod words;
 
 use std::{collections::VecDeque, fmt};
@@ -19,7 +23,7 @@ const GAP: u64 = 500;
 /// How long after hearing a request in full the user may still allow it by voice.
 const CONSENT_FOR: u64 = 30_000;
 /// Below this the recognizer is guessing: never enough to allow anything.
-const SURE: f32 = 0.6;
+pub const SURE: f32 = 0.6;
 
 /// A session or terminal, by its key, with the name Talaria shows for it.
 #[derive(Clone, PartialEq, Eq)]
@@ -53,6 +57,8 @@ pub enum Event {
     },
     Finished(Target),
     Failed(Target),
+    /// Ended because the user stopped it: nothing to tell them.
+    Stopped(Target),
 }
 
 /// A finished utterance. Partial text only ever makes Talaria quieter (`Conductor::speech_began`).
@@ -71,6 +77,8 @@ pub enum Act {
     Deny(PromptRef),
     Answer(PromptRef, String),
     Stop(Target),
+    /// Send this message, read back and confirmed, to the session.
+    Send(Target, String),
 }
 
 #[derive(Clone, PartialEq)]
@@ -87,8 +95,6 @@ pub enum Out {
     Do(Act),
     /// Show what is asked, to be allowed by hand.
     Confirm(PromptRef),
-    /// No rule knows what this means: for the voice brain, or a message to the focus target.
-    Think(Utterance),
 }
 
 macro_rules! wordless {
@@ -106,7 +112,24 @@ wordless!(Target: "Target", Pending: "Pending", Event: "Event", Utterance: "Utte
 enum About {
     /// A request read out in full, which the user may then allow or answer.
     Request(PromptRef),
+    /// The user's own message, read back.
+    Draft,
     Other,
+}
+
+/// Where a message goes once the user says "send it".
+#[derive(Clone, PartialEq)]
+enum To {
+    Session(Target),
+    Question(PromptRef, Target),
+}
+
+/// What the user said that is a message, not a command. A misheard word must not reach an agent
+/// unseen, so it is read back first and waits for "send it".
+#[derive(Clone)]
+struct Draft {
+    to: To,
+    text: String,
 }
 
 #[derive(Clone)]
@@ -123,6 +146,7 @@ struct Line {
 /// Something to bring up once there is silence, most pressing first.
 #[derive(Clone, PartialEq)]
 enum Waiting {
+    Notice(String),
     Needs(PromptRef),
     Failed(Target),
     Result { target: Target, line: String },
@@ -132,7 +156,7 @@ enum Waiting {
 impl Waiting {
     fn rank(&self) -> u8 {
         match self {
-            Waiting::Needs(_) => 0,
+            Waiting::Notice(_) | Waiting::Needs(_) => 0,
             Waiting::Failed(_) => 1,
             Waiting::Result { .. } => 2,
             Waiting::Finished(_) => 3,
@@ -147,6 +171,7 @@ pub struct Conductor {
     details: bool,
     quiet: bool,
     focus: Option<Target>,
+    draft: Option<Draft>,
     working: Vec<Target>,
     pending: Vec<Pending>,
     queue: VecDeque<Waiting>,
@@ -174,6 +199,62 @@ impl Conductor {
         self.focus = target;
     }
 
+    /// The message waiting for "send it", with the name of where it goes: for the screen.
+    pub fn draft(&self) -> Option<(&str, &str)> {
+        self.draft.as_ref().map(|d| {
+            let (To::Session(t) | To::Question(_, t)) = &d.to;
+            (t.name.as_str(), d.text.as_str())
+        })
+    }
+
+    /// The message read back is sent, or dropped, by hand.
+    pub fn answer_draft(&mut self, send: bool, now: u64) -> Vec<Out> {
+        if self.draft.is_none() || self.speaking {
+            return Vec::new();
+        }
+        let mut out = self.cut();
+        out.extend(match send {
+            true => self.send_draft(),
+            false => {
+                self.draft = None;
+                vec![self.say("Okay, not sent.".into(), About::Other)]
+            }
+        });
+        out.extend(self.tick(now));
+        out
+    }
+
+    fn send_draft(&mut self) -> Vec<Out> {
+        let Some(d) = self.draft.take() else {
+            return vec![self.say("There's nothing to send.".into(), About::Other)];
+        };
+        let (act, line) = match d.to {
+            To::Session(t) => {
+                let line = match self.working.iter().any(|w| w.key == t.key) {
+                    true => format!("Sent. {} reads it after this turn.", t.name),
+                    false => "Sent.".to_owned(),
+                };
+                (Act::Send(t, d.text), line)
+            }
+            To::Question(r, _) => {
+                self.forget(&r);
+                (Act::Answer(r, d.text), "Sent.".to_owned())
+            }
+        };
+        vec![Out::Do(act), self.say(line, About::Other)]
+    }
+
+    /// Something to tell the user about what they just did: next, once nobody speaks.
+    pub fn notice(&mut self, line: &str, now: u64) -> Vec<Out> {
+        self.enqueue(Waiting::Notice(line.to_owned()));
+        self.tick(now)
+    }
+
+    /// Whether anything runs or waits that the user would want to hear about.
+    pub fn expecting(&self) -> bool {
+        self.draft.is_some() || !self.working.is_empty() || !self.pending.is_empty()
+    }
+
     // ---- what agents do
 
     pub fn event(&mut self, e: Event, now: u64) -> Vec<Out> {
@@ -190,8 +271,14 @@ impl Conductor {
                 }
             }
             Event::Settled(r) => {
-                self.pending.retain(|p| p.prompt != r);
-                self.queue.retain(|w| *w != Waiting::Needs(r.clone()));
+                self.forget(&r);
+                if self
+                    .draft
+                    .as_ref()
+                    .is_some_and(|d| matches!(&d.to, To::Question(q, _) if *q == r))
+                {
+                    self.draft = None;
+                }
                 if self
                     .playing
                     .as_ref()
@@ -214,6 +301,7 @@ impl Conductor {
                 self.ended(&t);
                 self.enqueue(Waiting::Finished(t));
             }
+            Event::Stopped(t) => self.ended(&t),
             Event::Failed(t) => {
                 self.ended(&t);
                 self.enqueue(Waiting::Failed(t));
@@ -263,6 +351,44 @@ impl Conductor {
         out
     }
 
+    /// Nothing was understood. `line` says so, unless a line was playing: then that goes on.
+    pub fn missed(&mut self, line: Option<&str>, now: u64) -> Vec<Out> {
+        match line.filter(|_| self.playing.is_none()) {
+            Some(text) => {
+                self.speaking = false;
+                self.silent_since = now;
+                // What was asked stays asked, but only if it was heard to its end: this line's own end
+                // must not pass for the request's.
+                let about = match self.last.take() {
+                    Some(l) if l.done.is_some() => l.about,
+                    Some(Line {
+                        about: About::Request(r),
+                        ..
+                    }) => {
+                        self.enqueue(Waiting::Needs(r));
+                        About::Other
+                    }
+                    _ => About::Other,
+                };
+                let out = self.say(text.into(), about);
+                vec![out]
+            }
+            None => self.speech_lost(now),
+        }
+    }
+
+    /// The device dropped the line (headphones out): it was not heard, and a request is made again.
+    pub fn lost(&mut self, id: u64, now: u64) -> Vec<Out> {
+        if self.playing.as_ref().is_some_and(|l| l.id == id) {
+            let _ = self.cut();
+            if let Some(About::Request(r)) = self.last.as_ref().map(|l| l.about.clone()) {
+                self.last = None;
+                self.enqueue(Waiting::Needs(r));
+            }
+        }
+        self.tick(now)
+    }
+
     /// `upto` characters of line `id` have been played. Reports for any other line are late: ignored.
     pub fn played(&mut self, id: u64, upto: usize) {
         if let Some(l) = self.playing.as_mut().filter(|l| l.id == id) {
@@ -306,7 +432,7 @@ impl Conductor {
         }
         match said {
             Said::Nothing | Said::NotYou => {}
-            Said::Deny => match self.asked() {
+            Said::Deny => match self.asked().cloned() {
                 Some(p) => {
                     let (r, kind) = (p.prompt.clone(), p.kind);
                     match kind {
@@ -315,11 +441,18 @@ impl Conductor {
                             out.push(Out::Do(Act::Deny(r)));
                             out.push(self.say("Denied.".into(), About::Other));
                         }
-                        PromptKind::Clarify => out.push(Out::Think(u)),
+                        // "No" may be one of the choices, or an answer in the user's words.
+                        PromptKind::Clarify => out.extend(self.message(&u)),
                     }
                 }
-                None => out.push(Out::Think(u)),
+                None if self.draft.take().is_some() => {
+                    out.push(self.say("Okay, not sent.".into(), About::Other));
+                }
+                None => {
+                    out.push(self.say("Nothing is waiting for an answer.".into(), About::Other))
+                }
             },
+            Said::Send => out.extend(self.send_draft()),
             Said::Allow => out.extend(self.allow(&u)),
             // Agreement is not permission. Said of a request, it gets the words that are.
             Said::Backchannel => {
@@ -335,6 +468,8 @@ impl Conductor {
                     };
                     let r = p.prompt.clone();
                     out.push(self.say(line, About::Request(r)));
+                } else if self.draft.is_some() {
+                    out.push(self.say("Say send it, or no.".into(), About::Draft));
                 }
             }
             // Over a line, "stop" was for the line.
@@ -384,7 +519,7 @@ impl Conductor {
                     out.push(Out::Do(Act::Answer(r, c)));
                     out.push(self.say("Okay.".into(), About::Other));
                 }
-                None => out.push(Out::Think(u)),
+                None => out.extend(self.message(&u)),
             },
         }
         // The user turned to something else before answering: the request comes back after it.
@@ -406,7 +541,7 @@ impl Conductor {
     fn asked(&self) -> Option<&Pending> {
         match &self.last.as_ref()?.about {
             About::Request(r) => self.pending.iter().find(|p| p.prompt == *r),
-            About::Other => None,
+            About::Draft | About::Other => None,
         }
     }
 
@@ -431,10 +566,10 @@ impl Conductor {
             if was_request {
                 return vec![self.say("That was already answered.".into(), About::Other)];
             }
-            return vec![Out::Think(u.clone())];
+            return vec![self.say("Nothing is waiting for permission.".into(), About::Other)];
         };
         if p.kind != PromptKind::Approval {
-            return vec![Out::Think(u.clone())];
+            return self.message(u);
         }
         if !self.by_voice(&p) {
             return vec![
@@ -463,6 +598,26 @@ impl Conductor {
         }
         let i = words::choice(&u.text, &p.choices)?;
         Some((p.prompt.clone(), p.choices[i].clone()))
+    }
+
+    /// Not a command: a message for the question just asked, else for the session in focus.
+    fn message(&mut self, u: &Utterance) -> Vec<Out> {
+        // A permission is given or refused, never discussed: what was said next is for the session.
+        let question = self
+            .asked()
+            .filter(|p| p.kind == PromptKind::Clarify)
+            .map(|p| To::Question(p.prompt.clone(), p.target.clone()));
+        let Some(to) = question.or_else(|| self.focus.clone().map(To::Session)) else {
+            return vec![self.say(
+                "Open a session in Talaria first, then tell me again.".into(),
+                About::Other,
+            )];
+        };
+        let text = u.text.trim().to_owned();
+        let (To::Session(t) | To::Question(_, t)) = &to;
+        let line = format!("To {}: {} Say send it, or no.", t.name, sentence(&text));
+        self.draft = Some(Draft { to, text });
+        vec![self.say(line, About::Draft)]
     }
 
     /// Answered from here: it is not open any more, whatever the gateway says next.
@@ -507,8 +662,12 @@ impl Conductor {
         if self.speaking || self.playing.is_some() || now < self.silent_since + GAP {
             return Vec::new();
         }
-        // After a request, the floor is the user's: nothing else may slip in before the answer.
-        if self.asked().is_some() && now < self.silent_since + CONSENT_FOR {
+        // After a request, or a message read back, the floor is the user's: nothing else may slip in
+        // before the answer.
+        let open = self.asked().is_some()
+            || (self.draft.is_some()
+                && self.last.as_ref().is_some_and(|l| l.about == About::Draft));
+        if open && now < self.silent_since + CONSENT_FOR {
             return Vec::new();
         }
         if self.quiet {
@@ -518,6 +677,7 @@ impl Conductor {
             return Vec::new();
         };
         match w {
+            Waiting::Notice(line) => vec![self.say(line, About::Other)],
             Waiting::Needs(r) => {
                 let Some(p) = self.pending.iter().find(|p| p.prompt == r).cloned() else {
                     return self.tick(now);
@@ -578,7 +738,10 @@ impl Conductor {
             [one] => parts.push(format!("{one} needs you.")),
             many => parts.push(format!("{} need you.", many.join(", "))),
         }
-        match self.working.iter().map(name).collect::<Vec<_>>().as_slice() {
+        // One that waits for the user is in the middle of a turn too: saying both would confuse.
+        let waits = |t: &&Target| !self.pending.iter().any(|p| p.target.key == t.key);
+        let working: Vec<_> = self.working.iter().filter(waits).map(name).collect();
+        match working.as_slice() {
             [] => {}
             [one] => parts.push(format!("{one} is working.")),
             many => parts.push(format!("{} are working.", many.join(", "))),
@@ -587,6 +750,14 @@ impl Conductor {
             true => "Nothing is running.".into(),
             false => parts.join(" "),
         }
+    }
+}
+
+/// Ends as a sentence, so the voice pauses before what follows.
+fn sentence(text: &str) -> String {
+    match text.ends_with(['.', '?', '!']) {
+        true => text.to_owned(),
+        false => format!("{text}."),
     }
 }
 

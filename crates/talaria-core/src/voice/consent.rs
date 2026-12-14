@@ -74,7 +74,8 @@ fn safe(command: &str) -> bool {
     }
     words.all(|w| match w.starts_with('-') {
         true => SAFE_FLAGS.contains(&w),
-        // Inside the project: no absolute path, no way up.
-        false => !w.starts_with('/') && !w.split('/').any(|part| part == ".."),
+        // Inside the project: no absolute path, no way up, and no "..." where something was left out.
+        // (Go's `./...` is a word of its own: every package here.)
+        false => w == "./..." || (!w.starts_with('/') && !w.contains("..")),
     })
 }

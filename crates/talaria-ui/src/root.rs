@@ -70,6 +70,7 @@ mod sidebar_view;
 pub(crate) use sidebar_view::tip;
 mod signin_view;
 mod splash_view;
+mod voice_view;
 mod whats_new_view;
 
 /// A field to focus at the next render (focusing needs the window, which actions do not have).
@@ -139,6 +140,8 @@ pub struct Root {
     search_box: Entity<Composer>,
     renaming: Option<String>,
     toast: Option<Toast>,
+    /// A voice button is held down (its release counts wherever the mouse is by then).
+    voice_held: bool,
     scroll: ScrollHandle,
     /// Follow new output only while the reader is at the bottom.
     stick: bool,
@@ -1009,6 +1012,7 @@ impl Root {
             search_box,
             renaming: None,
             toast: None,
+            voice_held: false,
             web,
             artifact_ask: None,
             artifact_activity: false,
@@ -4170,6 +4174,7 @@ impl gpui::Render for Root {
                     SidebarPlace::Hidden => body.child(main),
                 }
             })
+            .children(self.voice_strip(cx))
             .children(self.title_menu_view(cx))
             .when(self.palette.is_some(), |d| d.child(self.palette_view(cx)))
             .when_some(self.tour, |d, n| d.child(self.tour_view(n, cx)))

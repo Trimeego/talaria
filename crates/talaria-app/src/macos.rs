@@ -34,6 +34,8 @@ pub enum MacEvent {
     NewSession,
     /// The global hotkey (or its menu item): open the quick-entry panel.
     QuickEntry,
+    /// The talk keys went down (true) or came up (ADR 0023).
+    Talk(bool),
     /// Bring Rex forward at this terminal (block id).
     Terminal(String),
 }
@@ -640,10 +642,25 @@ fn rex_in_front() -> bool {
 /// How the quick-entry hotkey is shown in menus.
 pub const HOTKEY_LABEL: &str = "⌘⇧Space";
 
-/// The global quick-entry hotkey, through Carbon's `RegisterEventHotKey`: it works without the
-/// Accessibility permission an event tap would need, and only ever sees this one key combination.
+/// The alert sound: something asked for from another app did not work.
+pub fn beep() {
+    #[link(name = "AppKit", kind = "framework")]
+    extern "C" {
+        fn NSBeep();
+    }
+    // SAFETY: takes nothing and returns nothing; called on the main thread.
+    unsafe { NSBeep() }
+}
+
+/// Takes ⌃⇧Space for talking while voice is on, or gives it back. False: another app has it.
+pub fn talk_key(on: bool) -> bool {
+    hotkey::talk(on)
+}
+
+/// The global hotkeys, through Carbon's `RegisterEventHotKey`: it works without the Accessibility
+/// permission an event tap would need, and only ever sees these key combinations.
 mod hotkey {
-    use std::ffi::c_void;
+    use std::{cell::Cell, ffi::c_void};
 
     type OSStatus = i32;
     type EventTargetRef = *mut c_void;
@@ -685,6 +702,17 @@ mod hotkey {
             options: u32,
             out_ref: *mut EventHotKeyRef,
         ) -> OSStatus;
+        fn UnregisterEventHotKey(hot: EventHotKeyRef) -> OSStatus;
+        fn GetEventKind(event: EventRef) -> u32;
+        fn GetEventParameter(
+            event: EventRef,
+            name: u32,
+            kind: u32,
+            actual_kind: *mut u32,
+            size: usize,
+            actual_size: *mut usize,
+            data: *mut c_void,
+        ) -> OSStatus;
     }
 
     const fn four_cc(s: &[u8; 4]) -> u32 {
@@ -693,20 +721,77 @@ mod hotkey {
 
     const K_EVENT_CLASS_KEYBOARD: u32 = four_cc(b"keyb");
     const K_EVENT_HOT_KEY_PRESSED: u32 = 5;
+    const K_EVENT_HOT_KEY_RELEASED: u32 = 6;
+    const QUICK: u32 = 1;
+    const TALK: u32 = 2;
     const KEY_SPACE: u32 = 49;
     const CMD_KEY: u32 = 1 << 8;
     const SHIFT_KEY: u32 = 1 << 9;
+    const CONTROL_KEY: u32 = 1 << 12;
 
-    extern "C" fn on_hotkey(_: EventHandlerCallRef, _: EventRef, _: *mut c_void) -> OSStatus {
-        super::send(super::MacEvent::QuickEntry);
+    extern "C" fn on_hotkey(_: EventHandlerCallRef, event: EventRef, _: *mut c_void) -> OSStatus {
+        let mut id = EventHotKeyID {
+            signature: 0,
+            id: 0,
+        };
+        // SAFETY: `event` is the one being handled, and `id` is as large as the size given.
+        let (down, got) = unsafe {
+            (
+                GetEventKind(event) == K_EVENT_HOT_KEY_PRESSED,
+                GetEventParameter(
+                    event,
+                    four_cc(b"----"),
+                    four_cc(b"hkid"),
+                    std::ptr::null_mut(),
+                    std::mem::size_of::<EventHotKeyID>(),
+                    std::ptr::null_mut(),
+                    (&raw mut id).cast(),
+                ),
+            )
+        };
+        match (got, id.id, down) {
+            (0, TALK, _) => super::send(super::MacEvent::Talk(down)),
+            (0, QUICK, true) => super::send(super::MacEvent::QuickEntry),
+            _ => {}
+        }
         0
     }
 
+    thread_local! {
+        static TALKING: Cell<EventHotKeyRef> = const { Cell::new(std::ptr::null_mut()) };
+    }
+
+    pub fn talk(on: bool) -> bool {
+        TALKING.with(|t| {
+            let mut hot = t.get();
+            // SAFETY: plain Carbon calls on the main thread; the ref is the one registered here.
+            unsafe {
+                if !on && !hot.is_null() {
+                    UnregisterEventHotKey(hot);
+                    hot = std::ptr::null_mut();
+                } else if on && hot.is_null() {
+                    let id = EventHotKeyID {
+                        signature: four_cc(b"TLRA"),
+                        id: TALK,
+                    };
+                    let keys = CONTROL_KEY | SHIFT_KEY;
+                    let target = GetApplicationEventTarget();
+                    if RegisterEventHotKey(KEY_SPACE, keys, id, target, 0, &mut hot) != 0 {
+                        hot = std::ptr::null_mut();
+                    }
+                }
+            }
+            t.set(hot);
+            !on || !hot.is_null()
+        })
+    }
+
     pub fn register() {
-        let spec = EventTypeSpec {
-            event_class: K_EVENT_CLASS_KEYBOARD,
-            event_kind: K_EVENT_HOT_KEY_PRESSED,
-        };
+        let spec =
+            [K_EVENT_HOT_KEY_PRESSED, K_EVENT_HOT_KEY_RELEASED].map(|event_kind| EventTypeSpec {
+                event_class: K_EVENT_CLASS_KEYBOARD,
+                event_kind,
+            });
         let mut handler: EventHandlerRef = std::ptr::null_mut();
         let mut hot: EventHotKeyRef = std::ptr::null_mut();
         // SAFETY: plain Carbon calls on the main thread; the refs live as long as the app.
@@ -715,8 +800,8 @@ mod hotkey {
             let a = InstallEventHandler(
                 target,
                 on_hotkey,
-                1,
-                &spec,
+                spec.len() as u32,
+                spec.as_ptr(),
                 std::ptr::null_mut(),
                 &mut handler,
             );
@@ -725,7 +810,7 @@ mod hotkey {
                 CMD_KEY | SHIFT_KEY,
                 EventHotKeyID {
                     signature: four_cc(b"TLRA"),
-                    id: 1,
+                    id: QUICK,
                 },
                 target,
                 0,

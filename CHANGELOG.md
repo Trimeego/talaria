@@ -15,6 +15,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 ## Unreleased
 
+### New
+
+- **Talk with your agents.** Turn voice on in Settings → Voice, hold ⌃⇧Space in any app and speak: Talaria passes your words to the open session once you have heard them back, says when an agent finishes or needs you, and lets you allow safe commands or refuse any by voice. Choose the voice you like. Speech is understood on your Mac and never saved. Needs macOS 26. <!-- mic -->
+
 ## 0.4.0 · 2026-12-13
 
 Choose Beta updates to try new features early.

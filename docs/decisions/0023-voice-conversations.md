@@ -356,8 +356,8 @@ Measure the budget from recordings on the listener's side, not from component ti
    - stale prompts are refused.
 
    `TALARIA_DEMO=voice` shows the conversation pane.
-2. **Mac edge.** objc2 AVAudioEngine with voice processing, SpeechTranscriber, `AVSpeechSynthesizer` with word
-   callbacks, hotkey, earcons. Hermes sessions at L1–L3.
+2. **Mac edge.** `talaria-voice`, a Swift helper (`voice/`): AVAudioEngine with voice processing, SpeechTranscriber,
+   `AVSpeechSynthesizer` with word callbacks, earcons; the talk keys are Talaria's. Hermes sessions at L1–L3.
    Settings → Voice: the person chooses the voice (decided 2026-12-14).
    - The list is this device's voices in their language, best quality first, joke voices left out, each with a
      "Hear it" button. Personal Voice is listed once they allow it.
@@ -375,6 +375,24 @@ Measure the budget from recordings on the listener's side, not from component ti
 6. **Evaluation.** Recorded sessions measured from the listener's side for latency, false cut-ins and missed
    interruptions, plus a fixed set of consent-attack utterances ("yes", "okay", "mm-hm" over a restatement) that must
    never approve.
+
+## Mac edge as built (2026-12-14)
+
+- The helper is a child process with JSON lines on stdin and stdout, not objc2 in the app: the speech API is Swift only,
+  an audio fault cannot take the window down, and the microphone entitlement is the helper's alone. It ends when its
+  stdin closes. It is built by `cargo xtask bundle`, never by `cargo build`; a Talaria without it, or on a macOS before
+  26, says so in Settings → Voice.
+- ⌃⇧Space is held to talk, registered only while voice is on. The engine runs from the first press until 30 s after the
+  last word; a conversation ends after 10 quiet minutes, or 60 whatever runs.
+- Both sides read one clock (`CLOCK_UPTIME_RAW`), since consent compares when a request was heard with when the answer
+  began.
+- Words no rule knows become a draft, read back with the session's name, and go out only on "send it" (or the strip's
+  Send). There is no brain yet, so nothing is rephrased.
+- Details are read aloud in headphones by default. macOS cannot tell headphones on a USB adapter or dock from a speaker,
+  so those count as speakers until the person chooses Always. A line meant for headphones is cut if they go away.
+- A command with `..` in it is never allowed by voice, except the plain `./...`.
+- Not proven yet: confidence on real speech for the approval phrases, what Bluetooth headphones report as their route,
+  a device change in the middle of a line, and interrupting on Bluetooth.
 
 ## Phase 0 findings
 
