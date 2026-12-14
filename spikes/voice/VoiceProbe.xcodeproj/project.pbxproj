@@ -1,0 +1,26 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 77;
+	objects = {
+		A1 = {isa = PBXProject; buildConfigurationList = C1; compatibilityVersion = "Xcode 16.0"; mainGroup = G1; productRefGroup = G2; targets = (T1); knownRegions = (en, Base); developmentRegion = en;};
+		G1 = {isa = PBXGroup; children = (S1, G2); sourceTree = "<group>";};
+		G2 = {isa = PBXGroup; children = (P1); name = Products; sourceTree = "<group>";};
+		S1 = {isa = PBXFileSystemSynchronizedRootGroup; path = app; sourceTree = "<group>";};
+		P1 = {isa = PBXFileReference; explicitFileType = wrapper.application; path = VoiceProbe.app; sourceTree = BUILT_PRODUCTS_DIR;};
+		T1 = {isa = PBXNativeTarget; buildConfigurationList = C2; buildPhases = (B1, B2); buildRules = (); dependencies = (); fileSystemSynchronizedGroups = (S1); name = VoiceProbe; productName = VoiceProbe; productReference = P1; productType = "com.apple.product-type.application";};
+		B1 = {isa = PBXSourcesBuildPhase; files = ();};
+		B2 = {isa = PBXFrameworksBuildPhase; files = ();};
+		C1 = {isa = XCConfigurationList; buildConfigurations = (D1); defaultConfigurationName = Release;};
+		C2 = {isa = XCConfigurationList; buildConfigurations = (D2); defaultConfigurationName = Release;};
+		D1 = {isa = XCBuildConfiguration; name = Release; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 26.0; SWIFT_VERSION = 5.0; SWIFT_COMPILATION_MODE = wholemodule;};};
+		D2 = {isa = XCBuildConfiguration; name = Release; buildSettings = {
+			PRODUCT_BUNDLE_IDENTIFIER = dev.trimeego.talaria.voiceprobe; PRODUCT_NAME = VoiceProbe; TARGETED_DEVICE_FAMILY = 1;
+			GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; MARKETING_VERSION = 0.1; CURRENT_PROJECT_VERSION = 1;
+			INFOPLIST_KEY_CFBundleDisplayName = "Voice Probe"; ARCHS = arm64; CODE_SIGN_STYLE = Automatic;
+			INFOPLIST_KEY_NSMicrophoneUsageDescription = "To test talking with your agents."; INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "To test talking with your agents.";
+		};};
+	};
+	rootObject = A1;
+}

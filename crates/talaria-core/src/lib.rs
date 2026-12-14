@@ -45,5 +45,6 @@ pub mod terminals;
 pub mod text_select;
 pub mod transcript;
 pub mod usage;
+pub mod voice;
 pub mod window_place;
 pub mod worktree;
