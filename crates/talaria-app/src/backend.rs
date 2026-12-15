@@ -2891,6 +2891,10 @@ async fn run_slash(sup: &Supervisor, ui: &Ui, id: &str, text: &str, queued: bool
     if let Some(why) = slash::not_in_talaria(&parsed.name) {
         return notice(ui, id, why);
     }
+    // The gateway leaves /retry to its clients (Hermes's own TUI rewinds and resends too).
+    if parsed.name == "retry" {
+        return retry(sup, ui, id).await;
+    }
     match slash::run(sup, id, &parsed).await {
         Ok(out) => {
             // A command can change the session (model, title, a branch). Read it again first: a fresh
@@ -2960,6 +2964,70 @@ async fn run_slash(sup: &Supervisor, ui: &Ui, id: &str, text: &str, queued: bool
         }
         Err(e) => notice(ui, id, format!("/{} failed: {e}", parsed.name)),
     }
+}
+
+/// `/retry`: take back the session's last stored message and send its words again. A message with
+/// pictures goes back in the box instead, since the pictures must be added again.
+async fn retry(sup: &Supervisor, ui: &Ui, id: &str) {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let sid = id.to_owned();
+    let _ = ui.send(UiUpdate::new(move |s| {
+        let found = s.open.get(&sid).map(|v| {
+            let last = v.transcript.rows.iter().rev().find_map(|r| match r {
+                talaria_core::transcript::Row::User { message_id, .. } => Some(*message_id),
+                _ => None,
+            });
+            (v.running, last.flatten())
+        });
+        let _ = tx.send(found);
+    }));
+    let target = match rx.await.ok().flatten() {
+        Some((true, _)) => {
+            return notice(
+                ui,
+                id,
+                "The agent is still working. Stop it first, then /retry.".into(),
+            )
+        }
+        Some((false, Some(m))) => m,
+        _ => return notice(ui, id, "There is no stored message to try again.".into()),
+    };
+    let Some(raw) = edit(
+        sup,
+        ui,
+        id,
+        Mutation::Rewind {
+            target_message_id: target,
+        },
+    )
+    .await
+    else {
+        return;
+    };
+    let text = talaria_gateway::mutate::rewound_text(&raw).unwrap_or_default();
+    let (text, pictures) = talaria_core::pictures::split(&text);
+    if !pictures.is_empty() {
+        let n = if pictures.len() == 1 {
+            "its picture"
+        } else {
+            "its pictures"
+        };
+        let sid = id.to_owned();
+        let _ = ui.send(UiUpdate::new(move |s| s.prefill = Some((sid, text))));
+        return notice(
+            ui,
+            id,
+            format!("Went back to before your last message. Add {n} again and send it."),
+        );
+    }
+    if text.trim().is_empty() {
+        return notice(
+            ui,
+            id,
+            "Went back to before your last message, which had no words to send again.".into(),
+        );
+    }
+    submit(sup, ui, id, text, None, false).await;
 }
 
 /// A device-code sign-in: start it, show the code, then long-poll until it ends or the user cancels

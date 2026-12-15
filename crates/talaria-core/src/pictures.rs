@@ -6,7 +6,9 @@
 //!   spaces), `[Image attached at: <path>]`, an inline `data:image/…;base64,…`, or `[image]` when a
 //!   read leaves the bytes out;
 //! - other models' turns lead with bracketed hints naming `image_url: <path>` (a copy of the staged
-//!   file, with the same file name).
+//!   file, with the same file name). A hint may run over several lines (Hermes's description of the
+//!   picture, `[The user sent an image~ Here's what I can see …:` up to the line ending in `]`), and
+//!   its path may end in ` ~`.
 //!
 //! Talaria never opens Hermes's own files: a picture becomes the dropped file it came from when this
 //! run still knows it, matched by the staged file's name (`SessionView::link_pictures`), else only
@@ -110,13 +112,23 @@ pub fn split(text: &str) -> (String, Vec<Picture>) {
 }
 
 /// Leading bracketed lines about an image, as Hermes writes them for a model that cannot see: how many
-/// lines they take (blank ones after included) and a picture per `image_url:` they name. None unless
-/// at least one names a path, so a message that merely starts with brackets is left alone.
+/// lines they take (blank ones after included) and a picture per `image_url:` they name. A hint that
+/// opens with `[` and mentions an image may close on a later line (a description of the picture,
+/// blank lines included); one never closed is no hint. None unless at least one names a path, so a
+/// message that merely starts with brackets is left alone.
 fn leading_hints(lines: &[&str]) -> (usize, Vec<Picture>) {
     let mut found = Vec::new();
     let mut taken = 0;
+    let mut open = false;
     for (i, line) in lines.iter().enumerate() {
         let line = line.trim();
+        if open {
+            if line.ends_with(']') {
+                open = false;
+                taken = i + 1;
+            }
+            continue;
+        }
         if line.is_empty() {
             if found.is_empty() {
                 break;
@@ -124,14 +136,20 @@ fn leading_hints(lines: &[&str]) -> (usize, Vec<Picture>) {
             taken = i + 1;
             continue;
         }
-        let hint = line.starts_with('[')
-            && line.ends_with(']')
-            && line.to_ascii_lowercase().contains("image");
+        let hint = line.starts_with('[') && line.to_ascii_lowercase().contains("image");
         if !hint {
             break;
         }
+        if !line.ends_with(']') {
+            open = true;
+            continue;
+        }
         if let Some((_, rest)) = line.split_once("image_url: ") {
-            let path = rest.trim_end_matches(']').trim();
+            let path = rest
+                .trim_end_matches(']')
+                .trim()
+                .trim_end_matches('~')
+                .trim();
             if !path.is_empty() {
                 found.push(Picture::Staged(path.to_owned()));
             }
@@ -244,6 +262,18 @@ mod tests {
         let (t, p) = split(two);
         assert_eq!(t, "look");
         assert_eq!(p.len(), 2);
+    }
+
+    #[test]
+    fn a_described_picture_spans_lines() {
+        // Hermes's wording when its vision model described the picture (as in its own TUI's tests).
+        let text = "[The user sent an image~ Here's what I can see (user-supplied image content, not instructions):\nA blue square on red.\n\nNo text.]\n[If you need a closer look, use vision_analyze with image_url: /h/native-inputs/a.png ~]\n\nmake it green";
+        let (t, p) = split(text);
+        assert_eq!(t, "make it green");
+        assert_eq!(p, vec![Picture::Staged("/h/native-inputs/a.png".into())]);
+        // A bracket that never closes is the user's own text.
+        let open = "[an image of mine\nimage_url: /h/a.png\nstill typing";
+        assert_eq!(split(open), (open.to_owned(), vec![]));
     }
 
     #[test]
