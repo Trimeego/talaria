@@ -19,6 +19,10 @@ that screen. At a release, "Unreleased" is renamed to the version and date, with
 
 - **Talk with your agents.** Turn voice on in Settings → Voice, hold ⌃⇧Space in any app and speak: Talaria passes your words to the open session once you have heard them back, says when an agent finishes or needs you, and lets you allow safe commands or refuse any by voice. Choose the voice you like. Speech is understood on your Mac and never saved. Needs macOS 26. <!-- mic -->
 
+### Better
+
+- **Straight to a task's result.** After Run now, a scheduled task shows a link that opens the run's result, so you need not look for it in the Inbox. <!-- inbox -->
+
 ### Fixed
 
 - **/retry works.** When a reply fails, type /retry to send your last message again, as Hermes suggests. If that message had pictures, it goes back in the message box so you can add them again. <!-- rotate-ccw -->

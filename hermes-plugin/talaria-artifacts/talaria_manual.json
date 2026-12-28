@@ -29,7 +29,7 @@
     {
       "id": "scheduled",
       "title": "Work on a schedule",
-      "body": "A scheduled task runs a prompt at set times. Press + to make one, from a preset if you like. Its results wait in the Inbox and on the project's card."
+      "body": "A scheduled task runs a prompt at set times. Press + to make one, from a preset if you like. Its results wait in the Inbox (gear menu) and on the project's card."
     },
     {
       "id": "artifacts",
@@ -129,7 +129,7 @@
     {
       "id": "scheduled-more",
       "title": "Scheduled tasks in depth",
-      "body": "The Scheduled tasks screen (gear menu) makes, edits, pauses, resumes, deletes and runs tasks, for any profile. Each task has a prompt, a schedule, and optionally a model and a folder; presets are starting points. Write the schedule as you would say it (\"Thursdays at 10:00am\", \"weekdays at 8:15am\", \"every 2h\", \"in 30m\") or as cron; when Hermes does not understand it, Talaria asks the default model to rewrite it and says what it became. Run now runs one at once and Cancel stops a run. Results land in the Inbox; a task with a folder also shows its latest run on that project's card until dismissed. In a scheduled task, agents update existing artifacts rather than making new ones each run."
+      "body": "The Scheduled tasks screen (gear menu) makes, edits, pauses, resumes, deletes and runs tasks, for any profile. Each task has a prompt, a schedule, and optionally a model and a folder; presets are starting points. Write the schedule as you would say it (\"Thursdays at 10:00am\", \"weekdays at 8:15am\", \"every 2h\", \"in 30m\") or as cron; when Hermes does not understand it, Talaria asks the default model to rewrite it and says what it became. Run now runs one at once, then links to its result, and Stop ends a run. Results land in the Inbox (gear menu); a task with a folder also shows its latest run on that project's card until dismissed. In a scheduled task, agents update existing artifacts rather than making new ones each run."
     },
     {
       "id": "artifacts-more",

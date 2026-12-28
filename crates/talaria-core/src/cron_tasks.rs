@@ -395,9 +395,38 @@ pub fn job_path(id: &str, suffix: &str) -> Result<String, EditError> {
     Ok(format!("/api/cron/jobs/{id}{suffix}"))
 }
 
+/// The ids in a `GET /api/cron/jobs/{id}/runs` answer, newest first.
+pub fn run_ids(answer: &Value) -> Vec<String> {
+    let runs = answer["runs"].as_array().into_iter().flatten();
+    runs.filter_map(|r| r["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// The conversation of the run that appeared between two looks at a task's runs. None when that run
+/// left no conversation: a script-only task's rows have ids of Hermes's own (`cron_output:…`).
+pub fn new_run(before: &[String], after: &[String]) -> Option<String> {
+    let new = after.iter().find(|id| !before.contains(id))?;
+    (!new.is_empty() && !new.contains(':')).then(|| new.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finished_run_is_the_one_that_was_not_there_before() {
+        let ids = |v: Value| run_ids(&json!({ "runs": v, "limit": 20 }));
+        let before = ids(json!([{ "id": "local-1" }]));
+        let after = ids(json!([{ "id": "local-2" }, { "id": "local-1" }]));
+        assert_eq!(new_run(&before, &after).as_deref(), Some("local-2"));
+        assert_eq!(new_run(&[], &before).as_deref(), Some("local-1"));
+        // Nothing new: never an older run.
+        assert_eq!(new_run(&before, &before), None);
+        // A script's run has no conversation, and an older one is not offered in its place.
+        let script = ids(json!([{ "id": "cron_output:j:2026" }, { "id": "local-1" }]));
+        assert_eq!(new_run(&before, &script), None);
+        assert!(run_ids(&json!({})).is_empty());
+    }
 
     #[test]
     fn run_times_with_an_offset_become_epoch_seconds() {

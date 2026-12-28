@@ -287,6 +287,8 @@ impl Root {
                     let running = j.running || manage.busy.contains(&format!("{key}:run"));
                     let note = manage.notes.get(&key).cloned();
                     let info = manage.info.get(&key).cloned();
+                    let ran = manage.ran.get(&key).cloned();
+                    let m4 = self.model.clone();
                     let state = j.state();
                     let state_color = match state {
                         "Last run failed" => THEME.error,
@@ -419,6 +421,32 @@ impl Root {
                         })
                         .when_some(error, |d, e| {
                             d.child(div().text_sm().text_color(THEME.error).child(e))
+                        })
+                        .when_some(ran, |d, run| {
+                            d.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(THEME.working)
+                                            .child("Ran just now."),
+                                    )
+                                    .child(
+                                        link(
+                                            format!("cron-result-{}", j.id),
+                                            "Open the result",
+                                            THEME.link,
+                                        )
+                                        .on_click(
+                                            move |_, _, cx| {
+                                                m4.read(cx).dispatch(Action::Select(run.clone()))
+                                            },
+                                        ),
+                                    ),
+                            )
                         })
                         .when_some(info, |d, n| {
                             d.child(div().text_sm().text_color(THEME.working).child(n))

@@ -1751,6 +1751,13 @@ async fn refresh_list(sup: &Supervisor, ui: &Ui) {
     refresh_projects(sup, ui).await;
 }
 
+/// A task's latest runs, newest first; None when Hermes did not say.
+async fn cron_run_ids(sup: &Supervisor, ui: &Ui, job_id: &str) -> Option<Vec<String>> {
+    let path = talaria_core::cron_tasks::job_path(job_id, "/runs?limit=20").ok()?;
+    let answer = rest(ui, sup).ok()?.get(&path).await.ok()?;
+    Some(talaria_core::cron_tasks::run_ids(&answer))
+}
+
 /// Names the runs Hermes has not titled yet, from the tasks they belong to.
 async fn name_runs(sup: &Supervisor, ui: &Ui) {
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -3837,6 +3844,7 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
                 let _ = ui.send(UiUpdate::new(move |s| {
                     s.manage.notes.remove(&key);
                     s.manage.info.remove(&key);
+                    s.manage.ran.remove(&key);
                     if on {
                         s.manage.busy.insert(run_key);
                     } else {
@@ -3845,6 +3853,8 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
                 }));
             };
             set_running(true);
+            // What ran before, so the run this makes can be told apart and linked to.
+            let before = cron_run_ids(sup, &ui, &job_id).await;
             let r = match (
                 talaria_core::cron_tasks::job_path(&job_id, "/trigger"),
                 rest(&ui, sup),
@@ -3862,13 +3872,29 @@ async fn handle(action: Action, sup: Arc<Supervisor>, ui: Ui) {
                 (Err(e), _) => Err(e.to_string()),
                 (_, Err(e)) => Err(e),
             };
+            let after = match r {
+                Ok(()) => cron_run_ids(sup, &ui, &job_id).await,
+                Err(_) => None,
+            };
             set_running(false);
             match r {
                 Ok(()) => {
+                    let looked = before.zip(after);
                     let _ = ui.send(UiUpdate::new(move |s| {
-                        s.manage
-                            .info
-                            .insert(key, "Ran just now; the result is in the Inbox.".into());
+                        let line = match looked {
+                            Some((before, after)) => {
+                                match talaria_core::cron_tasks::new_run(&before, &after) {
+                                    Some(run) => {
+                                        s.manage.ran.insert(key, run);
+                                        return;
+                                    }
+                                    // A script-only task leaves no conversation.
+                                    None => "Ran just now.",
+                                }
+                            }
+                            None => "Ran just now; the result is in the Inbox (gear menu).",
+                        };
+                        s.manage.info.insert(key, line.into());
                     }));
                 }
                 Err(e) => note(&ui, &key, Some(e)),

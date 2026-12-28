@@ -1345,6 +1345,11 @@ fn demo_manage(s: &mut talaria_core::app::AppState) {
     }]))
     .unwrap_or_default();
     s.manage.cron = Load::Ready(jobs);
+    // As after Run now: the row links to its run.
+    s.manage.ran.insert(
+        "cron:856a734bc800".into(),
+        "cron_7c22d1_20261202_060000".into(),
+    );
     s.manage.skills = Load::Ready(manage::skills_from(&fixture("skills_list.json")));
     s.manage.commands = Load::Ready(manage::commands_from(&fixture("commands_catalog.json")));
     s.manage.toolsets =

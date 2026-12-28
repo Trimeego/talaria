@@ -236,6 +236,9 @@ pub struct Manage {
     pub notes: BTreeMap<String, String>,
     /// A line of good news under a row (a task started or finished running), by the same key.
     pub info: BTreeMap<String, String>,
+    /// The conversation of a task's run just finished by hand, by the same key ("cron:<id>"): its
+    /// row links to it.
+    pub ran: BTreeMap<String, String>,
     /// The models a scheduled task can pin, from `model.options`.
     pub cron_models: Option<crate::app::ModelOptions>,
     /// The Claude subscription's setup (Get started).
